@@ -195,6 +195,18 @@ The owner asked for smaller logos of the institution and KUDIX on all pages, wit
 - The rings stand still for people who prefer less movement, and on a computer that draws fewer than 25 pictures a second (`skyPace()` in `assets/js/kudix.js`, now on every page with a logo). A dashboard with the rings ran at 60 a second on the owner's computer, the same as without them.
 - The example pictures on the front page were taken again. No database change.
 
+## Lower input boxes and shorter dashboards
+
+Asked by the owner after trying the system: lower input boxes, no coloured ring around a box that is clicked, especially at sign-in, and fewer things on the dashboards.
+
+- Input boxes are 25 px high instead of 30, at sign-in 32 instead of 38. On touch screens they stay about 38 px at sign-in, so that a finger hits them.
+- A box in use has a thin coloured edge and no ring. Links and buttons still show a ring for people who move with the keyboard, now light purple instead of gold at sign-in. All in `assets/css/kudix.css` and `chat.css`.
+- Staff dashboard: removed **Your access** (the role and a single branch now stand under the title), **Overdue loans** (the same figure is in **Loans by lateness**), **Active staff**, and four quick buttons that repeat the menu. **Pending approvals** is not shown to people who decide, because the menu and the list above show it. Cards for waiting work appear only while something waits.
+- Owner dashboard: removed **Annual recurring revenue**, **Newest institutions** and **Recent activity**, which are under Institutions and Audit log. **Read-only or suspended** appears only when there is one.
+- Customer portal: **Next loan payment** appears only with an open loan; five latest entries instead of eight.
+
+No table changed. Two checks in `tests/tenant_test.php` now read the number in the menu.
+
 ## Trial data in the practice institution
 
 The owner asked for data in every part of the system, in the practice institution Success MME (code ONE), to click through it and give feedback. No figure, rate or charge in it is a recommendation; all people and organisations are made up.
