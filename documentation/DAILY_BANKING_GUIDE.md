@@ -1,0 +1,382 @@
+# Daily Banking Guide
+
+For staff of an institution that uses KUDIX: tellers, cashiers, customer service, collectors, loan officers, managers and accountants. It covers customers, savings, tills, closing the day, susu, loans, agents and accounting. Administrators should read `INSTITUTION_GUIDE.md` first.
+
+## 1. Set up once
+
+Do these in order. The person's standard role is in brackets.
+
+1. **Settings** (Tenant Administrator): under **Customers and transactions**, choose whether customers need approved KYC before opening an account, and whether they may use any branch.
+2. **Savings products** (Tenant Administrator): add a product with its limits, interest rate, dormancy period and branches. Then add its fees.
+3. **Tills and vaults** (Tenant Administrator): add a vault for each branch and a till for each teller. Every till needs a deposit limit and a withdrawal limit above zero. KUDIX suggests no amounts; your management must decide them.
+4. **Tills and vaults** (Cashier): use **Put cash into a vault** to record the cash you already hold. A branch or operations manager approves it.
+
+Ask your accountant to check the product and fee settings before the first customer uses them.
+
+### Permissions to add yourself
+
+No standard role can do the following. Decide who should, then add the permission to a role under **Roles**.
+
+| Action | Permission |
+|---|---|
+| Freeze an account or hold an amount | `savings_accounts.freeze` |
+| Change signatories, a target or contributions | `savings_accounts.edit` |
+| Ask to close an account | `savings_accounts.close` |
+| Make a one-off charge | `savings_transactions.charge` |
+| Export customers, accounts or transactions, including CSV statements | `customers.export`, `savings_accounts.export`, `savings_transactions.export` |
+| Suspend or close a susu account, or change its route | `susu_accounts.edit` |
+| Export susu accounts, statements and the report | `susu_collections.export` |
+| Let a teller take susu contributions at the till | `susu_collections.create` |
+| Pay out approved loans | `loans.disburse` |
+| Register agents | `agents.create` |
+| Change agents, their limits and commission | `agents.edit`, for the whole institution to set commission |
+| Settle with agents, and ask to pay their commission | `agent_settlements.create` |
+
+## 2. Each day
+
+| When | Who | What |
+|---|---|---|
+| Morning | Teller | **My till**: count the cash and open. The count must equal the till's records |
+| Morning | Cashier | **Tills and vaults**: send cash to the till. The teller accepts it in **My till** |
+| During the day | Teller | **Counter**: deposits, withdrawals and transfers |
+| During the day | Managers | **Approvals**: decide waiting requests |
+| Afternoon | Teller | **My till**: return cash to the vault. The cashier confirms receipt |
+| Afternoon | Teller | **My till**: count by note and coin, then close |
+| Afternoon | Manager or cashier | **Tills and vaults**: review any till that did not match |
+| Evening | Accountant | **Day close**: close the date for the whole institution |
+
+The date on every receipt is the **business date**. It moves only when someone closes the day.
+
+### Where is it?
+
+**Find a task**, in the menu under your name, lists every job, where it is done, and which role does it. The dashboard also has buttons for the jobs you do most.
+
+| I want to | Go to | Standard roles that can |
+|---|---|---|
+| Add a customer | **New**, then **Customer**; or **Customers** | Customer Service, Loan Officer, Field Officer |
+| Change a customer's details | **Customers**, then **Edit** in the row | Customer Service |
+| Start a loan application | **New**, then **Loan application**; or **Loans** | Loan Officer |
+| Approve a waiting deposit, withdrawal or transfer | **Approvals**, or the dashboard | Branch Manager, Operations Manager |
+| Approve a waiting loan repayment | **Approvals**, or the dashboard | Credit Manager, Operations Manager |
+| Finish the work after approval | **Counter** or **Take repayment**, under **Your requests** | The person who asked |
+| See late customers of each credit officer | **Loans**, then **Credit officers and PAR** | Loan Officer (own), managers |
+| Watch collectors and agents during the day | **Susu** or **Agents**, then **Field monitor** | Managers; a Field Officer sees only their own work |
+| See profit, balances and accounting work | **Accounting**, then **Accounting overview** | Accountant; managers and administrators can look |
+
+The **General Manager** role can do all of these. A menu that is missing is either outside your role or not in the institution's plan; **Find a task** says which.
+
+### Ask the assistant
+
+The round button at the bottom right of every page opens the **KUDIX assistant**. Type a question in your own words, or choose one it suggests. For example: *how do I take a deposit*, *who can approve a loan*, *late customers*, *find Ama*, or an account number.
+
+- It answers for your role: it opens the right page, or names who can do the work.
+- It shows only figures and customers that you may already see.
+- It cannot approve, pay or change anything.
+- It works out sums and dates: *15% of 2,400*, *how many days until 1 March 2027*.
+- If the KUDIX team has switched on general questions, it answers anything else too: a letter to write, a word to explain, a translation, news. Such answers are marked **AI answer**. They can be wrong, so check important facts. Do not type customers' private details into them; the assistant cannot see your records in these answers.
+- It is a program that matches words, not a person. If it does not understand, use other words or **Find a task**.
+
+### Finding things, and live figures
+
+The search box at the top finds customers, accounts, loans, receipts, agents and staff by name, number or phone. Press `/` to reach it. You find only what your role and branches let you see. Long lists have their own search box.
+
+The dashboard and the busiest lists show **Live** and the time. New transactions appear within a few seconds without reloading the page. Choose **Today** on the chart to follow the day hour by hour. Leaving a page open does not keep you signed in.
+
+## 3. Customers and KYC
+
+1. Customer service adds the customer, under **New** or **Customers**. KUDIX warns about possible duplicates by ID number, phone, or name and date of birth.
+2. On the customer's page, add what is missing: address, next of kin, at least one document and consent to keep their data. Then submit the KYC for review. The page lists any gaps.
+3. A branch manager approves it or returns it with a reason. The person who submitted it cannot approve it.
+
+The customer's photo appears wherever they are mentioned, so staff can recognise them. Add it on the Add customer form or on the customer's page. Until then their initials are shown. Only people who may see the customer see the photo, and a collector sees the customers of their own routes.
+
+### Many customers at once
+
+1. Open **Customers** and choose **Import from Excel**. Download the file, write one customer in each row, and choose it on the same page. Up to 500 customers fit in one file.
+2. KUDIX checks every row like the Add customer form. Rows with a problem are left out. Rows that look like a customer you already have are left out unless you tick them.
+3. Confirm. All chosen customers are saved together, or none. Each one still needs documents and a KYC review. Accounts and balances are not imported.
+
+Changing a customer's name, date of birth, ID or group members means their KYC must be reviewed again.
+
+## 4. Savings accounts
+
+- Customer service requests an account; a manager approves it. The account number is then created.
+- The first deposit must reach the product's opening amount.
+- **Dormant** accounts accept deposits. Nothing can be taken out until a manager reactivates them.
+- **Frozen** accounts accept nothing and pay nothing.
+- A **hold** keeps part of a balance from being withdrawn.
+- Joint accounts show who must sign. The teller confirms this at the counter.
+
+## 5. At the counter
+
+- Check the customer's photo and ID before paying out.
+- Above the teller's limit, KUDIX sends a request to a manager. After approval the same teller completes it at the counter. **Do not take or pay cash before then.**
+- **Your requests** on the counter shows each request and the names of those who can decide it. They find it under **Approvals** and on their dashboard, and press **Approve or reject**.
+- A branch can have its own largest deposit, withdrawal, transfer and loan. No approval passes those limits.
+- Customers of another branch are found only by their full account number.
+- If a page stops responding, reopen it and check the account's latest transactions. Sending the same form again does not post it twice.
+- Staff cannot serve or approve on their own account.
+
+**Mistakes.** Nothing is deleted. The operations manager opens the receipt and asks for a reversal; a manager who did not ask approves it. A linked reversal then appears on the statement.
+
+## 6. When a till does not match
+
+The teller's count goes to a supervisor, never back to the teller alone. The supervisor either sends it back for a recount or accepts the difference with an explanation. Accepting records the shortage or overage in its own account for the accountant to follow up.
+
+## 7. Closing the day
+
+Every till must be closed, and all cash on the way received, including collectors' handovers. Choose the next working date and close. KUDIX then:
+
+- works out interest for each calendar day up to the next date;
+- pays interest and takes monthly fees when a period ends;
+- marks accounts dormant and lists expired IDs and missed contributions;
+- cancels counter and charge requests that were not used;
+- marks missed susu contributions;
+- counts loan interest, updates overdue days and adds penalties;
+- compares savings, susu, loan, agent, cash and interest records with the ledger.
+
+If anything fails, nothing changes and the same date can be closed again. **If the comparison shows a difference, stop and ask your accountant before the next day starts.**
+
+A closed date cannot be reopened. Later corrections use the current date.
+
+## 8. Statements and receipts
+
+Open an account and choose **Statement**. Use the browser's Print to print it or save it as a PDF. There is also a passbook layout. CSV needs the export permission.
+
+## 9. Susu
+
+KUDIX must include Susu in your plan. If you do not see the Susu menu, contact KUDIX.
+
+### Set up once
+
+1. **Susu products** (Tenant Administrator): choose how often customers pay, how many contributions make a cycle, and the commission.
+2. **Staff** (Tenant Administrator): give each collector the **Field Officer** role.
+3. **Routes** (Branch Manager): add a route with its area, collection days and target. Then choose its collector and the most cash they may hold.
+4. Customer service opens a susu account from the customer's page. A collector can open accounts for customers they registered, on their own route.
+
+### A collector's day
+
+1. Open **Collect**. It lists who is due, who has missed payments and how much cash you hold. A manager can also print the **Collection sheet** from Routes.
+2. For each customer, choose **Record payment**, enter how many contributions they paid and how they confirmed.
+3. Show or print the receipt. Each one has its own number.
+4. Open **Collector cash**, count everything and choose **Hand over**. If it differs from the records, explain why; a supervisor reviews it.
+5. Take the cash to a teller of your branch.
+
+An internet connection is needed. Collecting without one is a later addition.
+
+### Receiving the cash
+
+The teller opens **Collector cash**, counts the money and enters the total. KUDIX does not show the declared amount first. If the two counts differ, count again together.
+
+### Paying out
+
+The teller opens **Pay out** and enters the susu account number. KUDIX shows what was paid in, the commission and what the customer receives. Check the customer's identity, then choose cash or their savings account, and whether to start the next cycle.
+
+### Following up
+
+**Field monitor** shows the day as it happens: which collectors and agents are working, how many customers they have served, what they took, the cash they hold against their limit, and the latest entries. **Quiet** means no entry for two hours.
+
+**Susu report** compares what was due with what was paid, shows each collector's shortages and cash held, and lists who is furthest behind.
+
+## 10. Loans
+
+KUDIX must include Loans in your plan.
+
+### Set up once
+
+1. **Loan products** (Tenant Administrator, with your accountant): set the amounts, interest, repayment, penalties and who qualifies. Then add the fees and at least one approval stage.
+2. Decide who pays out approved loans and add `loans.disburse` to their role. No standard role has it.
+
+### From application to payout
+
+| Step | Who | Where |
+|---|---|---|
+| 1. Apply | Loan officer | **New**, then **Loan application**; or the customer's page |
+| 2. Add guarantors, collateral and documents, then submit | Loan officer | The application |
+| 3. Assess income, costs and other debts | Loan officer or credit manager | **Assessment and decisions** |
+| 4. Decide each stage | The role named in the product | **Applications**, show **Waiting for my role** |
+| 5. Take any upfront fee | Teller | **Take repayment**, enter the loan number |
+| 6. Check identity and pay out | Someone with `loans.disburse`, not the applicant or last approver | The loan |
+
+**Agreement** on the loan prints the agreement: borrower, terms, schedule, guarantors, your own wording and places to sign. Write your wording under **Rules and reminders**.
+
+### Repayments
+
+The teller opens **Take repayment** and finds the loan. KUDIX suggests what is due. Money can come in cash, from the customer's savings or through your bank account; a second person approves bank payments. To close a loan early, use **Pay off the loan today**, not an ordinary repayment.
+
+### When a customer falls behind
+
+- **Credit officers and PAR** lists every officer with their portfolio at risk. Choose an officer to see each late customer with days late, amount overdue, phone, address, guarantors, last payment and last promise. Filter by days late, print the list or download it for Excel. Officers see only their own customers.
+- **Loans** can be filtered by days overdue, and **Loan report** shows the portfolio at risk.
+- Record each call, visit and promise on the loan under **Follow-up**.
+- The credit manager can ask for a charge, a new schedule or a write-off. The operations manager approves.
+
+### After the last payment
+
+The loan closes by itself and its guarantors are released. The credit manager releases collateral from the application and writes down who received it.
+
+## 11. Agents
+
+KUDIX must include Agency banking in your plan.
+
+### Set up once
+
+1. **Roles** (Tenant Administrator): add the agent permissions from the table in section 1. A good split is: branch managers register, the operations manager sets commission and approves, tellers settle.
+2. **Agent services** (operations manager): set a commission for each service you want agents to offer. Use 0 for none.
+3. **Staff** (Tenant Administrator): add the agent as a person with the **Agent** role.
+4. **Agents** (branch manager): register the agent with their ID and limits. The operations manager approves.
+5. **Settle with agent** (teller): take the agent's first cash into their wallet.
+
+### What the agent does
+
+The agent signs in on a phone and opens **Serve customers**. They choose the service, enter the customer's number, check the name and record the amount. The customer gets a receipt with the agent's name and phone.
+
+For a withdrawal, the agent asks first and **pays only after the page says Approved**.
+
+### Approving an agent's withdrawal
+
+Open the request under **Approvals**, call the customer on the number shown, and ask whether they are at the agent and for how much. Reject it if you cannot reach them. Requests that are not used expire at day close.
+
+### Following up
+
+**Agent report** lists agents who owe money, come close to their daily limit, serve the same customer many times in a day, have several reversals, or have been quiet for 14 days. These are reasons to look, not proof of wrongdoing.
+
+## 12. Cash between tills and branches
+
+- **My till**: give cash to another open till of your branch. Your colleague confirms it on their own page.
+- **Tills and vaults**: send cash to another branch and say who carries it. Send it only after approval. The other branch counts and enters the amount.
+- **Cash book**: every movement of one till, vault or collector, with opening and closing balances. Tellers see their own.
+
+## 13. Accounting
+
+For accountants. The institution's plan must include **Accounting**. Read `02_FINANCIAL_POLICIES.md` section 10 first.
+
+Start at **Accounting overview**. It shows this month's income and expenses, what you own and owe, whether the trial balance agrees, what is left to check, and a button for every accounting page.
+
+### Set up once
+
+1. **A second approver.** At first only the Accountant role can approve entries, and nobody approves their own unless **Settings** allows it up to an amount. Add a second accountant, or give `journals.approve` to another role.
+2. **Chart of accounts**: check the starter accounts and add your own. An account can be added inside a group, and takes the type of that group.
+3. **Posting accounts**: check which account each kind of transaction uses. Give a product its own account before its first customer, because the account behind customer balances cannot change afterwards.
+4. **Bank accounts**: add one for each account at a bank. Each needs its own ledger account, with its cash flow set to **Cash or bank**.
+5. **Opening balances**: under **Journals**, choose **New entry** and the kind **Opening balance**. If they belong to an earlier month, add that month under **Periods** first; this works only until the first month is closed. Customer and loan balances cannot be entered this way.
+6. **Loan provisions**: enter the classes, days and percentages from your own policy or your regulator. KUDIX gives none.
+
+### During the month
+
+- **Journals**: enter bank charges, bills, salaries and other things no transaction records. An entry with many lines can be filled from an Excel file; it only fills the form, and you check it before sending. A second person approves each one under **Approvals**. To correct an entry, open it, ask for a reversal, and make a new one.
+- **Bank accounts**: import the bank's Excel or CSV file, start a reconciliation with the balance on the statement, and match. Enter charges that are missing from the ledger. Then send it for approval. The first time, add the balance the account started with as a statement line.
+- **Reconciliations**: record that customer, loan and cash records equal the ledger; someone else approves.
+- **Shortages and overages**: decide who bears each difference and send the entry for approval.
+- **Interest corrections**: change interest that was worked out wrongly and has not been paid yet.
+
+### At the end of the month
+
+1. On the last business day, before closing it, prepare **Loan provisions** and have them approved.
+2. Close the business day.
+3. Under **Periods**, open the month and choose to start closing. Enter the period-end adjustments, such as depreciation.
+4. Work through the list on that page. Items marked **Must be done** stop the closing; the others are your decision.
+5. Print the **Financial statements** and check them.
+6. Close the month. It cannot be opened again.
+
+In the last month of your financial year, close the year on the same page instead. A second person with `periods.close` approves it, and the result moves to retained earnings.
+
+### Reading the ledger
+
+Every account in the chart and the statements opens its ledger, every ledger line opens its entry, and most automatic entries lead to their receipt.
+
+## 14. Fixed deposits
+
+The plan must include **Fixed deposits**. The rules are in `02_FINANCIAL_POLICIES.md` section 11.
+
+**Set up once:** under **Deposit products**, enter the amounts, term, yearly rate, simple or compound interest, and what happens when the money is taken out early.
+
+1. **Fixed deposits**, **Open**: find the customer and enter the amount. **Work out the interest** shows what will be paid. Choose whether the money comes from savings or cash, and what happens at maturity.
+2. A second person approves it. The deposit then has a certificate to print.
+3. When it matures, open it and choose **Pay out** or **Renew**. Both need approval, on the same business day.
+4. **Take the money out early** shows what the customer receives before you ask for approval.
+
+Deposits that mature soon are listed on the page and on the dashboard.
+
+## 15. Expenses, other income and budgets
+
+**Set up once:** under **Categories and suppliers**, add categories (each uses one expense account), suppliers and repeating expenses such as rent.
+
+1. **Expenses**, **Ask for an expense**: enter what it is for, the amount, any tax withheld, and attach the bill.
+2. Someone else approves. Nothing is in the books yet.
+3. Whoever may post opens it and chooses **Pay it**, from a till, vault or bank account, or records it as a bill to pay later.
+
+**Other income** is entered on its own page and posted on approval. **Budgets** can be filled in by hand or with an Excel file. **Spending report** compares actual amounts with the approved budget.
+
+## 16. Mobile money, Paystack and bank transfers
+
+The administrator first adds a connection under **Connections** and tests it. `OPERATIONS_GUIDE.md` section 10 lists what each provider must give you.
+
+**A customer pays in:** choose **Payments**, **New payment**, find the account or loan, and enter the amount and mobile money number. The customer approves on their own phone. **Do not give a receipt until the page says Paid.** That usually takes less than two minutes, and the page updates by itself.
+
+**A bank transfer comes in:** record it with the bank's reference. A second person looks at the bank account and confirms it.
+
+**Money goes out:** ask for the payout. A second person approves it, and it is then sent. If the page says **Waiting for the provider**, wait. Never pay the same amount again in another way.
+
+| The page says | Do this |
+|---|---|
+| Waiting for the provider | Nothing. KUDIX keeps asking |
+| Needs checking | Open it. The provider's amount, currency or reference is different, or the money could not be posted. The page shows what is possible |
+| Failed or Expired | Start again if the customer still wants to pay. If the money arrives late, KUDIX finds it |
+
+**Each week,** under **Provider reconciliation**, import the provider's report and look at every line that does not match. Record there the money that moved between the provider and your bank.
+
+## 17. Messages to customers
+
+**Setting up SMS (administrator, once).** Click your name at the top right, then **SMS settings**. It is also under **Administration**.
+
+1. Enter the three things your SMS provider gives you: the **API key**, the **URL** and the **Sender ID**.
+2. Enter your own phone number and choose **Save and test**. When the provider accepts the test, SMS is on.
+3. Under **Which SMS go out**, untick what you do not want and choose **Save choice**. **Wording** changes the text.
+
+If the provider shows one long link with a phone number and message inside it, paste the whole link as the URL. If it gives an ID and a secret, enter both as the API key with a colon between them, such as `id:secret`. The key is stored encrypted and never shown again.
+
+**When customers get an SMS:**
+
+| About | When |
+|---|---|
+| Savings | Account opened or closed, deposit, withdrawal, transfer, charge, interest, low balance, missed contributions, dormant, usable again |
+| Susu | Account opened, contribution, payout, missed contributions |
+| Loans | Application received, approved or refused; paid out, fee, charge or penalty, repaid, due soon, overdue, new repayment plan, fully paid |
+| Fixed deposits | Opened, about to mature, matured, paid out, instruction changed |
+| The customer | Registered, approved, identity to be checked again, details changed (a new phone number is told to the old number too), record closed, inactive or active again |
+| Safety | Receipt cancelled, mobile or bank payment failed, online password or PIN changed, sign-in from a new device |
+| Birthday | Once a year, after 8 in the morning, if the date of birth is recorded |
+
+Messages about frozen accounts and held amounts exist but start unticked, because a customer under investigation should not be warned. A suspended customer is never told by SMS.
+
+- **Only customers who agreed receive SMS.** Tick it when you add a customer, or record it later on the customer's page under **KYC and documents**. When you import customers, use the column **SMS agreed**.
+- **Late customers:** under **Loans, Credit officers and PAR**, open an officer and choose **SMS reminder** beside a customer, or **Remind all by SMS**. A loan gets at most one such reminder a day, and it is recorded as a follow-up.
+- **One customer:** open their page and choose **Send SMS**.
+- **Staff:** tick **Staff** under SMS settings to send bell notices, such as requests to approve, to staff phones as well. Staff also get a birthday wish when their date of birth and phone number are entered under **Staff**.
+- **Cost:** your SMS provider charges for each message, and a long one counts as two. Untick kinds you do not need.
+- **Messages** holds the texts of SMS and email.
+- **Announcements** go to customers who agreed to news. Check the number of receivers and the cost with your provider first.
+- The delivery log shows what was sent and why something was not.
+
+Staff see their own notices under the bell at the top.
+
+## 18. Online access for customers
+
+1. Check who the person is, as for a withdrawal.
+2. On the customer's page choose **Online access**, then start it. The page shows the username and a **starting code** once. Give them to the customer personally; the code works for 72 hours.
+3. The customer opens the address on that page, which shows your logo, chooses **Use your starting code** and sets a password.
+
+They can then see balances, entries, loans, deposits and statements, and change a few details. They cannot move money. The assistant on their pages answers questions about their own accounts. Someone who also wants phone banking sets a PIN there under **My details**.
+
+- Lost password: they use **Forgot your password?** if you have their email. Otherwise check who they are and give a **new starting code**.
+- Suspicion of misuse: **Stop access**. It works at once.
+- **Nobody from your institution should ever ask for a customer's password, PIN or starting code.** Tell customers this.
+
+## 19. Reports and trends
+
+**Reports**, **All reports** holds 30 reports on customers, savings, loans, cash and accounting. Filter by date, branch, product, staff or customer, then print, save as PDF, or download for Excel or as CSV. You see only what your role and branches allow. Every download is recorded in the audit log.
+
+**12-month trends** shows savings, lending, income and new customers by month, each with its figures in a table.
+
+These reports help you run the institution. They are **not** returns to the Bank of Ghana or the tax authority.

@@ -1,0 +1,274 @@
+# KUDIX: Database Design Plan
+
+Status: **implemented** in `database/database.sql`, now at schema version 1.2.0. The SQL file is the authority if the two differ.
+
+## 1. Conventions
+
+- InnoDB, `utf8mb4_unicode_ci`, `BIGINT UNSIGNED` primary keys, UTC timestamps. Business dates are separate `DATE` columns.
+- Every table marked **T** has `tenant_id NOT NULL`. Those referenced by other tables also have `UNIQUE (tenant_id, id)` as the target for composite foreign keys.
+- **B** means the table also has `branch_id`.
+- **I** means immutable once posted, protected by triggers.
+- Numbers visible to users are unique per tenant, for example `UNIQUE (tenant_id, account_number)`.
+- Foreign keys to financial history use `ON DELETE RESTRICT`. Records are archived by status, not deleted.
+- Indexes start with `tenant_id`, followed by the usual filters: branch, status and date.
+
+## 2. Core relationships
+
+```mermaid
+erDiagram
+  tenants ||--o{ branches : has
+  tenants ||--o{ subscriptions : has
+  tenants ||--o{ users : employs
+  users ||--o{ user_roles : holds
+  roles ||--o{ user_roles : assigned
+  roles ||--o{ role_permissions : grants
+  permissions ||--o{ role_permissions : in
+  branches ||--o{ customers : serves
+  customers ||--o{ customer_documents : provides
+  customers ||--o{ savings_accounts : owns
+  savings_products ||--o{ savings_accounts : defines
+  savings_accounts ||--o{ savings_transactions : records
+  customers ||--o{ susu_accounts : owns
+  susu_accounts ||--o{ susu_collections : receives
+  customers ||--o{ loan_applications : submits
+  loan_applications ||--o| loans : becomes
+  loans ||--o{ loan_schedules : has
+  loans ||--o{ loan_repayments : receives
+  loan_repayments ||--o{ loan_repayment_allocations : splits
+  tellers ||--o{ teller_sessions : opens
+  teller_sessions ||--o{ cash_transactions : records
+  journal_entries ||--|{ journal_lines : contains
+  gl_accounts ||--o{ journal_lines : classifies
+  financial_periods ||--o{ journal_entries : contains
+  savings_transactions }o--|| journal_entries : posts
+  loan_repayments }o--|| journal_entries : posts
+  cash_transactions }o--|| journal_entries : posts
+```
+
+## 3. Tables
+
+### Platform and billing
+| Table | Purpose | Marks |
+|---|---|---|
+| `platform_admins` | Platform staff accounts | |
+| `platform_roles` | Platform role definitions | |
+| `platform_role_permissions` | Permissions held by platform roles | |
+| `platform_settings` | Global settings | |
+| `announcements` | Notices to tenants | |
+| `institution_emails` | Emails from KUDIX to an institution: text, address, status, the answer of the mail server (since 1.2.0) | **T** |
+| `tenants` | Institutions, codes and lifecycle status | |
+| `tenant_settings` | Locale, branding, policies, business date | T |
+| `subscription_plans` | Plans and prices | |
+| `plan_limits` | Limits and enabled modules per plan | |
+| `subscriptions` | Tenant plan, trial, grace and renewal dates | T |
+| `subscription_invoices` | Platform invoices | T |
+| `subscription_payments` | Payments to KUDIX | T I |
+| `support_tickets` | Support requests | T |
+| `support_ticket_messages` | Ticket conversation | T |
+| `support_access_grants` | Approved, time-limited support access | T |
+
+### Identity, security and control
+| Table | Purpose | Marks |
+|---|---|---|
+| `users` | Tenant staff, collectors and agent logins | T |
+| `permissions` | System permission list | |
+| `roles` | Tenant roles copied from templates | T |
+| `role_permissions` | Permissions held by roles | T |
+| `user_roles` | Role assignments and scope | T |
+| `user_branches` | Permitted branches | T |
+| `customer_portal_users` | Customer logins | T |
+| `auth_sessions` | Active, revocable sessions for all portals | |
+| `auth_tokens` | Hashed reset and invitation tokens | |
+| `auth_two_factor` | Encrypted 2FA secrets and hashed recovery codes | |
+| `login_attempts` | Login history and rate limiting | |
+| `approval_policies` | Approval rules by action, amount and branch | T |
+| `approval_requests` | Maker-checker requests | T B |
+| `approval_decisions` | Decision at each step | T I |
+| `idempotency_keys` | Prevents duplicate actions; stores request hash and result | T |
+| `number_sequences` | Customer, account, loan and receipt numbers | T |
+| `audit_logs` | Append-only audit events | I |
+| `job_runs` | Scheduled task history | |
+
+`audit_logs.tenant_id` is empty only for platform-level events. The login tables use an account type because they serve three separate user tables.
+
+### Branches and customers
+| Table | Purpose | Marks |
+|---|---|---|
+| `branches` | Branches and operating settings | T |
+| `customers` | Common details for every customer type | T B |
+| `customer_individuals` | Personal, Ghana Card and occupation details | T |
+| `customer_corporates` | Registration details of organisations | T |
+| `customer_addresses` | Addresses, including GhanaPost GPS | T |
+| `customer_contacts` | Next of kin and emergency contacts | T |
+| `customer_members` | Members of joint and group customers | T |
+| `customer_documents` | KYC file details and review status | T |
+| `customer_kyc_reviews` | KYC decisions | T I |
+| `customer_consents` | Privacy and messaging consent history | T I |
+| `customer_notes` | Staff notes | T |
+
+### Savings and Susu
+| Table | Purpose | Marks |
+|---|---|---|
+| `savings_products` | Limits, interest and dormancy rules | T |
+| `product_branches` | Branch availability for savings, Susu, loan and fixed-deposit products | T |
+| `fee_definitions` | Fees with effective dates | T |
+| `savings_accounts` | Accounts, balance, held amount and status | T B |
+| `savings_account_signatories` | Signing rules for joint and group accounts | T |
+| `savings_account_events` | Freeze, close and other status history | T I |
+| `savings_holds` | Amounts reserved or blocked | T |
+| `savings_transactions` | Account movements and running balance | T B I |
+| `savings_interest_accruals` | One accrual per account and day | T I |
+| `savings_schedules` | Expected recurring contributions | T |
+| `susu_products` | Cycle and commission rules | T |
+| `susu_accounts` | Susu accounts and assigned route | T B |
+| `susu_schedules` | Expected contributions | T |
+| `susu_collections` | Amounts collected and receipts | T B I |
+| `susu_payouts` | Cycle payouts and commission | T B I |
+| `collection_routes` | Areas, collection days and targets | T B |
+| `collector_assignments` | Collector and route history | T |
+| `collector_remittances` | Cash handed to tellers | T B I |
+
+### Lending
+| Table | Purpose | Marks |
+|---|---|---|
+| `loan_products` | Amount, term, interest, penalty and allocation rules | T |
+| `loan_product_stages` | Approval stages and limits | T |
+| `loan_applications` | Request, purpose, income and status | T B |
+| `loan_application_members` | Shares in a group loan | T |
+| `loan_assessments` | Affordability and credit assessment | T |
+| `loan_approvals` | Decision at each stage | T I |
+| `loan_documents` | Supporting documents | T |
+| `loan_guarantors` | Guarantors and commitments | T |
+| `loan_collateral` | Security and release status | T |
+| `loan_collateral_valuations` | Valuation history | T |
+| `loans` | Contract, copied rules, balances and status | T B |
+| `loan_disbursements` | Money released | T B I |
+| `loan_schedules` | Schedule versions | T |
+| `loan_schedule_items` | Instalments by component | T |
+| `loan_repayments` | Payments received | T B I |
+| `loan_repayment_allocations` | Payment split by instalment and component | T I |
+| `loan_charges` | Fees and penalties charged | T I |
+| `loan_interest_accruals` | One accrual per loan and day | T I |
+| `loan_restructures` | Reschedule, restructure and refinance events | T |
+| `loan_write_offs` | Write-offs | T I |
+| `loan_recovery_actions` | Follow-ups, promises and recoveries | T |
+| `loan_provision_rules` | Classification bands with effective dates | T |
+| `loan_provisions` | Period-end provision results | T I |
+
+### Cash and agents
+| Table | Purpose | Marks |
+|---|---|---|
+| `cash_accounts` | Vaults, tills and collector cash | T B |
+| `tellers` | Teller profiles and limits | T B |
+| `teller_sessions` | Opening, counted and closing amounts | T B |
+| `teller_cash_counts` | Count by denomination | T |
+| `teller_exceptions` | Authorised shortages and overages | T I |
+| `cash_transactions` | All cash movements | T B I |
+| `cash_transfers` | Two-sided vault and till transfers | T B |
+| `agents` | Agent registration, territory and limits | T B |
+| `agent_wallets` | Agent balances | T |
+| `agent_transactions` | Agent activity | T B I |
+| `agent_commission_rules` | Commission rules with effective dates | T |
+| `agent_commissions` | Commission earned | T I |
+| `agent_settlements` | Settlement with branch | T B |
+
+### Accounting, expenses and fixed deposits
+| Table | Purpose | Marks |
+|---|---|---|
+| `gl_accounts` | Chart of accounts and hierarchy | T |
+| `gl_mappings` | Accounts by event, product and branch | T |
+| `financial_periods` | Open, closing and closed periods | T |
+| `journal_entries` | Journal headers, source and reversal link | T B I |
+| `journal_lines` | Debits and credits with branch | T B I |
+| `bank_accounts` | Institution bank accounts | T |
+| `bank_statement_lines` | Imported statement lines | T |
+| `reconciliations` | Bank, provider and sub-ledger checks | T |
+| `reconciliation_items` | Matches and differences | T |
+| `expense_categories` | Expense types | T |
+| `vendors` | Suppliers | T |
+| `expenses` | Requests, approval and payment | T B |
+| `recurring_expenses` | Recurring expense templates | T B |
+| `other_income` | Non-operational income | T B |
+| `budgets` | Budget headers | T |
+| `budget_lines` | Amounts by account, branch and month | T |
+| `fixed_deposit_products` | Term, rate and early-withdrawal rules | T |
+| `fixed_deposits` | Deposits, maturity and instructions | T B |
+| `fixed_deposit_events` | Opening, accrual, payout, renewal and break | T I |
+
+### Integrations and communication
+| Table | Purpose | Marks |
+|---|---|---|
+| `payment_providers` | Supported provider list | |
+| `tenant_integrations` | Encrypted tenant provider settings | T |
+| `payment_transactions` | Provider payments and status | T |
+| `payment_status_history` | Each verified status change | T I |
+| `webhook_events` | Received callbacks and results | |
+| `ussd_sessions` | USSD session state | T |
+| `message_templates` | SMS and email templates | T |
+| `message_logs` | Queue, delivery result and retries | T |
+| `notifications` | In-app notices | T |
+| `export_logs` | Who exported what, and when | T I |
+
+`webhook_events.tenant_id` is empty until the callback has been authenticated and matched.
+
+### Added during Phase 2
+| Table | Reason |
+|---|---|
+| `schema_versions` | Records which schema version is installed |
+| `role_templates`, `role_template_permissions` | Hold the system roles until a tenant is created |
+| `gl_account_templates` | Holds the starter chart of accounts |
+| `gl_mapping_keys` | Lists the accounting events that each tenant must map |
+| `tenant_parameters` | Versioned tax, regulatory and policy values with effective dates |
+
+### Changed in version 1.1.0 (Phases 11 to 13)
+| Change | Reason |
+|---|---|
+| `customer_portal_users.pin_hash`, `.pin_failed` | PIN for phone banking, kept only as a hash, and the count of wrong ones |
+| Index on `ussd_sessions` by phone number and time | Limits how often one number may start a session |
+| Starting permissions of six standard roles | Fixed deposits, budgets and payments; only for institutions registered from then on |
+
+All other tables these phases use were designed in Phase 2. `tools/upgrade_database.php` brings a 1.0.0 database to 1.1.0.
+
+### Changed in version 1.2.0 (messages)
+| Change | Reason |
+|---|---|
+| Table `institution_emails` | Emails about the plan, the account, support, staff and announcements. Written together with the event, sent by the messages job, each event once (`dedupe_key`) |
+| `users.date_of_birth` | Birthday wishes to staff; may be empty |
+| New rows in `message_templates` when an institution already uses SMS | Switches on the new messages, except those about frozen accounts and held amounts |
+
+The mail server and the switches for institution emails are rows in `platform_settings`; the server's password is stored encrypted.
+
+## 4. Key constraints
+
+| Rule | Method |
+|---|---|
+| No cross-tenant links | Composite foreign keys that include `tenant_id` |
+| Each journal line is a debit or a credit | `CHECK`: exactly one side is greater than zero |
+| Journals balance | Trigger checks totals, overall and per branch, when status changes to `posted` |
+| Posted records are immutable | `BEFORE UPDATE` and `BEFORE DELETE` triggers; a transaction may only move to `reversed`, once its counter-entry is posted. Journals never change; their reversal is found through `reversal_of_id` |
+| Reversals mirror the original | Trigger compares amount, account and branch |
+| Maker is not the checker | Trigger, with the tenant's limited self-approval exception (Q9) |
+| Tills close only when explained | Trigger requires an authorised exception equal to the difference |
+| One reversal per transaction | Unique key on the reversal's original reference |
+| No duplicate provider payment | `UNIQUE (integration_id, provider_reference)` |
+| No duplicate request | `UNIQUE (tenant_id, action, idempotency_key)` |
+| One open session per till | Unique key on a value that is empty when the session is closed |
+| No double accrual | Unique key on account and accrual date |
+
+A database administrator can still remove triggers. In production, the application's database user must not have that privilege, and backups must be kept separately.
+
+## 5. Baseline data
+
+Phase 2 will seed only permissions, role templates, the provider list, inactive plans and default settings. It will contain no tenant, customer, password or API key. The first Super Admin will be created by a one-time command-line setup step.
+
+The starter chart of accounts is an editable template, copied when a tenant is created. An accountant should review it.
+
+## 6. Phase 2 validation
+
+The script will be imported into a clean database, then tested to confirm that:
+
+1. every table, foreign key and trigger is created, and the import finishes without errors;
+2. a cross-tenant link is rejected;
+3. an unbalanced journal cannot be posted;
+4. a posted journal cannot be changed or deleted;
+5. duplicate idempotency keys and provider references are rejected.

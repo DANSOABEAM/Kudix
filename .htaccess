@@ -1,0 +1,19 @@
+Options -Indexes
+DirectoryIndex index.php
+ServerSignature Off
+<FilesMatch "(^\.|~$|\.(sql|md|json|log|ini|bak|sh|bat|cnf|conf|key|pem|crt|enc|sig|gz|zip|tar|rar|7z|old|orig|save|swp|inc|dist|lock|yml|yaml|xlsx?|csv)$)">
+  Require all denied
+</FilesMatch>
+# KUDIX needs only these three ways of asking. Provider notices may use PUT.
+<LimitExcept GET POST HEAD PUT>
+  Require all denied
+</LimitExcept>
+# Pages send their own protective headers. These are for pictures, styles and scripts.
+<IfModule mod_headers.c>
+  Header always unset X-Powered-By
+  <FilesMatch "\.(css|js|png|jpe?g|webp|svg|ico|woff2?|ttf|txt)$">
+    Header set X-Content-Type-Options "nosniff"
+    Header set Cross-Origin-Resource-Policy "same-origin"
+    Header set Referrer-Policy "no-referrer"
+  </FilesMatch>
+</IfModule>

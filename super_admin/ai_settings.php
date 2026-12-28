@@ -1,0 +1,859 @@
+<?php
+declare(strict_types=1);
+/**
+ * KUDIX MICRO BANKING: super_admin/ai_settings.php
+ * General questions in the assistant: the key of the AI service, the model, who may use it, the daily limits, and what was used.
+ * The key is stored encrypted and is never shown again. What people ask is not stored; only that they asked and how much it used.
+ * Permission: platform_settings.view; .edit to change
+ *
+ * Complete page. Blocks marked KUDIX:BLOCK are identical in every page; edit them in
+ * tools/blocks/ and run "php tools/sync_blocks.php --write".
+ */
+const KUDIX_PORTAL = 'platform';
+
+// KUDIX:BLOCK CORE START
+// Configuration, errors, security headers, PDO connection, session, CSRF and audit.
+
+const KUDIX_IS_TENANT = KUDIX_PORTAL === 'tenant';
+const KUDIX_IS_CUSTOMER = KUDIX_PORTAL === 'customer';
+define('KUDIX_REQUEST_ID', bin2hex(random_bytes(8)));
+define('KUDIX_NONCE', base64_encode(random_bytes(18)));
+// The private folder is outside the web root. The default suits W:\xamp\htdocs\kudix\<portal>.
+define('KUDIX_PRIVATE_DIR', rtrim((string) (getenv('KUDIX_PRIVATE') ?: ($_SERVER['KUDIX_PRIVATE'] ?? dirname(__DIR__, 3) . '/kudix_private')), '/\\'));
+
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+error_reporting(E_ALL);
+
+function e(mixed $v): string { return htmlspecialchars((string) $v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
+
+/** Detailed log for administrators. Never pass passwords, tokens or secrets here. */
+function kudix_log(string $level, string $message): void
+{
+    $line = gmdate('Y-m-d\TH:i:s\Z') . " [$level] [" . KUDIX_REQUEST_ID . '] ' . basename((string) ($_SERVER['SCRIPT_NAME'] ?? '')) . ' ' . str_replace(["\r", "\n"], ' ', $message) . "\n";
+    if (!@error_log($line, 3, KUDIX_PRIVATE_DIR . '/logs/kudix-' . gmdate('Y-m-d') . '.log')) { error_log($line); }
+}
+
+/** Stops with a plain, safe message. */
+function kudix_stop(int $status, string $title, string $message): never
+{
+    while (ob_get_level() > 0) { ob_end_clean(); }
+    if (!headers_sent()) { http_response_code($status); header('Content-Type: text/html; charset=UTF-8'); }
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . e($title) . ' | KUDIX</title><link rel="icon" type="image/png" href="../assets/images/icon-48.png"><link rel="stylesheet" href="../assets/vendor/bootstrap/bootstrap.min.css"><link rel="stylesheet" href="../assets/css/kudix.css?v=' . (int) @filemtime(dirname(__DIR__) . '/assets/css/kudix.css') . '"></head><body class="k-stop"><main><span class="k-plate is-kudix"><span class="k-logo"><img src="../assets/images/logo.png" width="880" height="323" alt="KUDIX Micro Banking"></span></span><h1>' . e($title) . '</h1><p>' . e($message) . '</p><p class="k-ref">Reference ' . KUDIX_REQUEST_ID . '</p><a class="btn btn-primary" href="dashboard.php">Go to dashboard</a></main></body></html>';
+    exit;
+}
+
+set_error_handler(static function (int $no, string $msg, string $file, int $line): bool {
+    if (!(error_reporting() & $no)) { return false; }
+    throw new ErrorException($msg, 0, $no, $file, $line);
+});
+set_exception_handler(static function (Throwable $x): void {
+    kudix_log('error', get_class($x) . ': ' . $x->getMessage() . ' at ' . $x->getFile() . ':' . $x->getLine());
+    kudix_stop(500, 'Something went wrong', 'Your request could not be completed. Please try again, or give the reference below to support.');
+});
+ob_start();
+
+$kudixFile = KUDIX_PRIVATE_DIR . '/kudix.json';
+$config = is_file($kudixFile) ? json_decode((string) file_get_contents($kudixFile), true) : null;
+if (!is_array($config) || empty($config['app_key']) || empty($config['db'])) {
+    kudix_stop(503, 'KUDIX is not set up yet', 'The administrator needs to run the setup tool described in the installation guide.');
+}
+$isHttps = is_https();
+$isProduction = ($config['environment'] ?? 'production') !== 'development';
+if ($isProduction && !$isHttps) { kudix_stop(403, 'Secure connection required', 'Open this page using an address that starts with https://.'); }
+// The platform area can be limited to KUDIX's own addresses ("platform_addresses" in the private configuration). Others are told nothing.
+if (KUDIX_PORTAL === 'platform' && ($only = (array) ($config['platform_addresses'] ?? [])) !== [] && !address_in(client_ip(), $only)) { kudix_log('warning', 'Platform area refused for ' . client_ip()); kudix_stop(404, 'Page not found', 'Check the address and try again.'); }
+
+header("Content-Security-Policy: default-src 'none'; script-src 'self' 'nonce-" . KUDIX_NONCE . "'; style-src 'self' 'nonce-" . KUDIX_NONCE . "'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+header_remove('X-Powered-By');
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header('Referrer-Policy: no-referrer');
+header('Cross-Origin-Opener-Policy: same-origin');
+header('Cross-Origin-Resource-Policy: same-origin');
+header('X-Permitted-Cross-Domain-Policies: none');
+header('X-Robots-Tag: noindex, nofollow');
+header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+header('Cache-Control: no-store');
+if ($isHttps && $isProduction) { header('Strict-Transport-Security: max-age=31536000'); }
+
+// Database connection for this page.
+$db = new PDO(
+    sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $config['db']['host'], (int) ($config['db']['port'] ?? 3306), $config['db']['name']),
+    $config['db']['user'],
+    $config['db']['password'],
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false]
+);
+$db->exec("SET time_zone = '+00:00', sql_mode = 'STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'");
+
+/** Runs a prepared statement. SQL text must never contain user input. */
+function q(string $sql, array $params = []): PDOStatement
+{
+    global $db;
+    $s = $db->prepare($sql);
+    foreach (array_values($params) as $i => $v) {
+        $s->bindValue($i + 1, is_bool($v) ? (int) $v : $v, is_int($v) || is_bool($v) ? PDO::PARAM_INT : ($v === null ? PDO::PARAM_NULL : PDO::PARAM_STR));
+    }
+    $s->execute();
+    return $s;
+}
+function one(string $sql, array $params = []): ?array { return q($sql, $params)->fetch() ?: null; }
+
+/** True when an open page asks by itself for new figures. Such a request only reads: it never counts as activity and never changes the session. */
+function live_request(): bool { return ($_SERVER['HTTP_X_KUDIX_LIVE'] ?? '') === '1' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET'; }
+
+// Session. Each portal has its own cookie name, cookie path and storage folder.
+$sessionDir = KUDIX_PRIVATE_DIR . '/sessions/' . KUDIX_PORTAL;
+if (!is_dir($sessionDir) && !@mkdir($sessionDir, 0700, true) && !is_dir($sessionDir)) { throw new RuntimeException('Session folder is not writable'); }
+session_name('KUDIX_' . strtoupper(KUDIX_PORTAL));
+session_start([
+    'save_path' => $sessionDir, 'use_strict_mode' => true, 'use_only_cookies' => true, 'gc_maxlifetime' => 86400,
+    'cookie_lifetime' => 0, 'cookie_path' => rtrim(str_replace('\\', '/', dirname((string) $_SERVER['SCRIPT_NAME'])), '/') . '/',
+    'cookie_secure' => $isHttps, 'cookie_httponly' => true, 'cookie_samesite' => 'Lax',
+] + (live_request() ? ['read_and_close' => true] : []));
+
+function csrf_token(): string { return $_SESSION['csrf'] ??= bin2hex(random_bytes(32)); }
+function csrf_field(): string { return '<input type="hidden" name="csrf" value="' . csrf_token() . '">'; }
+/** Every POST calls this before doing anything else. */
+function csrf_check(): void
+{
+    $sent = $_POST['csrf'] ?? '';
+    if (!is_string($sent) || !isset($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'], $sent)) {
+        kudix_stop(419, 'This page has expired', 'Go back, refresh the page and try again. Nothing was changed.');
+    }
+}
+
+function redirect(string $page): never { while (ob_get_level() > 0) { ob_end_clean(); } header('Location: ' . $page, true, 303); exit; }
+function flash(string $type, string $message): void { $_SESSION['flash'][] = [$type, $message]; }
+/** Reads a text field safely; arrays and invalid UTF-8 become an empty string. */
+function input(string $name, int $max = 255, ?array $from = null): string
+{
+    $v = ($from ?? $_POST)[$name] ?? '';
+    return is_string($v) && mb_check_encoding($v, 'UTF-8') ? mb_substr(trim($v), 0, $max) : '';
+}
+/** Whether an address is in a list of addresses and ranges, such as 10.0.0.0/8. */
+function address_in(string $ip, array $list): bool
+{
+    $a = @inet_pton($ip); if ($a === false) { return false; }
+    foreach ($list as $r) {
+        [$net, $bits] = explode('/', trim((string) $r), 2) + [1 => (string) (strlen($a) * 8)]; $b = @inet_pton($net); if ($b === false || strlen($b) !== strlen($a) || !ctype_digit($bits) || (int) $bits > strlen($a) * 8) { continue; }
+        $whole = intdiv((int) $bits, 8); $rest = (int) $bits % 8; if (substr($a, 0, $whole) === substr($b, 0, $whole) && ($rest === 0 || (ord($a[$whole]) ^ ord($b[$whole])) >> (8 - $rest) === 0)) { return true; }
+    }
+    return false;
+}
+/** The visitor's address. What a visitor writes in a header is never believed: only a proxy named in the private configuration ("trusted_proxies") may pass an address on. */
+function client_ip(): string
+{
+    $plain = static fn(string $x): string => preg_replace('/^::ffff:(?=\d+\.)/i', '', trim($x)); $ip = $plain((string) ($_SERVER['REMOTE_ADDR'] ?? '')) ?: '0.0.0.0'; $trust = (array) ($GLOBALS['config']['trusted_proxies'] ?? []);
+    if ($trust === [] || !address_in($ip, $trust)) { return $ip; }
+    foreach (array_reverse(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''))) as $x) { $x = $plain($x); if (filter_var($x, FILTER_VALIDATE_IP) === false) { break; } $ip = $x; if (!address_in($x, $trust)) { break; } }
+    return $ip;
+}
+/** Whether the visitor's connection is encrypted, here or at a trusted proxy. */
+function is_https(): bool { return (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off') || (strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https' && address_in((string) ($_SERVER['REMOTE_ADDR'] ?? ''), (array) ($GLOBALS['config']['trusted_proxies'] ?? []))); }
+function client_agent(): string { return mb_substr(mb_scrub((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 'UTF-8'), 0, 255); }
+/** Date style chosen by the institution. */
+function date_style(): string { return $GLOBALS['kudixDateFormat'] ?? 'd M Y'; }
+function local_time(?string $utc, ?string $format = null): string
+{
+    global $kudixTimezone;
+    if ($utc === null || $utc === '') { return 'Never'; }
+    return (new DateTimeImmutable($utc, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($kudixTimezone ?? 'Africa/Accra'))->format($format ?? date_style() . ', H:i');
+}
+
+/** Append-only audit event. Never include passwords, tokens or secrets. */
+function audit(string $action, string $result = 'success', array $o = []): void
+{
+    // Work that KUDIX does by itself, such as posting a payment a provider confirmed, is recorded as the system's.
+    $auto = $GLOBALS['kudixSystem'] ?? null; $a = $o['account'] ?? ($auto === null ? ($GLOBALS['kudixAccount'] ?? null) : null);
+    $json = static fn($v) => $v === null ? null : json_encode($v, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+    q('INSERT INTO audit_logs (tenant_id, branch_id, actor_type, actor_id, actor_name, action, target_type, target_id, result, reason, before_data, after_data, ip_address, user_agent, request_id, support_grant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [
+        $o['tenant_id'] ?? ($auto[0] ?? $a['tenant_id'] ?? null), $o['branch_id'] ?? null,
+        $a === null ? 'system' : (KUDIX_IS_TENANT ? 'tenant_user' : (KUDIX_IS_CUSTOMER ? 'customer' : 'platform_admin')), $a['id'] ?? null, $a['full_name'] ?? $auto[1] ?? null,
+        $action, $o['target_type'] ?? null, isset($o['target_id']) ? (string) $o['target_id'] : null, $result, $o['reason'] ?? null,
+        $json($o['before'] ?? null), $json($o['after'] ?? null), client_ip(), client_agent(), KUDIX_REQUEST_ID, $o['support_grant_id'] ?? null,
+    ]);
+}
+// KUDIX:BLOCK CORE END
+
+// KUDIX:BLOCK AUTH START
+// Signed-in account, tenant resolution and permission checks.
+
+/** Loads the account from the server-side session. The tenant never comes from the browser. */
+function load_account(): ?array
+{
+    global $kudixTimezone;
+    if (empty($_SESSION['auth_token'])) { return null; }
+    $type = KUDIX_IS_TENANT ? 'tenant_user' : 'platform_admin';
+    $s = one('SELECT id, account_id, tenant_id, TIMESTAMPDIFF(SECOND, last_seen_at, UTC_TIMESTAMP()) AS idle_seconds, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), expires_at) AS open_seconds
+              FROM auth_sessions WHERE session_hash = ? AND account_type = ? AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP()',
+             [hash('sha256', $_SESSION['auth_token']), $type]);
+    if ($s === null) { return null; }
+
+    if (KUDIX_IS_TENANT) {
+        $a = one("SELECT u.id, u.tenant_id, u.username, u.full_name, u.email, u.must_change_password, u.password_changed_at,
+                         t.name AS tenant_name, t.code AS tenant_code, t.status AS tenant_status, t.logo_path, c.brand_primary, c.date_format,
+                         c.timezone, c.session_idle_minutes, c.require_two_factor, c.password_min_length, c.password_expiry_days
+                  FROM users u JOIN tenants t ON t.id = u.tenant_id JOIN tenant_settings c ON c.tenant_id = u.tenant_id
+                  WHERE u.id = ? AND u.tenant_id = ? AND u.status = 'active' AND t.status IN ('trial','active','grace','read_only')",
+                 [$s['account_id'], $s['tenant_id']]);
+    } else {
+        $a = one("SELECT a.id, NULL AS tenant_id, a.email AS username, a.full_name, a.email, a.must_change_password, a.password_changed_at, a.platform_role_id,
+                         r.name AS role_name, 'Africa/Accra' AS timezone, 20 AS session_idle_minutes, (SELECT setting_value FROM platform_settings WHERE setting_key = 'platform_two_factor') AS require_two_factor, 12 AS password_min_length, 0 AS password_expiry_days
+                  FROM platform_admins a JOIN platform_roles r ON r.id = a.platform_role_id AND r.is_active = 1
+                  WHERE a.id = ? AND a.status = 'active'", [$s['account_id']]);
+        // These accounts reach every institution, so a live system asks for a second step unless the platform chose otherwise.
+        if ($a !== null) { $a['require_two_factor'] = $a['require_two_factor'] === null ? (int) $GLOBALS['isProduction'] : (int) ($a['require_two_factor'] === '1'); }
+    }
+    if ($a === null || $s['idle_seconds'] > $a['session_idle_minutes'] * 60) {
+        q("UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(), revoke_reason = ? WHERE id = ? AND revoked_at IS NULL", [$a === null ? 'account unavailable' : 'idle timeout', $s['id']]);
+        return null;
+    }
+    if ($s['idle_seconds'] >= 30 && !live_request()) { q('UPDATE auth_sessions SET last_seen_at = UTC_TIMESTAMP() WHERE id = ?', [$s['id']]); }
+    $a['seconds_left'] = max(0, min($a['session_idle_minutes'] * 60 - (live_request() || $s['idle_seconds'] < 30 ? (int) $s['idle_seconds'] : 0), (int) $s['open_seconds']));
+
+    // Permission code => widest data scope granted by any current role.
+    $a['permissions'] = [];
+    if (KUDIX_IS_TENANT) {
+        $rank = ['own' => 1, 'branch' => 2, 'tenant' => 3];
+        $rows = q("SELECT p.code, ur.data_scope FROM user_roles ur
+                   JOIN roles r ON r.tenant_id = ur.tenant_id AND r.id = ur.role_id AND r.is_active = 1
+                   JOIN role_permissions rp ON rp.tenant_id = r.tenant_id AND rp.role_id = r.id
+                   JOIN permissions p ON p.id = rp.permission_id AND p.scope = 'tenant'
+                   WHERE ur.tenant_id = ? AND ur.user_id = ? AND (ur.valid_from IS NULL OR ur.valid_from <= UTC_DATE()) AND (ur.valid_to IS NULL OR ur.valid_to >= UTC_DATE())", [$a['tenant_id'], $a['id']]);
+        foreach ($rows as $r) {
+            if ($rank[$r['data_scope']] > ($rank[$a['permissions'][$r['code']] ?? ''] ?? 0)) { $a['permissions'][$r['code']] = $r['data_scope']; }
+        }
+        $a['modules'] = q("SELECT limit_key FROM plan_limits WHERE limit_type = 'module' AND is_enabled = 1 AND plan_id = (SELECT plan_id FROM subscriptions WHERE tenant_id = ? AND status <> 'superseded' ORDER BY id DESC LIMIT 1)", [$a['tenant_id']])->fetchAll(PDO::FETCH_COLUMN);
+        $a['branch_ids'] = q('SELECT branch_id FROM user_branches WHERE tenant_id = ? AND user_id = ?', [$a['tenant_id'], $a['id']])->fetchAll(PDO::FETCH_COLUMN);
+    } else {
+        foreach (q("SELECT p.code FROM platform_role_permissions rp JOIN permissions p ON p.id = rp.permission_id AND p.scope = 'platform' WHERE rp.platform_role_id = ?", [$a['platform_role_id']]) as $r) { $a['permissions'][$r['code']] = 'platform'; }
+    }
+    $a['session_id'] = (int) $s['id'];
+    $a['two_factor'] = one('SELECT enabled_at FROM auth_two_factor WHERE account_type = ? AND account_id = ? AND enabled_at IS NOT NULL', [$type, $a['id']]) !== null;
+    $kudixTimezone = $a['timezone']; $GLOBALS['kudixDateFormat'] = $a['date_format'] ?? null;
+    return $a;
+}
+$kudixAccount = load_account();
+
+/** Requires sign-in, and any overdue password change or two-factor setup. */
+function require_login(bool $allowIncomplete = false): array
+{
+    $a = $GLOBALS['kudixAccount'];
+    if ($a === null) {
+        if (live_request()) { while (ob_get_level() > 0) { ob_end_clean(); } http_response_code(401); exit; }
+        if (!empty($_SESSION['auth_token'])) { $_SESSION = []; session_regenerate_id(true); flash('warning', 'Your session has ended. Please sign in again.'); }
+        redirect('login.php');
+    }
+    if (!$allowIncomplete && security_step_needed($a) !== null) { redirect('security.php'); }
+    return $a;
+}
+function security_step_needed(array $a): ?string
+{
+    $expired = $a['password_expiry_days'] > 0 && $a['password_changed_at'] !== null && strtotime($a['password_changed_at'] . ' UTC') < time() - $a['password_expiry_days'] * 86400;
+    if ($a['must_change_password'] || $expired) { return 'Change your password to continue.'; }
+    if ($a['require_two_factor'] && !$a['two_factor']) { return (KUDIX_IS_TENANT ? 'Your institution requires' : 'Platform accounts need') . ' two-factor sign-in. Set it up to continue.'; }
+    return null;
+}
+/** Changes whenever something is recorded in the audit log, so an open page knows when to ask for new figures. */
+function live_mark(): string
+{
+    $t = $GLOBALS['kudixAccount']['tenant_id'] ?? null;
+    return substr(hash('sha256', 'mark' . (KUDIX_IS_TENANT ? q('SELECT id FROM audit_logs WHERE tenant_id = ? ORDER BY created_at DESC, id DESC LIMIT 1', [$t]) : q('SELECT MAX(id) FROM audit_logs'))->fetchColumn()), 0, 16);
+}
+/** Whether the signed-in person may see a customer's photo. Needs id, branch_id, assigned_officer_id and created_by of a customer of this institution. */
+function photo_visible(array $c): bool
+{
+    $a = $GLOBALS['kudixAccount']; $me = (int) $a['id'];
+    // People at the counter need the photo to recognise a customer of any branch they may serve.
+    if (array_filter(['savings_transactions.deposit', 'savings_transactions.withdraw', 'savings_transactions.transfer', 'loans.repay', 'susu_payouts.create'], 'can') !== []) { return true; }
+    $scope = $a['permissions']['customers.view'] ?? '';
+    if ($scope === 'tenant' || ($scope === 'branch' && in_array((int) $c['branch_id'], array_map('intval', $a['branch_ids']), true)) || ($scope === 'own' && in_array($me, [(int) $c['assigned_officer_id'], (int) $c['created_by']], true))) { return true; }
+    // A collector sees the customers of the routes they walk now.
+    return can('susu_collections.create') && one('SELECT s.id FROM susu_accounts s JOIN collector_assignments z ON z.tenant_id = s.tenant_id AND z.route_id = s.route_id AND z.collector_user_id = ? AND z.assigned_to IS NULL WHERE s.tenant_id = ? AND s.customer_id = ? LIMIT 1', [$me, $a['tenant_id'], $c['id']]) !== null;
+}
+/**
+ * Asks for the password again before a sensitive change, such as staff access, roles or provider keys. It guards a computer that was left open.
+ * One answer counts for 15 minutes, and signing in counts as an answer. What was filled in is kept and sent on. Call it after csrf_check(), and not on forms that send files.
+ */
+function confirm_person(): void
+{
+    global $db; $a = $GLOBALS['kudixAccount']; if (time() - (int) ($_SESSION['proved_at'] ?? 0) < 900) { return; } $wrong = false;
+    if (is_string($_POST['kudix_password'] ?? null)) {
+        if (password_verify($_POST['kudix_password'], (string) q('SELECT password_hash FROM ' . (KUDIX_IS_TENANT ? 'users' : 'platform_admins') . ' WHERE id = ?', [$a['id']])->fetchColumn())) { $_SESSION['proved_at'] = time(); unset($_SESSION['confirm_fails'], $_POST['kudix_password']); return; }
+        $wrong = true; audit('password.confirm_failed', 'denied');
+        if (($_SESSION['confirm_fails'] = ($_SESSION['confirm_fails'] ?? 0) + 1) >= 5) { q("UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(), revoke_reason = 'password checks failed' WHERE id = ?", [$a['session_id']]); redirect('login.php'); }
+    }
+    $keep = ''; $add = static function (string $name, mixed $v) use (&$add, &$keep): void { if (is_array($v)) { foreach ($v as $k => $x) { $add($name . '[' . $k . ']', $x); } } else { $keep .= '<input type="hidden" name="' . e($name) . '" value="' . e($v) . '">'; } };
+    foreach ($_POST as $k => $v) { if (!in_array($k, ['kudix_password', 'csrf'], true)) { $add((string) $k, $v); } }
+    http_response_code($wrong ? 422 : 200); page_start('Is it you?', 'This change affects security, so enter your password to go on.');
+    echo '<section class="k-panel k-panel-form">' . ($wrong ? '<div class="alert alert-danger" role="alert"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span>That password is not correct. Nothing was changed yet.</span></div>' : '') . '<form method="post">' . csrf_field() . $keep . '<label class="form-label" for="kudixPassword">Your password</label><input class="form-control mb-3" id="kudixPassword" name="kudix_password" type="password" autocomplete="current-password" required autofocus><button class="btn btn-primary">Continue</button> <a class="btn btn-link" href="' . e(basename((string) $_SERVER['SCRIPT_NAME'])) . '">Cancel</a></form><p class="k-empty mt-3 mb-0">You will not be asked again for 15 minutes.</p></section>';
+    page_end(); exit;
+}
+function can(string $permission): bool { return isset($GLOBALS['kudixAccount']['permissions'][$permission]); }
+/** Checked on every request, including POST, export and download. */
+function require_permission(string $permission): string
+{
+    if (!can($permission)) {
+        audit('access.denied', 'denied', ['target_type' => 'permission', 'target_id' => $permission]);
+        kudix_stop(403, 'You do not have access', 'Your role does not include this action. Ask your administrator if you need it.');
+    }
+    return $GLOBALS['kudixAccount']['permissions'][$permission];
+}
+/** Blocks business changes while an institution's subscription is read-only, or when its plan leaves out the module. */
+function require_writable_tenant(?string $module = null): void
+{
+    if ($module !== null && !in_array($module, $GLOBALS['kudixAccount']['modules'], true)) { kudix_stop(403, 'Not included in your plan', 'You can still view existing records. Contact KUDIX to add this to your plan.'); }
+    if (KUDIX_IS_TENANT && $GLOBALS['kudixAccount']['tenant_status'] === 'read_only') { kudix_stop(403, 'Your institution is in read-only mode', 'You can still view and export records. Contact KUDIX to renew the subscription.'); }
+}
+// KUDIX:BLOCK AUTH END
+
+// KUDIX:BLOCK FORMS START
+// Form fields, validation, tables, money and CSV helpers.
+
+/**
+ * Runs a change in one transaction. A DomainException is a message for the user; nothing is saved.
+ * Each read sees the latest saved data once its row is locked. When two changes block each other, one is repeated.
+ */
+function attempt(callable $work): bool
+{
+    global $db;
+    for ($try = 1; ; $try++) {
+        $db->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED'); $db->beginTransaction();
+        try { $work(); $db->commit(); return true; }
+        catch (DomainException $x) { $db->rollBack(); flash('danger', $x->getMessage()); return false; }
+        catch (Throwable $x) {
+            if ($db->inTransaction()) { $db->rollBack(); } $code = $x instanceof PDOException ? (int) ($x->errorInfo[1] ?? 0) : 0;
+            if ($code === 1213 && $try < 3) { usleep(random_int(20000, 90000)); continue; }
+            if ($code === 1213 || $code === 1205) { kudix_log('warning', 'Database busy: ' . $x->getMessage()); flash('danger', 'The system was busy and nothing was saved. Please try again.'); return false; }
+            throw $x;
+        }
+    }
+}
+function need(bool $ok, string $message): void { if (!$ok) { throw new DomainException($message); } }
+function is_duplicate(PDOException $x): bool { return ($x->errorInfo[1] ?? 0) === 1062; }
+
+/** Money as an exact decimal string, or null. Accepts thousands commas. */
+function parse_money(string $v, int $decimals = 2): ?string
+{
+    $v = str_replace([',', ' '], '', $v);
+    return preg_match('/^\d{1,13}(\.\d{1,' . $decimals . '})?$/', $v) ? bcadd($v, '0', 4) : null;
+}
+function money(mixed $v, string $currency = ''): string
+{
+    $v = bcadd((string) ($v ?? '0'), '0', 2); $neg = str_starts_with($v, '-'); [$w, $d] = explode('.', ltrim($v, '-'));
+    return ($currency !== '' ? $currency . ' ' : '') . ($neg ? '-' : '') . strrev(implode(',', str_split(strrev($w), 3))) . '.' . $d;
+}
+function parse_date(string $v): ?string { $d = DateTimeImmutable::createFromFormat('!Y-m-d', $v); return $d !== false && $d->format('Y-m-d') === $v ? $v : null; }
+function show_date(?string $d): string { return $d === null || $d === '' ? '-' : (new DateTimeImmutable($d))->format(date_style()); }
+/** Ghana numbers become +233XXXXXXXXX. Other countries need the international form. */
+function parse_phone(string $v, string $country = 'GH'): ?string
+{
+    $v = preg_replace('/[\s().-]/', '', $v);
+    if ($country === 'GH' && preg_match('/^(?:\+?233|0)([2-9]\d{8})$/', $v, $m)) { return '+233' . $m[1]; }
+    return $country !== 'GH' && preg_match('/^\+[1-9]\d{7,14}$/', $v) ? $v : null;
+}
+
+function field(string $name, string $label, mixed $value = '', string $type = 'text', array $attr = [], string $help = ''): string
+{
+    $id = 'f_' . preg_replace('/\W/', '_', $name) . (isset($attr['suffix']) ? '_' . $attr['suffix'] : ''); unset($attr['suffix']); $x = '';
+    foreach ($attr as $k => $v) { if ($v === true) { $x .= ' ' . $k; } elseif ($v !== false && $v !== null) { $x .= ' ' . $k . '="' . e($v) . '"'; } }
+    if ($help !== '') { $x .= ' aria-describedby="' . $id . '_help"'; }
+    $control = $type === 'textarea' ? "<textarea class=\"form-control\" id=\"$id\" name=\"" . e($name) . "\"$x>" . e($value) . '</textarea>' : "<input class=\"form-control\" type=\"$type\" id=\"$id\" name=\"" . e($name) . '" value="' . e($value) . "\"$x>";
+    return "<div class=\"k-field\"><label class=\"form-label\" for=\"$id\">" . e($label) . '</label>' . $control . ($help !== '' ? "<div class=\"form-text\" id=\"{$id}_help\">" . e($help) . '</div>' : '') . '</div>';
+}
+function choice(string $name, string $label, array $options, mixed $value = '', array $attr = [], string $help = ''): string
+{
+    $id = 'f_' . preg_replace('/\W/', '_', $name) . (isset($attr['suffix']) ? '_' . $attr['suffix'] : ''); $o = '';
+    foreach ($options as $k => $v) { $o .= '<option value="' . e($k) . '"' . ((string) $k === (string) $value ? ' selected' : '') . '>' . e($v) . '</option>'; }
+    return "<div class=\"k-field\"><label class=\"form-label\" for=\"$id\">" . e($label) . "</label><select class=\"form-select\" id=\"$id\" name=\"" . e($name) . '"' . (!empty($attr['required']) ? ' required' : '') . ">$o</select>" . ($help !== '' ? '<div class="form-text">' . e($help) . '</div>' : '') . '</div>';
+}
+function badge(string $status): string
+{
+    $good = ['active', 'paid', 'resolved', 'published', 'approved', 'success', 'posted', 'executed', 'verified', 'held', 'disbursed', 'applied']; $warn = ['trial', 'grace', 'pending', 'invited', 'issued', 'part_paid', 'open', 'in_progress', 'waiting', 'requested', 'read_only', 'draft', 'submitted', 'pending_close', 'dormant', 'incomplete', 'due', 'initiated', 'in_review', 'pending_disbursement']; $bad = ['suspended', 'overdue', 'expired', 'locked', 'denied', 'failed', 'rejected', 'reversed', 'frozen', 'missed', 'in_arrears', 'written_off'];
+    return '<span class="k-status ' . (in_array($status, $good, true) ? 'is-good' : (in_array($status, $bad, true) ? 'is-bad' : (in_array($status, $warn, true) ? 'is-warn' : ''))) . '">' . e(ucfirst(str_replace('_', ' ', $status))) . '</span>';
+}
+/** Returns [page number, SQL limit text]. */
+function paging(int $total, int $per = 25): array { $pages = max(1, (int) ceil($total / $per)); $p = min($pages, max(1, (int) input('page', 8, $_GET))); return [$p, $pages, " LIMIT $per OFFSET " . ($p - 1) * $per]; }
+function pager(int $page, int $pages, array $filters): string
+{
+    if ($pages < 2) { return ''; }
+    $u = static fn(int $n) => e('?' . http_build_query(['page' => $n] + array_filter($filters, static fn($v) => $v !== '')));
+    return '<nav class="k-pages" aria-label="Pages">' . ($page > 1 ? '<a class="btn btn-sm btn-outline-secondary" href="' . $u($page - 1) . '">Previous</a>' : '') . "<span>Page $page of $pages</span>" . ($page < $pages ? '<a class="btn btn-sm btn-outline-secondary" href="' . $u($page + 1) . '">Next</a>' : '') . '</nav>';
+}
+/** Sends a CSV with title and filters. Cells that look like formulas are neutralised. */
+function send_csv(string $file, array $about, array $head, iterable $rows): never
+{
+    while (ob_get_level() > 0) { ob_end_clean(); }
+    header('Content-Type: text/csv; charset=UTF-8'); header('Content-Disposition: attachment; filename="' . $file . '-' . gmdate('Ymd-His') . '.csv"');
+    $out = fopen('php://output', 'w'); fwrite($out, "\xEF\xBB\xBF");
+    $line = static fn(array $r) => fputcsv($out, array_map(static fn($v) => preg_match('/^[=+\-@\t\r]/', (string) $v) && !is_numeric($v) ? "'" . $v : (string) $v, array_values($r)), ',', '"', '');
+    $line($about); $line($head); foreach ($rows as $r) { $line($r); }
+    fclose($out); exit;
+}
+/** A complete form for one action. $confirm asks before it is sent. */
+function post_form(string $do, string $body, string $button, string $confirm = '', string $class = 'btn-primary', bool $files = false): string
+{
+    return '<form method="post"' . ($files ? ' enctype="multipart/form-data"' : '') . ($confirm !== '' ? ' data-confirm="' . e($confirm) . '" data-confirm-label="' . e($button) . '"' : '') . '>' . csrf_field() . '<input type="hidden" name="do" value="' . e($do) . '">' . $body . '<button class="btn ' . $class . '">' . e($button) . '</button></form>';
+}
+function check_box(string $name, string $label, bool $on = false, string $value = '1', bool $off = false): string { return '<label class="form-check k-field"><input class="form-check-input" type="checkbox" name="' . e($name) . '" value="' . e($value) . '"' . ($on ? ' checked' : '') . ($off ? ' disabled' : '') . '><span class="form-check-label">' . e($label) . '</span></label>'; }
+// KUDIX:BLOCK FORMS END
+
+// KUDIX:BLOCK LAYOUT START
+// Page frame. Markup, styles and scripts of each screen stay in that screen's own file.
+
+/** Address of the institution's own logo for the signed-in person, or null when it has none. */
+function org_logo(): ?string { $p = KUDIX_PORTAL === 'platform' ? '' : (string) ($GLOBALS['kudixAccount']['logo_path'] ?? ''); return $p === '' ? null : 'download.php?type=logo&v=' . substr(md5($p), 0, 8); }
+/** The institution's logo and the KUDIX logo beside each other, each on its white plate. Without an own logo the institution's initials take its place. */
+function logo_pair(string $name, ?string $logo, string $class = ''): string
+{
+    return '<span class="k-pair ' . $class . '"><span class="k-plate">' . ($logo !== null ? '<img src="' . e($logo) . '" alt="' . e($name) . '">' : '<b aria-hidden="true">' . e(initials($name)) . '</b>') . '</span><span class="k-plate is-kudix">' . logo_html() . '</span></span>';
+}
+/** Both logos at the top of a receipt, certificate or agreement. */
+function paper_logos(): string { $o = org_logo(); return '<span class="k-logos">' . ($o !== null ? '<img src="' . e($o) . '" alt="' . e((string) $GLOBALS['kudixAccount']['tenant_name']) . '">' : '') . '<img src="' . asset('images/logo.png') . '" alt="KUDIX Micro Banking"></span>'; }
+/** Letterhead of every printed page: the institution with its logo on the left, KUDIX on the right. It is seen only on paper and in a PDF. */
+function letterhead(): string
+{
+    $o = org_logo(); $i = KUDIX_PORTAL === 'platform' ? null : one('SELECT name, address, city, phone FROM tenants WHERE id = ?', [$GLOBALS['kudixAccount']['tenant_id']]);
+    return '<div class="k-letter">' . ($o !== null ? '<img src="' . e($o) . '" alt="">' : '') . '<p>' . ($i === null ? '<strong>KUDIX platform</strong>' : '<strong>' . e($i['name']) . '</strong><br>' . e(implode(', ', array_filter([$i['address'], $i['city'], $i['phone']])))) . '</p><img src="' . asset('images/logo.png') . '" alt="KUDIX Micro Banking"></div>';
+}
+function logo_html(): string { return '<span class="k-logo"><img src="' . asset('images/logo.png') . '" width="880" height="323" alt="KUDIX Micro Banking"></span>'; }
+/** The institution's own colour for buttons, links and highlights. */
+function brand_style(): string
+{
+    $c = (string) ($GLOBALS['kudixAccount']['brand_primary'] ?? '');
+    if (!preg_match('/^#[0-9a-f]{6}$/i', $c)) { return ''; }
+    $rgb = array_map('hexdec', str_split(substr($c, 1), 2)); $dark = implode(',', array_map(static fn($v) => (int) ($v * .78), $rgb));
+    return '<style nonce="' . KUDIX_NONCE . '">:root{--k-royal:' . $c . ';--k-royal-dark:rgb(' . $dark . ');--bs-link-color-rgb:' . implode(',', $rgb) . ';--bs-link-hover-color-rgb:' . $dark . '}</style>';
+}
+/** Address of a shared static file. It changes when the file changes, so browsers never use an old copy. */
+function asset(string $path): string { return '../assets/' . $path . '?v=' . (int) @filemtime(dirname(__DIR__) . '/assets/' . $path); }
+function html_head(string $title): void
+{
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#181430"><title>' . e($title) . ' | KUDIX Micro Banking</title><link rel="icon" type="image/png" sizes="48x48" href="' . asset('images/icon-48.png') . '"><link rel="icon" type="image/png" sizes="192x192" href="' . asset('images/icon-192.png') . '"><link rel="apple-touch-icon" href="' . asset('images/icon-192.png') . '"><link rel="preload" href="../assets/vendor/onest/onest-latin.woff2" as="font" type="font/woff2" crossorigin>'
+        . '<link rel="stylesheet" href="../assets/vendor/bootstrap/bootstrap.min.css"><link rel="stylesheet" href="../assets/vendor/fontawesome/css/all.min.css"><link rel="stylesheet" href="' . asset('css/kudix.css') . '">' . brand_style() . '</head>';
+}
+function show_flash(): void
+{
+    if (live_request()) { return; }
+    $icons = ['success' => 'circle-check', 'danger' => 'circle-exclamation', 'warning' => 'triangle-exclamation', 'info' => 'circle-info'];
+    foreach ($_SESSION['flash'] ?? [] as [$type, $text]) { echo '<div class="alert alert-' . e($type) . '" role="' . ($type === 'success' ? 'status' : 'alert') . '"><i class="fa-solid fa-' . ($icons[$type] ?? 'circle-info') . '" aria-hidden="true"></i><span>' . e($text) . '</span></div>'; }
+    unset($_SESSION['flash']);
+}
+function initials(string $name): string { preg_match_all('/(?<!\S)\p{L}/u', $name, $x); return $x[0] === [] ? '' : mb_strtoupper($x[0][0] . (count($x[0]) > 1 ? end($x[0]) : '')); }
+/** Address of a customer's photo, or null when there is none or the person may not see it. */
+function photo_url(int|string|null $id): ?string
+{
+    static $known = []; $id = (int) $id;
+    if ($id > 0 && !array_key_exists($id, $known)) {
+        if (KUDIX_IS_CUSTOMER) { $known[$id] = $id === (int) ($GLOBALS['kudixAccount']['customer_id'] ?? 0) && !empty($GLOBALS['kudixAccount']['photo_path']) ? 'download.php?type=photo&v=' . substr(md5($GLOBALS['kudixAccount']['photo_path']), 0, 8) : null; }
+        $c = KUDIX_IS_TENANT ? one('SELECT id, photo_path, branch_id, assigned_officer_id, created_by FROM customers WHERE tenant_id = ? AND id = ? AND photo_path IS NOT NULL', [$GLOBALS['kudixAccount']['tenant_id'], $id]) : null;
+        if (!KUDIX_IS_CUSTOMER) { $known[$id] = $c !== null && photo_visible($c) ? 'download.php?type=customer_photo&size=s&id=' . $id . '&v=' . substr(md5($c['photo_path']), 0, 8) : null; }
+    }
+    return $known[$id] ?? null;
+}
+/** Small round picture of a customer: the photo when there is one and the person may see it, otherwise the initials. */
+function customer_face(int|string|null $id, string $name): string
+{
+    $photo = photo_url($id);
+    return '<span class="k-face is-f' . crc32($name) % 5 . '" aria-hidden="true">' . e(initials($name)) . ($photo !== null ? '<img src="' . e($photo) . '" alt="" width="36" height="36" loading="lazy" decoding="async">' : '') . '</span>';
+}
+/** A customer wherever one is mentioned: picture, name and a small second line. */
+function who(int|string|null $id, ?string $name, ?string $more = '', string $href = ''): string
+{
+    return '<span class="k-who">' . customer_face($id, (string) $name) . '<span class="k-who-text">' . ($href !== '' ? '<a href="' . e($href) . '">' . e($name) . '</a>' : '<span>' . e($name) . '</span>') . ((string) $more !== '' ? '<small>' . e($more) . '</small>' : '') . '</span></span>';
+}
+/** A row of figure cards. Each is [label, shown value, icon, colour, note, note colour]. Colours: violet, green, red, amber, blue, ink. Note colours: good, bad, warn. */
+function figure_cards(array $cards): void
+{
+    if ($cards === []) { return; }
+    echo '<dl class="k-figures">';
+    foreach ($cards as $c) { echo '<div class="is-' . $c[3] . '"><dt>' . e($c[0]) . '</dt><dd>' . e($c[1]) . '</dd>' . (($c[4] ?? '') !== '' ? '<dd class="k-fig-note' . (($c[5] ?? '') !== '' ? ' is-' . $c[5] : '') . '">' . e($c[4]) . '</dd>' : '') . '<dd class="k-fig-icon" aria-hidden="true"><i class="fa-solid fa-' . $c[2] . '"></i></dd></div>'; }
+    echo '</dl>';
+}
+/** Numbered steps on a line. $at is the step being done now, counted from 0; a number past the end means all are done. */
+function path_steps(array $steps, int $at, bool $stopped = false): void
+{
+    echo '<ol class="k-path" aria-label="Progress">';
+    foreach (array_values($steps) as $n => $s) { $now = $n === $at; echo '<li class="' . ($n < $at ? 'is-done' : ($now ? ($stopped ? 'is-stopped' : 'is-now') : '')) . '"' . ($now ? ' aria-current="step"' : '') . '><b>' . ($n < $at ? '<i class="fa-solid fa-check" aria-hidden="true"></i><span class="visually-hidden">Done</span>' : ($now && $stopped ? '<i class="fa-solid fa-xmark" aria-hidden="true"></i>' : sprintf('%02d', $n + 1))) . '</b><span>' . e($s) . '</span></li>'; }
+    echo '</ol>';
+}
+/** The moving sky behind the sign-in and signed-out pages. */
+function away_sky(): string { return '<div class="k-away-sky" aria-hidden="true">' . str_repeat('<span class="k-away-glow"></span>', 4) . str_repeat('<span class="k-away-spark"></span>', 14) . '</div>'; }
+/** Frame for sign-in and password pages. */
+function auth_start(string $title, string $lead): void
+{
+    html_head($title); $place = function_exists('sign_in_place') ? sign_in_place() : null; $where = KUDIX_IS_TENANT ? 'Institution workspace' : (KUDIX_IS_CUSTOMER ? 'Customer access' : 'Platform administration');
+    echo '<body class="k-auth k-away ' . (KUDIX_PORTAL === 'platform' ? 'is-platform' : 'is-tenant') . '">' . away_sky() . '<main class="k-auth-box k-glass"><div class="k-auth-head"><a class="k-away-mark k-auth-logo' . ($place !== null ? ' is-pair' : '') . '" href="../index.php" aria-label="KUDIX Micro Banking, about">' . ($place !== null ? logo_pair($place['name'], $place['logo']) : '<span class="k-plate is-kudix">' . logo_html() . '</span>') . '</a><p class="k-away-org k-auth-portal" data-where="' . $where . '">' . ($place !== null ? e($place['name']) : $where) . '</p><h1>' . e($title) . '</h1><p class="k-lead">' . e($lead) . '</p></div>';
+    show_flash();
+}
+function auth_end(): void { echo '</main>' . chat_box(sign_in_help()) . '<script src="../assets/vendor/bootstrap/bootstrap.bundle.min.js"></script><script src="' . asset('js/kudix.js') . '"></script></body></html>'; }
+/** The small assistant in the corner. On signed-in pages it asks assistant.php; on sign-in pages it holds its few answers itself, because nobody is known yet. */
+function chat_box(?array $answers = null): string
+{
+    $icon = static fn(string $n): string => '<i class="fa-solid fa-' . $n . '" aria-hidden="true"></i>';
+    return '<link rel="stylesheet" href="' . asset('css/chat.css') . '"><div class="k-chat k-noprint" id="chat"' . ($answers === null ? ' data-key="' . substr(hash('sha256', 'chat' . csrf_token()), 0, 16) . '"' : '') . ' hidden><button type="button" class="k-chat-open" id="chatOpen" aria-expanded="false" aria-controls="chatBox" aria-label="Ask the KUDIX assistant" title="Ask the KUDIX assistant">' . $icon('comment-dots') . '</button>'
+        . '<section class="k-chat-box" id="chatBox" role="dialog" aria-labelledby="chatName" hidden><header>' . $icon('comment-dots') . '<h2 id="chatName">KUDIX assistant</h2><button type="button" id="chatNew" aria-label="Start again" title="Start again">' . $icon('rotate-right') . '</button><button type="button" id="chatClose" aria-label="Close the assistant" title="Close">' . $icon('xmark') . '</button></header><div class="k-chat-talk" id="chatTalk" role="log" aria-live="polite" tabindex="0" aria-label="Conversation"></div>'
+        . '<form id="chatForm" method="post" action="assistant.php">' . ($answers === null ? csrf_field() : '') . '<input type="text" name="q" maxlength="500" autocomplete="off" placeholder="Type your question" aria-label="Your question" required><button type="submit" aria-label="Send" title="Send">' . $icon('paper-plane') . '</button></form></section></div>'
+        . ($answers === null ? '' : '<script type="application/json" id="chatAnswers">' . json_encode($answers, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . '</script>') . '<script src="' . asset('js/chat.js') . '"></script>';
+}
+/** Questions people ask before they are signed in: [question, other words, answer, links]. */
+function sign_in_help(): array
+{
+    if (KUDIX_PORTAL === 'platform') { return ['hello' => 'Hello. I can help with signing in.', 'topics' => [
+        ['I forgot my password', 'reset lost password remember', 'Choose "Forgot your password?" and follow the link in the email.', [['Forgot your password?', 'forgot_password.php']]],
+        ['I am an institution or a customer', 'wrong page staff bank customer savings', 'This page is only for the KUDIX team. Staff and customers have their own sign-in pages.', [['Staff sign-in', '../tenant/login.php'], ['Customer sign-in', '../customer_portal/login.php']]],
+        ['My code is not accepted', 'two factor authenticator code phone wrong time', 'Check that the clock of your phone is set automatically, then use the newest code. Without your phone, ask a colleague of the platform team who manages accounts.', []]]]; }
+    if (KUDIX_IS_CUSTOMER) { return ['hello' => 'Hello. I can help with signing in to see your accounts.', 'topics' => [
+        ['How do I start?', 'first time new register join account begin starting code', 'Visit your branch with your ID. They give you a username and a starting code, which works for 72 hours. Then choose "Use your starting code" and set a password.', [['Use your starting code', 'activate.php']]],
+        ['I forgot my password', 'reset lost password remember', 'If your institution has your email, choose "Forgot your password?". Otherwise visit your branch; they check who you are and give you a new starting code.', [['Forgot your password?', 'forgot_password.php']]],
+        ['What is the institution code?', 'institution code short name', 'It is the short code of your savings or microfinance institution. It is printed or told to you with your username. Your branch can repeat it.', []],
+        ['I am locked out', 'locked blocked many wrong attempts', 'After several wrong passwords the account rests for a while. Wait and try again, or ask your branch.', []],
+        ['Someone asked for my password or PIN', 'fraud scam call stolen thief pin password safe', 'Do not give it. Nobody from your institution should ever ask for your password, PIN or starting code. Tell your branch at once; they can stop the access.', []]]]; }
+    return ['hello' => 'Hello. I can help with signing in.', 'topics' => [
+        ['I forgot my password', 'reset lost password remember', 'Choose "Forgot your password?" if you have an email address in KUDIX. Otherwise your administrator can make a reset link for you.', [['Forgot your password?', 'forgot_password.php']]],
+        ['What is the institution code?', 'institution code short name', 'It is the short code of your institution. Your administrator gave it to you with your username, and it is the same for all your colleagues.', []],
+        ['I am locked out', 'locked blocked many wrong attempts unlock', 'After several wrong passwords the account is locked for a while. Wait and try again, or ask your administrator to unlock it.', []],
+        ['My code is not accepted', 'two factor authenticator code phone wrong time lost', 'Check that the clock of your phone is set automatically, then use the newest code. If you lost the phone, your administrator can turn two-factor sign-in off after checking who you are.', []],
+        ['Where do I manage all institutions?', 'platform super admin administrator owner add institution tenants several companies kudix team', 'That is done in the platform area, which has its own sign-in with an email address. An account of one institution cannot open it. After signing in there, choose Institutions in the menu.', [['Platform sign-in', '../super_admin/login.php']]],
+        ['I am a customer', 'customer savings loan balance account portal', 'Customers have their own sign-in page.', [['Customer sign-in', '../customer_portal/login.php']]]]];
+}
+
+/** Reminder shown to administrators in the last 7 days of a period and during grace. */
+function renewal_notice(int $tenantId): ?string
+{
+    $s = one("SELECT status, current_period_end, grace_ends_on, cancelled_at FROM subscriptions WHERE tenant_id = ? AND status IN ('trial','active','grace') ORDER BY id DESC LIMIT 1", [$tenantId]);
+    if ($s === null) { return null; }
+    $zone = (string) (q("SELECT setting_value FROM platform_settings WHERE setting_key = 'default_timezone'")->fetchColumn() ?: 'Africa/Accra');
+    $today = new DateTimeImmutable((new DateTimeImmutable('now', new DateTimeZone($zone)))->format('Y-m-d')); $show = static fn(string $d): string => (new DateTimeImmutable($d))->format(date_style());
+    if ($s['status'] === 'grace' && $s['grace_ends_on'] !== null) { return 'Your KUDIX subscription is unpaid. Access becomes read-only after ' . $show($s['grace_ends_on']) . '.'; }
+    $end = new DateTimeImmutable($s['current_period_end']);
+    if ($end > $today->modify('+7 days')) { return null; }
+    if ($s['cancelled_at'] !== null) { return 'Your KUDIX subscription is cancelled. Access becomes read-only after ' . $show($s['current_period_end']) . '.'; }
+    return ($s['status'] === 'trial' ? 'Your free trial' : 'Your paid KUDIX period') . ' ends on ' . $show($s['current_period_end']) . '. Pay the next invoice to continue.';
+}
+/** Frame for signed-in pages: top bar with menus, then the page. A page about one customer passes [ID, name] to show the picture beside the title. Items before the first heading stand alone; the others open from their heading. */
+function page_start(string $title, string $lead = '', ?array $customer = null): void
+{
+    $a = $GLOBALS['kudixAccount']; $here = basename((string) $_SERVER['SCRIPT_NAME']);
+    $menu = KUDIX_IS_CUSTOMER
+        ? [['dashboard.php', 'Overview', 'house', null], ['accounts.php', 'Accounts', 'piggy-bank', null], ['loans.php', 'Loans', 'hand-holding-hand', null, 'loans'], ['statements.php', 'Statements', 'file-lines', null], ['notices.php', 'Notices', 'bell', null], ['profile.php', 'My details', 'user', null]]
+        : (KUDIX_IS_TENANT
+        ? [['dashboard.php', 'Dashboard', 'gauge-high', 'dashboard.view'], ['counter.php', 'Counter', 'money-bill-transfer', ['savings_transactions.deposit', 'savings_transactions.withdraw', 'savings_transactions.transfer'], 'savings'], ['customers.php', 'Customers', 'address-book', 'customers.view'], ['approvals.php', 'Approvals', 'circle-check', 'approvals.view'],
+            ['', 'Savings'], ['savings_accounts.php', 'Savings accounts', 'piggy-bank', 'savings_accounts.view', 'savings'], ['savings_transactions.php', 'Transactions', 'receipt', 'savings_transactions.view', 'savings'], ['fixed_deposits.php', 'Fixed deposits', 'vault', 'fixed_deposits.view', 'fixed_deposits'], ['savings_products.php', 'Savings products', 'sliders', 'savings_products.view', 'savings'], ['deposit_products.php', 'Deposit products', 'list-check', 'fixed_deposits.edit', 'fixed_deposits'],
+            ['', 'Cash'], ['till.php', 'My till', 'cash-register', 'teller_sessions.open', 'savings'], ['cash.php', 'Tills and vaults', 'vault', ['tellers.view', 'cash.view', 'teller_sessions.view'], 'savings'], ['cash_book.php', 'Cash book', 'book', 'cash.view', 'savings'], ['day_close.php', 'Day close', 'calendar-check', 'periods.view'], ['payments.php', 'Payments', 'mobile-screen', 'payments.view', 'payments'], ['payment_reconcile.php', 'Provider reconciliation', 'right-left', 'payments.reconcile', 'payments'],
+            ['', 'Susu'], ['collect.php', 'Collect', 'hand-holding-dollar', 'susu_collections.create', 'susu'], ['susu_payout.php', 'Pay out', 'money-bill-wave', 'susu_payouts.create', 'susu'], ['susu_accounts.php', 'Susu accounts', 'book-open', 'susu_accounts.view', 'susu'], ['remittances.php', 'Collector cash', 'wallet', 'remittances.view', 'susu'], ['routes.php', 'Routes', 'route', 'routes.view', 'susu'], ['field_monitor.php', 'Field monitor', 'satellite-dish', 'susu_collections.view', 'susu'], ['susu_report.php', 'Susu report', 'chart-column', 'susu_collections.view', 'susu'], ['susu_products.php', 'Susu products', 'list-check', 'susu_products.view', 'susu'],
+            ['', 'Loans'], ['loan_applications.php', 'Applications', 'file-signature', 'loan_applications.view', 'loans'], ['loans.php', 'Loans', 'hand-holding-hand', 'loans.view', 'loans'], ['loan_repay.php', 'Take repayment', 'coins', 'loans.repay', 'loans'], ['credit_officers.php', 'Credit officers and PAR', 'user-tie', 'loans.view', 'loans'], ['loan_report.php', 'Loan report', 'chart-pie', 'loans.view', 'loans'], ['loan_products.php', 'Loan products', 'sliders', 'loan_products.view', 'loans'],
+            ['', 'Agents'], ['agent_desk.php', 'Serve customers', 'store', 'agent_services.create', 'agents'], ['agent_settle.php', 'Settle with agent', 'handshake', 'agent_settlements.create', 'agents'], ['agents.php', 'Agents', 'shop', 'agents.view', 'agents'], ['field_monitor.php', 'Field monitor', 'satellite-dish', 'agents.view', 'agents'], ['agent_report.php', 'Agent report', 'chart-line', 'agents.view', 'agents'], ['agent_rules.php', 'Agent services', 'percent', 'agents.view', 'agents'],
+            ['', 'Expenses'], ['expenses.php', 'Expenses', 'file-invoice-dollar', 'expenses.view', 'expenses'], ['other_income.php', 'Other income', 'circle-dollar-to-slot', 'other_income.view', 'expenses'], ['budgets.php', 'Budgets', 'bullseye', 'budgets.view', 'expenses'], ['expense_report.php', 'Spending report', 'chart-column', 'expenses.view', 'expenses'], ['expense_setup.php', 'Categories and suppliers', 'tags', 'expenses.view', 'expenses'],
+            ['', 'Accounting'], ['accounting.php', 'Accounting overview', 'scale-balanced', ['journals.view', 'accounts.view', 'reports_financial.view'], 'accounting'], ['journals.php', 'Journals', 'book-journal-whills', 'journals.view', 'accounting'], ['chart_of_accounts.php', 'Chart of accounts', 'sitemap', 'accounts.view', 'accounting'], ['financial_statements.php', 'Financial statements', 'file-lines', 'reports_financial.view', 'accounting'], ['bank_accounts.php', 'Bank accounts', 'building-columns', 'bank_accounts.view', 'accounting'], ['reconciliations.php', 'Reconciliations', 'check-double', 'reconciliations.view', 'accounting'], ['cash_differences.php', 'Shortages and overages', 'plus-minus', 'journals.view', 'accounting'], ['loan_provisions.php', 'Loan provisions', 'umbrella', 'journals.view', 'accounting'], ['interest_corrections.php', 'Interest corrections', 'pen-to-square', 'savings_interest.post', 'accounting'], ['periods.php', 'Periods', 'calendar-days', 'periods.view', 'accounting'], ['posting_accounts.php', 'Posting accounts', 'arrows-split-up-and-left', 'gl_mappings.view', 'accounting'],
+            ['', 'Reports'], ['reports.php', 'All reports', 'chart-column', ['reports_customers.view', 'reports_savings.view', 'reports_loans.view', 'reports_cash.view', 'reports_financial.view']], ['analytics.php', '12-month trends', 'chart-line', ['reports_customers.view', 'reports_savings.view', 'reports_loans.view', 'reports_financial.view']],
+            ['', 'Administration'], ['branches.php', 'Branches', 'code-branch', 'branches.view'], ['staff.php', 'Staff', 'users', 'staff.view'], ['security_check.php', 'Security check', 'shield-halved', ['staff.view', 'audit.view']], ['roles.php', 'Roles', 'user-shield', 'roles.view'], ['settings.php', 'Settings', 'gear', 'settings.view'], ['rules.php', 'Rules and reminders', 'bell', 'settings.view'], ['subscription.php', 'Subscription', 'file-invoice', 'settings.view'], ['messages.php', 'Messages', 'message', 'messages.view', 'messaging'], ['sms_settings.php', 'SMS settings', 'comment-sms', 'integrations.view', 'messaging'], ['integrations.php', 'Connections', 'plug', 'integrations.view'], ['support.php', 'Support', 'life-ring', 'support.view'], ['audit_logs.php', 'Audit log', 'clipboard-list', 'audit.view']]
+        : [['dashboard.php', 'Dashboard', 'gauge-high', 'platform_dashboard.view'], ['tenants.php', 'Institutions', 'building-columns', 'platform_tenants.view'],
+            ['', 'Revenue'], ['subscriptions.php', 'Subscriptions', 'rotate', 'platform_subscriptions.view'], ['billing.php', 'Billing', 'file-invoice', 'platform_billing.view'], ['plans.php', 'Plans', 'layer-group', 'platform_plans.view'], ['reports.php', 'Reports', 'chart-column', 'platform_reports.view'],
+            ['', 'Support'], ['tickets.php', 'Support tickets', 'life-ring', 'platform_tickets.view'], ['support_access.php', 'Support access', 'key', 'platform_support_access.view'], ['announcements.php', 'Announcements', 'bullhorn', 'platform_announcements.view'], ['institution_emails.php', 'Emails to institutions', 'envelope', 'platform_settings.view'],
+            ['', 'Administration'], ['admins.php', 'Platform team', 'users-gear', 'platform_admins.view'], ['providers.php', 'Providers', 'plug', 'platform_settings.view'], ['ai_settings.php', 'Assistant', 'comment-dots', 'platform_settings.view'], ['health.php', 'System health', 'heart-pulse', 'platform_settings.view'], ['settings.php', 'Settings', 'gear', 'platform_settings.view'], ['audit_logs.php', 'Audit log', 'clipboard-list', 'platform_audit.view']]);
+    $new = KUDIX_IS_CUSTOMER ? [] : (KUDIX_IS_TENANT
+        ? [['customer_add.php', 'Customer', 'user-plus', 'customers.create'], ['savings_open.php', 'Savings account', 'piggy-bank', 'savings_accounts.create', 'savings'], ['deposit_open.php', 'Fixed deposit', 'vault', 'fixed_deposits.create', 'fixed_deposits'], ['susu_open.php', 'Susu account', 'book-open', 'susu_accounts.create', 'susu'], ['loan_apply.php', 'Loan application', 'file-signature', 'loan_applications.create', 'loans'], ['payment_new.php', 'Payment', 'mobile-screen', 'payments.create', 'payments'], ['expense.php?new=1', 'Expense', 'file-invoice-dollar', 'expenses.create', 'expenses'], ['journal_new.php', 'Accounting entry', 'book-journal-whills', 'journals.create', 'accounting'], ['staff_member.php', 'Staff member', 'user-tie', 'staff.create']]
+        : [['add_tenant.php', 'Institution', 'building-columns', 'platform_tenants.create'], ['announcements.php', 'Announcement', 'bullhorn', 'platform_announcements.create']]);
+    $parents = ['customer.php' => 'customers.php', 'customer_add.php' => 'customers.php', 'customer_import.php' => 'customers.php', 'portal_access.php' => 'customers.php', 'savings_account.php' => 'savings_accounts.php', 'savings_open.php' => 'savings_accounts.php', 'statement.php' => 'savings_accounts.php', 'receipt.php' => 'savings_transactions.php', 'fixed_deposit.php' => 'fixed_deposits.php', 'deposit_open.php' => 'fixed_deposits.php', 'deposit_receipt.php' => 'fixed_deposits.php', 'deposit_certificate.php' => 'fixed_deposits.php', 'expense.php' => 'expenses.php', 'payment.php' => 'payments.php', 'payment_new.php' => 'payments.php', 'susu_account.php' => 'susu_accounts.php', 'susu_open.php' => 'susu_accounts.php', 'susu_statement.php' => 'susu_accounts.php', 'susu_receipt.php' => 'susu_accounts.php', 'collection_sheet.php' => 'routes.php', 'loan_apply.php' => 'loan_applications.php', 'loan_application.php' => 'loan_applications.php', 'loan.php' => 'loans.php', 'loan_receipt.php' => 'loans.php', 'loan_agreement.php' => 'loans.php', 'loan_statement.php' => 'loans.php', 'agent.php' => 'agents.php', 'agent_receipt.php' => can('agents.view') ? 'agents.php' : 'agent_desk.php', 'agent_statement.php' => can('agents.view') ? 'agents.php' : 'agent_desk.php', 'journal.php' => 'journals.php', 'journal_new.php' => 'journals.php', 'ledger.php' => 'chart_of_accounts.php', 'bank_statement.php' => 'bank_accounts.php', 'bank_reconcile.php' => 'bank_accounts.php', 'staff_member.php' => 'staff.php', 'add_tenant.php' => 'tenants.php', 'tenant_profile.php' => 'tenants.php', 'invoice.php' => 'billing.php', 'support_view.php' => 'support_access.php'];
+    $current = $parents[$here] ?? $here; $back = ''; $icon = static fn(string $n): string => '<i class="fa-solid fa-' . $n . '" aria-hidden="true"></i>';
+    $allowed = static fn(array $m): bool => (!isset($m[4]) || in_array($m[4], $a['modules'], true)) && ($m[3] === null || array_filter((array) $m[3], 'can') !== []);
+    // Requests of other people that wait in this person's branches. Someone who only asks sees no number.
+    $wait = 0; if (KUDIX_IS_TENANT && can('approvals.approve') && (($s = $a['permissions']['approvals.view'] ?? 'own') !== 'own')) { $ids = $a['branch_ids'] ?: [0]; $wait = (int) q("SELECT COUNT(*) FROM approval_requests WHERE tenant_id = ? AND status = 'pending' AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP()) AND requested_by <> ?" . ($s === 'tenant' ? '' : ' AND branch_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'), [$a['tenant_id'], $a['id'], ...($s === 'tenant' ? [] : $ids)])->fetchColumn(); }
+    $item = static fn(array $m, string $class): string => '<li><a class="' . $class . ($m[0] === $current ? ' active" aria-current="page' : '') . '" href="' . $m[0] . '">' . $icon($m[2]) . '<span>' . e($m[1]) . '</span>' . ($m[0] === 'approvals.php' && $wait > 0 ? '<b class="k-badge">' . ($wait > 99 ? '99+' : $wait) . '<span class="visually-hidden"> waiting</span></b>' : '') . '</a></li>';
+    $groups = []; $g = '';
+    foreach ($menu as $m) { if ($m[0] === '') { $g = $m[1]; continue; } if (!$allowed($m)) { continue; } $groups[$g][] = $m; if ($m[0] === $current && ($current !== $here || (isset($_GET['id']) && in_array($here, ['other_income.php', 'budgets.php', 'integrations.php'], true)))) { $back = '<a class="k-back" href="' . $m[0] . '">' . e($m[1]) . '</a>'; } }
+    $bar = '';
+    foreach ($groups as $g => $items) {
+        if ($g === '' || count($items) === 1) { foreach ($items as $m) { $bar .= $item($m, 'k-nav-link'); } continue; }
+        $on = in_array($current, array_column($items, 0), true);
+        $bar .= '<li class="dropdown"><button type="button" class="k-nav-link dropdown-toggle' . ($on ? ' active' : '') . '" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">' . e($g) . ($on ? '<span class="visually-hidden"> (current section)</span>' : '') . '</button><ul class="dropdown-menu' . (count($items) > 7 ? ' k-menu-wide' : '') . '">' . implode('', array_map(static fn($m) => $item($m, 'dropdown-item'), $items)) . '</ul></li>';
+    }
+    // Where the page belongs: shown as a trail in the page header, and as links at the foot.
+    $trail = ''; $art = $here === 'guide.php' ? 'circle-question' : 'shield-halved'; foreach ($groups as $g => $items) { foreach ($items as $m) { if ($m[0] === $current) { $art = $m[2]; $trail = $g; } } }
+    $GLOBALS['kudixFoot'] = array_slice(array_filter($groups, static fn($items, $g) => count($items) > 1 || $g === '', ARRAY_FILTER_USE_BOTH), 0, 5, true);
+    $new = array_values(array_filter($new, $allowed)); $name = (string) $a['full_name']; $initials = initials($name); $org = KUDIX_PORTAL !== 'platform' ? $a['tenant_name'] : 'KUDIX platform';
+    $seek = array_filter(KUDIX_IS_TENANT ? ['customers.view', 'savings_accounts.view', 'susu_accounts.view', 'loans.view', 'loan_applications.view', 'fixed_deposits.view', 'expenses.view', 'agents.view', 'journals.view', 'staff.view'] : ['platform_tenants.view', 'platform_billing.view', 'platform_tickets.view', 'platform_admins.view'], 'can') !== []; $hint = KUDIX_IS_TENANT ? 'Search customers, accounts, loans' : 'Search institutions, invoices, tickets';
+    html_head($title);
+    echo '<body class="k-app ' . (KUDIX_PORTAL === 'platform' ? 'is-platform' : 'is-tenant') . '"><a class="visually-hidden-focusable k-skip" href="#content">Skip to content</a><header class="k-head"><div class="k-wrap k-head-top"><button class="k-menu-btn d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#menu" aria-controls="menu" aria-label="Open menu">' . $icon('bars') . '</button><a class="k-home-link" href="dashboard.php" aria-label="KUDIX Micro Banking, dashboard"><span class="k-plate is-kudix">' . logo_html() . '</span></a>'
+        . '<div class="k-org">' . (($own = org_logo()) !== null ? '<span class="k-plate"><img class="k-org-logo" src="' . e($own) . '" alt=""></span>' : '') . '<span class="k-org-name">' . e($org) . '</span></div>'
+        . ($seek && $here !== 'search.php' ? '<form class="k-seek" role="search" action="search.php" method="get"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" name="q" id="seek" maxlength="100" autocomplete="off" placeholder="' . $hint . '" aria-label="' . $hint . '" aria-controls="seekList"><kbd aria-hidden="true">/</kbd><div class="k-seek-list" id="seekList" role="region" aria-label="Search results" hidden></div></form>' : '')
+        . '<div class="k-tools">' . ($seek ? '<a class="k-seek-link" href="search.php" aria-label="Search">' . $icon('magnifying-glass') . '</a>' : '')
+        . (count($new) === 1 ? '<a class="k-new" href="' . $new[0][0] . '" aria-label="New ' . e(lcfirst($new[0][1])) . '">' . $icon('plus') . '<span>' . e($new[0][1]) . '</span></a>' : '')
+        . (count($new) > 1 ? '<div class="dropdown"><button type="button" class="k-new dropdown-toggle" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">' . $icon('plus') . '<span>New</span></button><ul class="dropdown-menu dropdown-menu-end">' . implode('', array_map(static fn($m) => '<li><a class="dropdown-item" href="' . $m[0] . '">' . $icon($m[2]) . '<span>' . e($m[1]) . '</span></a></li>', $new)) . '</ul></div>' : '')
+        . (KUDIX_PORTAL !== 'platform' ? '<a class="k-bell" href="' . (KUDIX_IS_TENANT ? 'notifications.php' : 'notices.php') . '" data-live="bell" aria-label="Notices' . (($n = (int) q('SELECT COUNT(*) FROM notifications WHERE tenant_id = ? AND ' . (KUDIX_IS_TENANT ? 'user_id' : 'customer_portal_user_id') . ' = ? AND read_at IS NULL', [$a['tenant_id'], $a['id']])->fetchColumn()) > 0 ? ", $n unread" : '') . '">' . $icon('bell') . ($n > 0 ? '<span aria-hidden="true">' . ($n > 99 ? '99+' : $n) . '</span>' : '') . '</a>' : '')
+        . '<div class="dropdown"><button type="button" class="k-me dropdown-toggle" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" aria-label="Your account, ' . e($name) . '"><span class="k-avatar" aria-hidden="true">' . e($initials) . '</span><span class="k-me-name">' . e($name) . '</span></button><div class="dropdown-menu dropdown-menu-end"><p class="k-me-head"><strong>' . e($name) . '</strong><span>' . e($org) . '</span></p><a class="dropdown-item' . ($here === 'security.php' ? ' active" aria-current="page' : '') . '" href="security.php">' . $icon('shield-halved') . '<span>My security</span></a>' . (KUDIX_IS_TENANT && can('integrations.edit') && in_array('messaging', $GLOBALS['kudixAccount']['modules'], true) ? '<a class="dropdown-item' . ($here === 'sms_settings.php' ? ' active" aria-current="page' : '') . '" href="sms_settings.php">' . $icon('comment-sms') . '<span>SMS settings</span></a>' : '') . (KUDIX_IS_TENANT ? '<a class="dropdown-item' . ($here === 'guide.php' ? ' active" aria-current="page' : '') . '" href="guide.php">' . $icon('circle-question') . '<span>Find a task</span></a>' : '') . '<form method="post" action="logout.php">' . csrf_field() . '<button class="dropdown-item" type="submit">' . $icon('right-from-bracket') . '<span>Sign out</span></button></form></div></div></div></div>'
+        . '<nav class="k-nav offcanvas-lg offcanvas-start" id="menu" tabindex="-1" aria-label="Main menu"><div class="k-nav-top d-lg-none"><span class="k-plate is-kudix">' . logo_html() . '</span><button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#menu" aria-label="Close menu"></button></div><ul class="k-wrap k-nav-list">' . $bar . '</ul></nav></header><div class="k-body">';
+    if (KUDIX_IS_TENANT && $a['tenant_status'] === 'read_only') { echo '<div class="k-banner" role="status">Your institution is in read-only mode. You can view and export records, but not change them.</div>'; }
+    if (KUDIX_IS_TENANT && can('settings.view') && ($notice = renewal_notice((int) $a['tenant_id'])) !== null) { echo '<div class="k-banner" role="status">' . e($notice) . ' <a href="subscription.php">View subscription</a></div>'; }
+    if (KUDIX_IS_TENANT && one("SELECT id FROM support_access_grants WHERE tenant_id = ? AND status = 'approved' AND expires_at > UTC_TIMESTAMP() LIMIT 1", [$a['tenant_id']]) !== null) { echo '<div class="k-banner" role="status">KUDIX support currently has approved read-only access. An administrator can end it on the Support page.</div>'; }
+    echo '<main id="content" class="k-content" data-left="' . (int) $a['seconds_left'] . '" data-idle="' . (int) $a['session_idle_minutes'] * 60 . '"' . (KUDIX_IS_CUSTOMER ? '' : ' data-mark="' . live_mark() . '"') . '>' . letterhead() . '<div class="k-title' . ($here === 'dashboard.php' && KUDIX_PORTAL !== 'platform' ? ' has-pair' : '') . '">' . ($here === 'dashboard.php' ? '' : '<nav class="k-crumbs" aria-label="Where you are"><a href="dashboard.php">' . (KUDIX_IS_CUSTOMER ? 'Overview' : 'Dashboard') . '</a>' . ($trail !== '' ? '<span>' . e($trail) . '</span>' : '') . $back . '</nav>') . ($here === 'dashboard.php' && KUDIX_PORTAL !== 'platform' ? logo_pair($org, $own, 'k-title-pair') : '<span class="k-title-art" aria-hidden="true">' . $icon($art) . '</span>') . ($customer !== null ? '<div class="k-title-who">' . customer_face(...$customer) . '<div>' : '') . '<h1>' . e($title) . '</h1>' . ($lead !== '' ? '<p class="k-lead">' . e($lead) . '</p>' : '') . ($customer !== null ? '</div></div>' : '') . '</div>';
+    show_flash();
+}
+function page_end(): void
+{
+    $link = static fn(string $to, string $text): string => '<li><a href="' . $to . '">' . e($text) . '</a></li>'; $columns = ''; $a = $GLOBALS['kudixAccount'];
+    foreach ($GLOBALS['kudixFoot'] ?? [] as $g => $items) { $columns .= '<div><h2>' . e($g !== '' ? $g : 'Everyday') . '</h2><ul>' . implode('', array_map(static fn($m) => $link($m[0], $m[1]), array_slice($items, 0, 5))) . '</ul></div>'; }
+    $columns .= '<div><h2>Help</h2><ul>' . (KUDIX_IS_TENANT ? $link('guide.php', 'Find a task') . (can('support.view') ? $link('support.php', 'Ask KUDIX support') : '') : '') . $link('security.php', 'My security') . $link('../index.php', 'About KUDIX') . '</ul></div>';
+    echo '</main><footer class="k-foot"><div class="k-foot-in"><div class="k-foot-brand">' . (org_logo() !== null ? logo_pair((string) $a['tenant_name'], org_logo(), 'k-foot-pair') : '<span class="k-plate is-kudix k-foot-logo">' . logo_html() . '</span>') . '<p>' . e(KUDIX_PORTAL !== 'platform' ? (string) ($a['tenant_name'] ?? '') : 'Platform administration') . '</p></div><nav class="k-foot-links" aria-label="All sections">' . $columns . '</nav></div><div class="k-foot-end"><span>KUDIX Micro Banking</span><a href="#content" class="k-top">Back to top <i class="fa-solid fa-arrow-up" aria-hidden="true"></i></a></div></footer></div><div class="modal fade" id="confirmBox" tabindex="-1" aria-labelledby="confirmTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><div class="modal-body"><h2 id="confirmTitle" class="h5">Please confirm</h2><p id="confirmText"></p><div class="d-flex justify-content-end gap-2"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="button" class="btn btn-danger" id="confirmYes">Continue</button></div></div></div></div></div>' . (KUDIX_IS_CUSTOMER || security_step_needed($a) === null ? chat_box() : '')
+        . '<script src="../assets/vendor/bootstrap/bootstrap.bundle.min.js"></script><script src="' . asset('js/kudix.js') . '"></script></body></html>';
+}
+// KUDIX:BLOCK LAYOUT END
+
+// KUDIX:BLOCK CREDENTIALS START
+// Passwords, encrypted secrets, one-time codes and single-use links.
+
+const KUDIX_ACCOUNT_TYPE = KUDIX_IS_TENANT ? 'tenant_user' : (KUDIX_IS_CUSTOMER ? 'customer' : 'platform_admin');
+const KUDIX_ACCOUNT_TABLE = KUDIX_IS_TENANT ? 'users' : (KUDIX_IS_CUSTOMER ? 'customer_portal_users' : 'platform_admins');
+
+function app_key(): string { return base64_decode($GLOBALS['config']['app_key'], true); }
+function keyed_hash(string $v): string { return hash_hmac('sha256', $v, app_key()); }
+
+function encrypt_secret(string $plain, string $context): string
+{
+    $iv = random_bytes(12); $tag = '';
+    $c = openssl_encrypt($plain, 'aes-256-gcm', app_key(), OPENSSL_RAW_DATA, $iv, $tag, $context, 16);
+    if ($c === false) { throw new RuntimeException('Encryption failed'); }
+    return 'v1:' . base64_encode($iv . $tag . $c);
+}
+function decrypt_secret(string $stored, string $context): string
+{
+    $b = str_starts_with($stored, 'v1:') ? base64_decode(substr($stored, 3), true) : false;
+    $p = $b === false || strlen($b) < 28 ? false : openssl_decrypt(substr($b, 28), 'aes-256-gcm', app_key(), OPENSSL_RAW_DATA, substr($b, 0, 12), substr($b, 12, 16), $context);
+    if ($p === false) { throw new RuntimeException('Stored secret could not be decrypted'); }
+    return $p;
+}
+
+/** Returns a problem to show the user, or null when the password is acceptable. */
+function password_problem(string $new, string $repeat, int $min, array $personal): ?string
+{
+    if ($new !== $repeat) { return 'The two passwords do not match.'; }
+    if (mb_strlen($new) < $min) { return "Use at least $min characters."; }
+    if (strlen($new) > 72) { return 'Use no more than 72 characters.'; }
+    if (count(array_unique(mb_str_split(mb_strtolower($new)))) < 5) { return 'Use a less repetitive password.'; }
+    $flat = preg_replace('/[^a-z0-9]/', '', strtolower($new));
+    foreach (['password', 'qwerty', '12345678', 'letmein', 'welcome', 'kudix', 'microbanking'] as $w) { if (str_contains($flat, $w)) { return 'This password is too easy to guess. Avoid common words and patterns.'; } }
+    // Words many people choose. A long password may hold one, but must not be made of them.
+    if (strlen(trim(str_replace(['admin', 'manager', 'teller', 'cashier', 'ghana', 'accra', 'kumasi', 'jesus', 'nyame', 'football', 'chelsea', 'arsenal', 'iloveyou', 'money', 'bank', 'susu', 'savings', 'loan', 'abc', 'xyz', 'test', 'user', 'pass', 'login', 'secret', 'master', 'monday', 'friday', 'january', 'december'], '', preg_replace('/\d+/', '', $flat)))) < 4 && preg_match('/^[\x20-\x7e]*$/', $new)) { return 'This password is too easy to guess. Use a few unrelated words.'; }
+    foreach ($personal as $p) {
+        $p = preg_replace('/[^a-z0-9]/', '', strtolower((string) strtok((string) $p, '@')));
+        if (strlen($p) >= 4 && str_contains($flat, $p)) { return 'Do not include your name, username or email address.'; }
+    }
+    return null;
+}
+/** Saves a password and ends the account's other sessions. Call inside a transaction. */
+function save_password(array $a, string $new, ?int $keepSession): void
+{
+    q('UPDATE ' . KUDIX_ACCOUNT_TABLE . ' SET password_hash = ?, ' . (KUDIX_IS_CUSTOMER ? '' : 'must_change_password = 0, password_changed_at = UTC_TIMESTAMP(), ') . "failed_logins = 0, locked_until = NULL, status = IF(status = 'invited','active',status) WHERE id = ?", [password_hash($new, PASSWORD_DEFAULT), $a['id']]);
+    q("UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(), revoke_reason = 'password changed' WHERE account_type = ? AND account_id = ? AND revoked_at IS NULL AND id <> ?", [KUDIX_ACCOUNT_TYPE, $a['id'], $keepSession ?? 0]);
+    q('UPDATE auth_tokens SET used_at = UTC_TIMESTAMP() WHERE account_type = ? AND account_id = ? AND used_at IS NULL', [KUDIX_ACCOUNT_TYPE, $a['id']]);
+}
+
+/**
+ * Tells the owner of an account that something about its security changed, at the bell and, when the institution sends staff notices by SMS, by phone.
+ * Never write a password, code or link in it. Platform accounts have no bell; their owners see their sign-ins under "Account and security".
+ */
+function tell_owner(array $a, string $title, string $body): void
+{
+    if (KUDIX_PORTAL === 'platform') { return; } if (KUDIX_IS_TENANT) { notify_user((int) $a['tenant_id'], (int) $a['id'], $title, $body, 'security.php'); return; }
+    q('INSERT INTO notifications (tenant_id, customer_portal_user_id, title, body, link) VALUES (?,?,?,?,?)', [$a['tenant_id'], $a['id'], $title, $body, 'security.php']);
+    $c = q('SELECT customer_id FROM customer_portal_users WHERE tenant_id = ? AND id = ?', [$a['tenant_id'], $a['id']])->fetchColumn(); tell_customer((int) $a['tenant_id'], 'portal.security', (int) $c, ['what' => lcfirst($title)], bin2hex(random_bytes(6)));
+}
+/** Browser and system in words. */
+function device_name(string $u): string
+{
+    $b = match (true) { str_contains($u, 'Edg/') => 'Edge', str_contains($u, 'Firefox/') => 'Firefox', str_contains($u, 'Chrome/') => 'Chrome', str_contains($u, 'Safari/') => 'Safari', default => 'Unknown browser' };
+    return $b . ' on ' . match (true) { str_contains($u, 'Android') => 'Android', preg_match('/iPhone|iPad/', $u) === 1 => 'iOS', str_contains($u, 'Windows') => 'Windows', str_contains($u, 'Mac OS') => 'macOS', str_contains($u, 'Linux') => 'Linux', default => 'unknown system' };
+}
+
+// Time-based one-time codes (RFC 6238, SHA-1, 6 digits, 30 seconds).
+function base32(string $raw): string
+{
+    $bits = ''; $out = '';
+    foreach (str_split($raw) as $c) { $bits .= str_pad(decbin(ord($c)), 8, '0', STR_PAD_LEFT); }
+    foreach (str_split($bits, 5) as $b) { $out .= 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[bindec(str_pad($b, 5, '0'))]; }
+    return $out;
+}
+function totp(string $secret, int $step): string
+{
+    $h = hash_hmac('sha1', pack('J', $step), $secret, true); $o = ord($h[19]) & 15;
+    return str_pad((string) ((unpack('N', substr($h, $o, 4))[1] & 0x7FFFFFFF) % 1000000), 6, '0', STR_PAD_LEFT);
+}
+/** Returns the matching time step, or null. Allows one step either side for clock drift. */
+function totp_step(string $secret, string $code): ?int
+{
+    $now = intdiv(time(), 30); $found = null;
+    for ($i = -1; $i <= 1; $i++) { if (hash_equals(totp($secret, $now + $i), $code)) { $found = $now + $i; } }
+    return $found;
+}
+/** Checks an app code or recovery code. Each can be used once. */
+function verify_second_factor(int $accountId, string $code): bool
+{
+    global $db;
+    $code = strtoupper(preg_replace('/[\s-]/', '', $code));
+    $own = !$db->inTransaction(); if ($own) { $db->beginTransaction(); }
+    $row = one('SELECT id, secret_encrypted, recovery_hashes, last_used_step FROM auth_two_factor WHERE account_type = ? AND account_id = ? AND enabled_at IS NOT NULL FOR UPDATE', [KUDIX_ACCOUNT_TYPE, $accountId]);
+    $ok = false;
+    if ($row !== null && preg_match('/^\d{6}$/', $code)) {
+        $step = totp_step(decrypt_secret($row['secret_encrypted'], KUDIX_ACCOUNT_TYPE . ':' . $accountId), $code);
+        if ($step !== null && $step > (int) $row['last_used_step']) { q('UPDATE auth_two_factor SET last_used_step = ? WHERE id = ?', [$step, $row['id']]); $ok = true; }
+    } elseif ($row !== null && preg_match('/^[A-Z2-7]{16}$/', $code)) {
+        $list = json_decode((string) $row['recovery_hashes'], true) ?: [];
+        $left = array_values(array_filter($list, static fn($h) => !hash_equals($h, keyed_hash("recovery:$accountId:$code"))));
+        if (count($left) < count($list)) { q('UPDATE auth_two_factor SET recovery_hashes = ? WHERE id = ?', [json_encode($left), $row['id']]); $ok = true; }
+    }
+    if ($own) { $db->commit(); }
+    return $ok;
+}
+
+/** Fingerprint of a customer's starting code. It is tied to one portal account. */
+function start_code_hash(int $portalUser, string $code): string { return keyed_hash("portal:$portalUser:" . strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', $code))); }
+
+/** Creates a single-use link and cancels earlier unused links. Only the hash is stored. */
+function create_link(string $purpose, int $accountId, ?int $tenantId, int $minutes): string
+{
+    $token = bin2hex(random_bytes(32));
+    q('UPDATE auth_tokens SET used_at = UTC_TIMESTAMP() WHERE account_type = ? AND account_id = ? AND used_at IS NULL', [KUDIX_ACCOUNT_TYPE, $accountId]);
+    q('INSERT INTO auth_tokens (token_hash, purpose, account_type, account_id, tenant_id, expires_at, requested_ip) VALUES (?,?,?,?,?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? MINUTE), ?)', [hash('sha256', $token), $purpose, KUDIX_ACCOUNT_TYPE, $accountId, $tenantId, $minutes, client_ip()]);
+    return rtrim($GLOBALS['config']['app_url'], '/') . (KUDIX_IS_TENANT ? '/tenant' : (KUDIX_IS_CUSTOMER ? '/customer_portal' : '/super_admin')) . '/reset_password.php?token=' . $token;
+}
+// KUDIX:BLOCK CREDENTIALS END
+
+// KUDIX:BLOCK AI START
+// Answers to any question, on any subject, by Claude, the AI model of Anthropic. It works only when the platform team has entered a key and switched it on.
+//
+//  * What KUDIX knows itself, such as figures, customers and tasks, is answered on this server and never sent.
+//  * Sent are the question, the last few general questions with their answers, and the help texts of KUDIX that this person may see. No record, balance or report is ever sent.
+//  * Phone, account and ID numbers, email addresses and the full names of customers are taken out of the question first.
+//  * The answer is shown as plain text. It can start nothing in KUDIX.
+
+// Model => [name, description, whether the service may pass a declined question to another Claude model].
+const AI_MODELS = ['claude-opus-5-6' => ['Claude Opus 5.6', 'the best answers', true], 'claude-sonnet-5-6' => ['Claude Sonnet 5.6', 'good answers for about half the price', true], 'claude-haiku-5-5' => ['Claude Haiku 5.5', 'short, simple answers for the lowest price', false]];
+const AI_AREAS = ['platform' => 'The platform team', 'tenant' => 'Staff of institutions', 'customer' => 'Customers, in online access'];
+const AI_START = ['assistant_on' => '0', 'assistant_key' => '', 'assistant_model' => 'claude-opus-5-6', 'assistant_web' => '1', 'assistant_areas' => 'platform,tenant', 'assistant_person_limit' => '30', 'assistant_day_limit' => '500'];
+
+/** The saved settings. The key stays encrypted here. */
+function ai_settings(): array { return array_filter(q("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key LIKE 'assistant\\_%'")->fetchAll(PDO::FETCH_KEY_PAIR), static fn($v) => $v !== null && $v !== '') + AI_START; }
+/** The key in readable form, or null. It is never shown, logged or sent anywhere but to the service. */
+function ai_key(array $set): ?string { if ($set['assistant_key'] === '') { return null; } try { return decrypt_secret($set['assistant_key'], 'assistant'); } catch (RuntimeException) { kudix_log('warning', 'The saved key of the assistant cannot be read'); return null; } }
+/** Whether general questions can be answered in this area. */
+function ai_on(array $set): bool { return $set['assistant_on'] === '1' && $set['assistant_key'] !== '' && in_array(KUDIX_PORTAL, explode(',', $set['assistant_areas']), true); }
+/** General questions asked today: [by this person, by everyone]. */
+function ai_used(): array
+{
+    $a = $GLOBALS['kudixAccount']; $r = one("SELECT COUNT(*) AS n, COALESCE(SUM(actor_type = ? AND actor_id = ?), 0) AS mine FROM audit_logs WHERE action = 'assistant.asked' AND created_at >= UTC_DATE()", [KUDIX_ACCOUNT_TYPE, $a['id']]); return [(int) $r['mine'], (int) $r['n']];
+}
+/** Takes numbers and addresses that point to a person out of a text, and the given names. $kept remembers which name each mark stands for, so that the person reads the name again in the answer. */
+function ai_mask(string $text, array $names = [], array &$kept = []): string
+{
+    usort($names, static fn($a, $b) => mb_strlen($b) <=> mb_strlen($a)); foreach ($names as $n) { $text = (string) preg_replace_callback('~(?<!\p{L})' . preg_replace('~\s+~u', '\s+', preg_quote(trim($n), '~')) . '(?!\p{L})~iu', static function (array $m) use (&$kept): string { $at = array_search(mb_strtolower($m[0]), array_map('mb_strtolower', $kept), true); if ($at === false) { $kept[$at = '[customer' . ($kept === [] ? '' : ' ' . (count($kept) + 1)) . ']'] = $m[0]; } return $at; }, $text); }
+    return (string) preg_replace(['~[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}~iu', '~\bGHA[- ]?\d{6,}[- ]?\d?\b~i', '~(?<![\d.,])(?:\+|00)?233[ -]?\d{2}[ -]?\d{3}[ -]?\d{4}(?!\d)~', '~(?<![\d.,])0[25]\d[ -]?\d{3}[ -]?\d{4}(?!\d)~', '~\b[A-Z]{0,4}-?\d{10,}\b~i'], ['[email]', '[ID number]', '[phone number]', '[phone number]', '[number]'], $text);
+}
+/** Sends one request. Returns [status or 0, answer as array or null, answer as it came]. */
+function ai_call(string $key, array $body, int $seconds = 60): array
+{
+    // Only the tests on this computer use another address.
+    $own = $GLOBALS['config']['assistant_address'] ?? null; $test = !$GLOBALS['isProduction'] && is_string($own) && preg_match('~^http://127\.0\.0\.1:\d+$~', $own) === 1;
+    $head = ['Content-Type: application/json', 'anthropic-version: 2026-10-21', 'x-api-key: ' . preg_replace('/\s/', '', $key)]; if (isset($body['fallbacks'])) { $head[] = 'anthropic-beta: server-side-fallback-2026-07-01'; }
+    $c = curl_init(($test ? $own : 'https://api.anthropic.com') . '/v1/messages'); $got = '';
+    $o = [CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), CURLOPT_HTTPHEADER => $head, CURLOPT_FOLLOWLOCATION => false, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => $seconds, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_PROTOCOLS => $test ? CURLPROTO_HTTP : CURLPROTO_HTTPS, CURLOPT_WRITEFUNCTION => static function ($c, string $part) use (&$got): int { if (strlen($got) + strlen($part) > 8388608) { return 0; } $got .= $part; return strlen($part); }];
+    if (!$test && (string) ini_get('curl.cainfo') === '' && defined('CURLSSLOPT_NATIVE_CA')) { $o[CURLOPT_SSL_OPTIONS] = CURLSSLOPT_NATIVE_CA; }
+    curl_setopt_array($c, $o); curl_exec($c); $no = curl_errno($c); $status = $no === 0 ? (int) curl_getinfo($c, CURLINFO_RESPONSE_CODE) : 0; curl_close($c); $a = json_decode($got, true); $a = is_array($a) ? $a : null;
+    if ($status !== 200) { kudix_log('warning', 'Assistant service: ' . ($no !== 0 ? curl_strerror($no) : "status $status, " . (string) ($a['error']['type'] ?? 'no reason'))); }
+    return [$status, $a, $got];
+}
+/** The words of an answer: [text, sources as [title, address]]. */
+function ai_words(array $content): array
+{
+    // What is said before a search or before another model took over is not part of the answer.
+    $from = 0; foreach ($content as $n => $b) { if (str_ends_with((string) ($b['type'] ?? ''), '_tool_result') || ($b['type'] ?? '') === 'fallback') { $from = $n + 1; } } $text = ''; $from_web = [];
+    foreach (array_slice($content, $from) as $b) { if (($b['type'] ?? '') !== 'text') { continue; } $text .= (string) ($b['text'] ?? ''); foreach ((array) ($b['citations'] ?? []) as $x) { $u = (string) ($x['url'] ?? ''); if (preg_match('~^https?://[^\s"<>]+$~i', $u) && count($from_web) < 5) { $from_web[$u] ??= [mb_substr(trim((string) ($x['title'] ?? '')) ?: (string) parse_url($u, PHP_URL_HOST), 0, 90), $u]; } } }
+    // The window shows plain text, so signs of Markdown are taken out.
+    $text = (string) preg_replace(['~\r~', '~^\s{0,3}#{1,6}\s+~mu', '~\*\*(.+?)\*\*~su', '~__(.+?)__~su', '~`{1,3}~', '~\[([^\]\n]+)\]\((https?://[^)\s]+)\)~u', '~^\s*[-*]\s+~mu', '~^\s*-{3,}\s*$~mu', '~\n{3,}~'], ['', '', '$1', '$1', '', '$1 ($2)', '• ', '', "\n\n"], $text);
+    return [trim($text), array_values($from_web)];
+}
+/** What the model is told about its work and about KUDIX. It is the same for everyone with the same rights, so the service can keep it ready. */
+function ai_brief(array $topics): string
+{
+    $who = ['platform' => 'someone of the KUDIX platform team, which runs the system for many institutions', 'tenant' => 'a member of staff of a savings, susu or microfinance institution', 'customer' => 'a customer of a savings, susu or microfinance institution'][KUDIX_PORTAL]; $help = '';
+    foreach ($topics as $t) { $a = $t['say'] ?? $t['answer']; $help .= 'Q: ' . $t['ask'] . "\n" . (is_string($a) ? "A: $a" : (is_array($a) ? 'A: ' . ($a['text'] ?? '') . implode('', array_map(static fn($x) => ' ' . $x . ';', $a['list'] ?? [])) . (($a['links'] ?? []) !== [] ? ' Page: ' . implode(', ', array_column($a['links'], 0)) . '.' : '') : 'A: KUDIX works this out from its records when exactly this is asked.')) . "\n"; }
+    return "You are the KUDIX assistant, in a small chat window inside KUDIX Micro Banking, a system that microfinance, savings and susu institutions in Ghana work with. You are talking with $who.\n\n"
+        . "Answer any question they ask, on any subject: how KUDIX works, banking and accounting, calculations, letters and messages, languages, general knowledge, or everyday matters. A question does not have to be about KUDIX.\n\n"
+        . "How to write: the window is narrow and shows plain text only, so use no Markdown, tables or headings. Start with the answer. Most answers fit in 120 words; take more room when they ask for a letter, a plan or a full explanation. Put list items on lines that start with \"- \". Write in the language they write in, in plain words. Amounts are in Ghana cedis unless they say otherwise.\n\n"
+        . "What you cannot see: you have no access to the records of KUDIX. Customers, accounts, balances and totals are not visible to you, and you cannot record, approve or change anything. Before a question reaches you, names and numbers of customers are replaced by marks such as [customer] or [number]. Use such a mark as it is where the name belongs, for example in a letter; KUDIX puts the name back. When they want a figure or a record, say where KUDIX shows it instead of guessing.\n\n"
+        . "Questions about using KUDIX: rely on the help between the <help> tags. If it does not cover the question, say so and suggest asking their administrator or KUDIX support; do not make up menus, fees or rules. You do not know the interest rates, charges or policies of their institution.\n\n"
+        . "Law, tax, banking rules, health and investments: give general information and say who can confirm it for their case. Do not say that KUDIX is approved or licensed by any authority. Never ask for a password, PIN or code, and if someone else asks them for one, tell them not to give it.\n\n"
+        . "When a question from the help would give them what they need, end with one or two lines of the form \"ASK: \" followed by that question exactly as it is written after \"Q: \". KUDIX turns such a line into a button.\n\n<help>\n$help</help>";
+}
+/** The function that answers general questions, or null when that is switched off here. $names gives the customers named in a text, whose names must not leave the server. */
+function ai_for(array $topics, callable $names): ?callable { return ai_on(ai_settings()) ? static fn(string $text): array => ai_answer($text, $topics, $names($text)) : null; }
+function ai_answer(string $question, array $topics, array $names): array
+{
+    $set = ai_settings(); [$mine, $all] = ai_used(); $known = array_column($topics, 'ask'); $sorry = static fn(string $t): array => ['text' => $t];
+    if ($mine >= (int) $set['assistant_person_limit']) { return $sorry("You have asked as many general questions as one person may ask in a day ($mine). Questions about KUDIX still work."); }
+    if ($all >= (int) $set['assistant_day_limit']) { return $sorry('The general questions for today are used up. Questions about KUDIX still work.'); }
+    $key = ai_key($set); $model = isset(AI_MODELS[$set['assistant_model']]) ? $set['assistant_model'] : AI_START['assistant_model']; if ($key === null) { return $sorry('General questions cannot be answered at the moment. Questions about KUDIX still work.'); }
+    $kept = $_SESSION['ai_names'] ?? []; $ask = ai_mask($question, $names, $kept); $talk = []; foreach ($_SESSION['ai_talk'] ?? [] as [$x, $y]) { $talk[] = ['role' => 'user', 'content' => $x]; $talk[] = ['role' => 'assistant', 'content' => $y]; } $talk[] = ['role' => 'user', 'content' => $ask];
+    $body = ['model' => $model, 'max_tokens' => 8000, 'output_config' => ['effort' => 'low'], 'messages' => $talk, 'system' => [['type' => 'text', 'text' => ai_brief($topics), 'cache_control' => ['type' => 'ephemeral']], ['type' => 'text', 'text' => 'Today is ' . (new DateTimeImmutable('now', new DateTimeZone($GLOBALS['kudixTimezone'] ?? 'Africa/Accra')))->format('l j F Y') . '. They are in Ghana.']]];
+    if (AI_MODELS[$model][2]) { $body['fallbacks'] = 'default'; } if ($set['assistant_web'] === '1') { $body['tools'] = [['type' => 'web_search_20260318', 'name' => 'web_search', 'max_uses' => 3, 'user_location' => ['type' => 'approximate', 'country' => 'GH', 'timezone' => 'Africa/Accra']]]; }
+    // Other pages of this person must not wait for the answer, so the session is let go in the meantime.
+    session_write_close(); set_time_limit(120); $until = microtime(true) + 75; $use = ['in' => 0, 'out' => 0, 'searches' => 0]; $content = [];
+    for ($n = 0; $n < 3; $n++) {
+        [$status, $a, $raw] = ai_call($key, $body, max(5, (int) ($until - microtime(true)))); $u = $a['usage'] ?? []; $use['in'] += (int) ($u['input_tokens'] ?? 0) + (int) ($u['cache_read_input_tokens'] ?? 0) + (int) ($u['cache_creation_input_tokens'] ?? 0); $use['out'] += (int) ($u['output_tokens'] ?? 0); $use['searches'] += (int) ($u['server_tool_use']['web_search_requests'] ?? 0);
+        $stop = $status === 200 ? (string) ($a['stop_reason'] ?? '') : 'error'; $part = is_array($a['content'] ?? null) ? $a['content'] : []; $content = [...$content, ...$part]; if ($stop !== 'pause_turn' || $until - microtime(true) < 10) { break; } $body['messages'][] = ['role' => 'assistant', 'content' => json_decode($raw)->content]; // a long search goes on where it stopped, with its first part exactly as it came
+    }
+    [$text, $web] = $stop === 'refusal' || $stop === 'error' ? ['', []] : ai_words($content); $good = $text !== '';
+    // The record says that a question was sent and what it cost, never what was asked.
+    audit('assistant.asked', $good ? 'success' : 'failed', ['after' => ['model' => (string) ($a['model'] ?? $model), 'tokens_in' => $use['in'], 'tokens_out' => $use['out'], 'searches' => $use['searches']] + ($good ? [] : ['why' => $stop === 'error' ? "status $status" : $stop])]);
+    if ($stop === 'refusal') { return $sorry('I cannot help with that question. Try to ask it in another way, or ask me something else.'); }
+    if (!$good) { return ['text' => 'I cannot reach the service for general questions at the moment. Try again in a minute. Questions about KUDIX still work.', 'more' => [['Try again', $question]], 'retry' => true]; }
+    $more = []; $text = trim((string) preg_replace_callback('~^\s*ASK:\s*(.+?)\s*$~miu', static function (array $m) use (&$more, $known): string { foreach ($known as $k) { if (mb_strtolower(rtrim($k, '?')) === mb_strtolower(rtrim($m[1], '?. '))) { $more[$k] = $k; } } return ''; }, $text));
+    if ($stop === 'max_tokens') { $text .= "\n\n(This answer was too long and is cut off here. Ask me to go on.)"; }
+    if (session_status() !== PHP_SESSION_ACTIVE) { session_start(['save_path' => $GLOBALS['sessionDir'], 'use_strict_mode' => true, 'use_only_cookies' => true]); } if (isset($_SESSION['auth_token'])) { $_SESSION['ai_talk'] = array_slice([...$_SESSION['ai_talk'] ?? [], [$ask, mb_substr($text, 0, 4000)]], -6); $_SESSION['ai_names'] = array_slice($kept, 0, 50, true); }
+    return ['text' => strtr($text, $kept), 'sources' => $web, 'more' => array_slice(array_values($more), 0, 2), 'ai' => true];
+}
+// KUDIX:BLOCK AI END
+
+$me = require_login(); require_permission('platform_settings.view'); $edit = can('platform_settings.edit'); $set = ai_settings();
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    csrf_check(); require_permission('platform_settings.edit'); $do = input('do', 10);
+    if ($do === 'test') {
+        // A short question to the service, so that a wrong key or an empty account is noticed here and not by the staff.
+        $key = ai_key($set); if ($key === null) { flash('danger', $set['assistant_key'] === '' ? 'Enter a key first.' : 'The saved key can no longer be read. Enter it again.'); redirect('ai_settings.php'); }
+        [$status, $a] = ai_call($key, ['model' => $set['assistant_model'], 'max_tokens' => 1000, 'output_config' => ['effort' => 'low'], 'messages' => [['role' => 'user', 'content' => 'Reply with the word OK.']]], 40); $why = mb_substr((string) ($a['error']['message'] ?? ''), 0, 200);
+        audit('assistant.tested', $status === 200 ? 'success' : 'failed', ['after' => ['model' => $set['assistant_model'], 'status' => $status]]);
+        if ($status === 200) { flash('success', 'The connection works.' . (ai_settings()['assistant_on'] === '1' ? '' : ' Switch general questions on when you are ready.')); } else {
+            flash('danger', match (true) { $status === 0 => 'This server cannot reach the service. Check its internet connection and firewall.', $status === 401 => 'The service does not accept the key. Create a new one in the Claude Console and enter it here.', $status === 403 => 'The key may not use this model.', $status === 429 => 'The account has reached its own limit. Try later, or raise the limit in the Claude Console.', $status >= 500 => 'The service has a problem at the moment. Try again later.', default => 'The service refused the request.' } . ($why !== '' && $status !== 401 ? " It said: $why" : ''));
+        }
+        redirect('ai_settings.php');
+    }
+    confirm_person();
+    if ($do === 'forget') { if (attempt(static function () use ($me): void { q("DELETE FROM platform_settings WHERE setting_key = 'assistant_key'"); q("INSERT INTO platform_settings (setting_key, setting_value, updated_by) VALUES ('assistant_on', '0', ?) ON DUPLICATE KEY UPDATE setting_value = '0', updated_by = VALUES(updated_by)", [$me['id']]); audit('assistant.key_removed'); })) { flash('success', 'The key was removed, and general questions are off.'); } redirect('ai_settings.php'); }
+    if (attempt(static function () use ($set, $me): void {
+        $areas = array_values(array_filter(array_keys(AI_AREAS), static fn($a) => input("area_$a", 1) === '1')); $key = (string) preg_replace('/\s/', '', input('key', 400));
+        $new = ['assistant_on' => input('on', 1), 'assistant_model' => input('model', 60), 'assistant_web' => input('web', 1), 'assistant_areas' => $areas === [] ? 'none' : implode(',', $areas), 'assistant_person_limit' => input('person_limit', 5), 'assistant_day_limit' => input('day_limit', 6)];
+        need(in_array($new['assistant_on'], ['0', '1'], true) && in_array($new['assistant_web'], ['0', '1'], true), 'Choose on or off.'); need(isset(AI_MODELS[$new['assistant_model']]), 'Choose a model from the list.');
+        foreach (['assistant_person_limit' => 'for one person', 'assistant_day_limit' => 'for everyone together'] as $k => $w) { need(ctype_digit($new[$k]) && (int) $new[$k] >= 1 && (int) $new[$k] <= 100000, "Questions a day $w must be a whole number from 1 to 100,000."); $new[$k] = (string) (int) $new[$k]; }
+        need($key === '' || preg_match('/^[\x21-\x7e]{20,400}$/', $key) === 1, 'That does not look like a key. Copy the whole key from the Claude Console.'); need($new['assistant_on'] === '0' || $key !== '' || $set['assistant_key'] !== '', 'Enter a key before you switch general questions on.'); need($new['assistant_on'] === '0' || $areas !== [], 'Tick at least one group that may ask general questions.');
+        $before = $after = []; foreach ($new as $k => $v) { if ($set[$k] !== $v) { $before[$k] = $set[$k]; $after[$k] = $v; } } $save = $after; if ($key !== '') { $save['assistant_key'] = encrypt_secret($key, 'assistant'); $after['assistant_key'] = 'replaced'; }
+        foreach ($save as $k => $v) { q('INSERT INTO platform_settings (setting_key, setting_value, updated_by) VALUES (?,?,?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by)', [$k, $v, $me['id']]); } if ($after !== []) { audit('assistant.updated', 'success', ['before' => $before, 'after' => $after]); }
+    })) { flash('success', 'Saved.'); }
+    redirect('ai_settings.php');
+}
+$use = q("SELECT COUNT(*) AS n, COALESCE(SUM(created_at >= UTC_DATE()), 0) AS today, COALESCE(SUM(result = 'failed'), 0) AS bad, COALESCE(SUM(JSON_EXTRACT(after_data, '$.tokens_in')), 0) AS t_in, COALESCE(SUM(JSON_EXTRACT(after_data, '$.tokens_out')), 0) AS t_out, COALESCE(SUM(JSON_EXTRACT(after_data, '$.searches')), 0) AS web FROM audit_logs WHERE action = 'assistant.asked' AND created_at >= DATE_FORMAT(UTC_DATE(), '%Y-%m-01')")->fetch();
+$on = $set['assistant_on'] === '1' && $set['assistant_key'] !== ''; $areas = explode(',', $set['assistant_areas']); $models = []; foreach (AI_MODELS as $id => $m) { $models[$id] = "$m[0]: $m[1]"; }
+page_start('Assistant', 'Let the assistant answer any question, not only those about KUDIX.');
+?>
+<div class="k-ai-cols"><form method="post" class="k-panel" autocomplete="off"><?= csrf_field() ?><input type="hidden" name="do" value="save">
+<h2>General questions <?= $on ? '<span class="k-status is-good">On</span>' : '<span class="k-status">Off</span>' ?></h2>
+<div class="k-grid"><?= choice('on', 'Answer general questions', ['0' => 'Off', '1' => 'On'], $set['assistant_on']) . choice('model', 'Model', $models, $set['assistant_model'])
+    . field('key', $set['assistant_key'] === '' ? 'Key of your Claude account' : 'New key', '', 'password', ['maxlength' => 400, 'autocomplete' => 'new-password', 'readonly' => !$edit], $set['assistant_key'] === '' ? 'From console.anthropic.com, under API keys.' : 'A key is saved. Leave this empty to keep it.') . choice('web', 'Look things up on the internet', ['1' => 'Yes, when it helps', '0' => 'No'], $set['assistant_web'])
+    . field('person_limit', 'Questions a day for one person', $set['assistant_person_limit'], 'number', ['min' => 1, 'max' => 100000, 'required' => true, 'readonly' => !$edit]) . field('day_limit', 'Questions a day for everyone together', $set['assistant_day_limit'], 'number', ['min' => 1, 'max' => 100000, 'required' => true, 'readonly' => !$edit], 'This keeps the cost in check.') ?></div>
+<fieldset class="k-ai-who"><legend>Who may ask</legend><?php foreach (AI_AREAS as $k => $label) { echo check_box("area_$k", $label, in_array($k, $areas, true), '1', !$edit); } ?></fieldset>
+<?php if ($edit): ?><button class="btn btn-primary">Save</button><?php endif; ?></form>
+<div><section class="k-panel"><h2>This month</h2><dl class="k-facts"><dt>Questions today</dt><dd><?= number_format((int) $use['today']) ?> of <?= number_format((int) $set['assistant_day_limit']) ?></dd><dt>Questions this month</dt><dd><?= number_format((int) $use['n']) ?></dd><dt>Without an answer</dt><dd><?= number_format((int) $use['bad']) ?></dd><dt>Tokens read</dt><dd><?= number_format((int) $use['t_in']) ?></dd><dt>Tokens written</dt><dd><?= number_format((int) $use['t_out']) ?></dd><dt>Internet searches</dt><dd><?= number_format((int) $use['web']) ?></dd></dl><p class="form-text">Anthropic bills your account by tokens and searches. The Claude Console shows the exact cost.</p>
+<?php if ($edit && $set['assistant_key'] !== ''): ?><div class="d-flex flex-wrap gap-2"><?= post_form('test', '', 'Test the connection', '', 'btn-sm btn-outline-secondary') . post_form('forget', '', 'Remove the key', 'General questions will stop for everyone. Questions about KUDIX still work.', 'btn-sm btn-outline-secondary') ?></div><?php endif; ?></section>
+<section class="k-panel"><h2>What leaves KUDIX</h2><p>General questions go to Anthropic, outside Ghana, which may keep them for up to 30 days. Customer records, balances and reports are never sent. Names of customers, phone, account and ID numbers and email addresses are taken out of the question first, but a person can still type something private in another way.</p><p class="mb-0">Tell the institutions before you switch this on, and check whether your data protection duties ask for more. Questions about KUDIX, figures, sums and dates are always answered here.</p></section></div></div>
+<?php
+page_end();

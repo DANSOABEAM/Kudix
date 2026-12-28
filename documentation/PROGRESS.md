@@ -1,0 +1,675 @@
+# KUDIX Progress Ledger
+
+- **Current phase:** 11 to 14 are finished and wait for the owner's approval. Phase 15 has not been started.
+- **Schema version:** 1.2.0 (changed on 2026-12-27 for messages; see `03_DATABASE_PLAN.md`). The practice copy on this computer is 1.2.0 too
+- **Last updated:** 2026-12-27
+
+## Phases
+
+| Phase | Status |
+|---|---|
+| 1. Discovery and architecture | Approved 2026-12-26 (D1-D5, and Q1-Q7 with their defaults) |
+| 2. Database | Approved 2026-12-26; since tested on MySQL 8 |
+| 3. Core security | Approved 2026-12-26 |
+| 4. SaaS portal | Approved 2026-12-26; plans stay inactive until Q17 (prices and limits) is entered |
+| 5. Tenant administration | Approved 2026-12-26, with the permission rule in `01_ARCHITECTURE.md` section 6 and Q8-Q10 defaults |
+| 6. Customers and savings | Approved 2026-12-26 |
+| 7. Susu and field collection | Approved 2026-12-26, with Q11-Q13 defaults |
+| 8. Lending | Approved 2026-12-26 |
+| 9. Teller, cash and agency banking | Approved 2026-12-26 |
+| 10. Accounting | Approved 2026-12-27, with the redesign, customer pictures, search, live figures and Excel import. Q14 answered: provisioning percentages stay blank until each institution enters its own |
+| 11. Fixed deposits, expenses, notices | Finished 2026-12-27, waits for approval. Q15 default used |
+| 12. Provider integrations | Finished, waits for approval. Not yet tried with a real provider: that needs the owner's accounts |
+| 13. Reports and customer portal | Finished, waits for approval. Q16 (regulatory reports) is open |
+| 14. Quality and security testing | Finished, waits for approval |
+| 15. Production readiness | Not started; needs the owner's approval |
+
+## Review before Phase 15 (2026-12-27)
+
+The owner asked for a review of the whole system, and could not find: adding and editing customers, loan applications, credit officers with PAR, approving waiting requests and loan repayments, and accounting. Most of these existed but were hidden by the signed-in role (Teller) or by the plan (Starter has no accounting).
+
+| Added | Where |
+|---|---|
+| Credit officers with PAR 1, 30 and 90, and a recovery list for each | `tenant/credit_officers.php` |
+| Accounting overview | `tenant/accounting.php` |
+| Find a task: where each job is and who does it | `tenant/guide.php` |
+| Rules and reminders: reminder days, public holidays, agreement wording | `tenant/rules.php` |
+| Printed loan agreement | `tenant/loan_agreement.php` |
+| General Manager role with every permission; nobody has it until it is given | `database/database.sql`, `tools/upgrade_database.php` |
+| Who must decide each request, with **Approve or reject**, on the dashboard, counter, repayments and records | Approval pages |
+| Buttons to add and edit customers and start applications; customer search when starting an application or account | Customer, loan and savings pages |
+| Limits for each branch, interest on the lowest balance, reminders, guarantors on the customer's page | `branches.php`, `savings_products.php`, `day_close.php`, `customer.php` |
+
+No table changed. Tests: `tests/everyday_test.php`, and additions to `loans_test.php`.
+
+Recommended but **not done**: approval rules by amount with several approvers; a QR code for two-factor setup; subscription reminders by email; signature pictures; PDF files made by the server; stored totals for closed months; reversing a write-off.
+
+## New look and public front page (2026-12-27)
+
+The owner asked for a front end in the style of https://zigloilimited.com/ and a comparison with Zigloi's functions. The design is KUDIX's own: same mood (dark header, contour lines, gold and purple, slanted shapes, movement), but no picture, text, logo or code of theirs.
+
+| Changed | Where |
+|---|---|
+| Public front page: a tour of seven real screens, the path of a loan, who uses the system, sign-in for the three portals. It uses no database. | `index.php`, `assets/images/screens/` |
+| Dark header band with a trail of links, gold **New** button, dark see-through menus, small quick-action buttons, purple figure band, footer with every permitted page | `tools/blocks/LAYOUT.php`, `assets/css/kudix.css`, `assets/js/kudix.js` |
+| New sign-in pages | All three portals |
+| Numbered steps on a loan application | `tenant/loan_application.php` |
+| **Field monitor**: collectors and agents at work today, cash they hold, latest entries, busiest agents | `tenant/field_monitor.php` |
+
+The screen pictures show a practice institution with made-up names. Movement is off for people whose device asks for less movement, and it never delays a button. No table and no banking rule changed.
+
+Afterwards, at the owner's request, every button became smaller and plain: 30 pixels high instead of 36, 25 in tables, and a simple colour change instead of a moving fill.
+
+Dropdown menus and the search results have no background colour, border or shadow, also at the owner's request. What lies behind them is blurred and dimmed so that the text stays readable.
+
+### Compared with what Zigloi lists publicly
+
+Read on 2026-12-26 from https://zigloilimited.com/, https://zigloilimited.com/products and https://zigloi.com/. Their system itself was not opened, so this compares lists, not quality.
+
+| Listed by Zigloi | KUDIX |
+|---|---|
+| Customers, accounts, deposits, withdrawals, fixed deposits, approvals, users | Yes |
+| Individual, business and group customers and loans, interest methods | Yes |
+| Live monitoring of field staff, top five agents | Yes, new: Field monitor |
+| Agency: new customers, deposits, withdrawals, repayments | Deposits, withdrawals, repayments and susu, in the phone's browser. Agents do not register customers; field officers do. No app and no work without internet |
+| Withdrawal at an agent with a code sent to the customer | An approver decides instead; a code needs a working SMS provider |
+| Mobile money, SMS alerts, USSD balance, payments, statement | Built; not yet tried with real providers |
+| Management reports | Yes |
+| Bank of Ghana ORASS returns | **No.** Needs the official layouts and the owner's answer to Q16 |
+| Credit reference data | **No.** Needs the bureau's file layout and an agreement |
+| Loans repaid through the Controller's payroll | **No.** Needs the Controller's file layout |
+| Airtime | **No.** Needs an airtime provider |
+
+## SMS settings and SMS everywhere (2026-12-27)
+
+The owner asked for SMS wherever it is useful, simple settings (API key, URL, sender ID) for the administrator, and centred cards on the operations dashboard.
+
+| Added or changed | Where |
+|---|---|
+| SMS settings: three fields, a test that switches SMS on, tick boxes for all messages, what is waiting | `tenant/sms_settings.php`, in the menu under the name and under Administration |
+| The call is worked out from the address: complete links, Arkesel, mNotify, Hubtel, or JSON with a bearer key | `tools/blocks/PROVIDERS.php` |
+| New messages: registered, approved, savings and susu account opened, loan fully paid, receipt cancelled | `tools/blocks/NOTIFY.php` and the pages where they happen |
+| SMS reminders to late customers, one or all, recorded as follow-ups | `tenant/credit_officers.php` |
+| SMS to one customer; agreement to SMS when a customer is added or imported | `tenant/customer.php`, `customer_add.php`, `customer_import.php` |
+| Bell notices to staff phones, off until chosen | `notify_user` in `NOTIFY.php` |
+| One sending routine for the job and the **Send waiting SMS now** button | `tools/blocks/OUTBOX.php`, `jobs/messages.php` |
+| Five or more dashboard cards: a last row that is not full is centred | `assets/css/kudix.css` |
+
+No table changed. SMS is offered to institutions from the start in a new installation. Customers still get SMS only after they agreed. Tests: `tests/sms_test.php`, against a stand-in provider; no real SMS has been sent.
+
+## Compact pages and the assistant (2026-12-27)
+
+The owner found that items take too much space, and asked for a small chat window on every page in place of a list of questions, answering by role.
+
+| Added or changed | Where |
+|---|---|
+| Less space everywhere: header band, cards, purple band in one line from 900 pixels, tables, forms, filters, tabs, steps, footer | `assets/css/kudix.css` |
+| Assistant for staff: how a job is done, who may do it, figures and records the person may already see | `tenant/assistant.php` |
+| Assistant for customers: their own balances, loans, entries, and help | `customer_portal/assistant.php` |
+| Assistant for the platform team | `super_admin/assistant.php` |
+| Help before signing in, on the sign-in pages and the front page | `tools/blocks/LAYOUT.php`, `index.php` |
+| The window itself | `assets/js/chat.js`, `assets/css/chat.css`, `chat_box` in `LAYOUT.php` |
+| How a question is matched to an answer; the list of tasks, now shared with Find a task and longer | `tools/blocks/CHAT.php`, `GUIDE.php` |
+| New pictures on the front page | `assets/images/screens/` |
+
+How it works: rules on this server, no outside service, no cost for each question. Every figure uses the permission, reach and plan module of the page it comes from. It only reads. Questions are not stored on the server; the talk stays in the browser tab until the person signs out. No table changed. Tests: `tests/assistant_test.php`.
+
+## Institution logo beside the KUDIX logo, and a more interactive assistant (2026-12-27)
+
+Asked by the owner: finish the customer photos and the assistant, let institutions upload their logo and see it beside the KUDIX logo, and put both on every receipt and report. "Organization logo alongside the institution logo" was read as the institution's logo beside the KUDIX logo.
+
+| Added or changed | Where |
+|---|---|
+| Logo and photo upload without PHP's `gd`: only the drawing parts of a PNG or JPG are kept | `tools/blocks/UPLOAD.php` |
+| Preview before sending; large pictures are made smaller and empty borders of logos cut off in the browser | `assets/js/kudix.js` |
+| Both logos on the dashboard, footer and top bar, for staff and customers | `tools/blocks/LAYOUT.php`, `assets/css/kudix.css` |
+| Sign-in page with the institution's logo and code on a device that was used before | `tools/blocks/PAGE_LOGIN.php`, `LAYOUT.php` |
+| Letterhead with both logos on every printed page; both logos on receipts, the deposit certificate and the loan agreement | `LAYOUT.php` (`letterhead`, `paper_logos`), the receipt pages |
+| Both logos at the top of Excel reports | `tools/blocks/SPREADSHEET.php` |
+| Assistant: figures for any day, week, month or year; "and last month?"; asks for which customer and opens the page filled in; customer cards with photo and buttons; loan calculator with the institution's products; what waits, with a number on the button; suggestions while typing; step by step guidance on the page | `tools/blocks/CHAT.php`, the three `assistant.php`, `assets/js/chat.js`, `assets/css/chat.css` |
+
+The assistant still only reads. It fills in nothing by itself and approves, pays or posts nothing. No table changed. Tests: `tests/logo_test.php`, and more checks in `tests/assistant_test.php`.
+
+## Logo at creation, sign-in pages without scrolling, and an assistant for any question (2026-12-27)
+
+Asked by the owner: let the Super Admin upload a logo when creating an institution; let sign-in and sign-up pages fit the screen; let institution information be edited on its profile; show the institution's logo beside the KUDIX logo to whoever signs up for it; let the assistant answer every question, not only those about the system.
+
+| Added or changed | Where |
+|---|---|
+| Logo when an institution is created; nothing is saved when the picture is refused | `super_admin/add_tenant.php` |
+| Institution profile: all details and the logo in one form, **Update institution**, sign-in addresses to give out | `super_admin/tenant_profile.php`, `tenant/settings.php` |
+| Logos in the list of institutions | `super_admin/tenants.php`, `super_admin/download.php` (new) |
+| Sign-in, password and first-use pages show both logos: from the link, from the address (`?i=CODE`), or as soon as the institution code is typed | `tools/blocks/PLACE.php` (new), `PAGE_LOGIN.php`, `PAGE_FORGOT.php`, `PAGE_RESET.php`, `customer_portal/activate.php` |
+| Those pages fit the window; checked at 1366×650, 1024×600, 390×740 and 360×600 | `assets/css/kudix.css` |
+| General questions answered by Claude, an AI model of Anthropic, with sources from the internet | `tools/blocks/AI.php` (new), the three `assistant.php`, `assets/js/chat.js`, `assets/css/chat.css` |
+| Switch, key, model, who may ask, daily limits, what was used, connection test | `super_admin/ai_settings.php` (new), under Administration, **Assistant** |
+| Sums, percentages, today's date, the day of a date and days until a date, without the AI | `tools/blocks/CHAT.php` |
+
+What the assistant sends and what it does not: figures, customers, accounts, tasks and questions that KUDIX has an answer to are handled on this server as before. Only a question that nothing here fits goes to Anthropic, with the last six general questions and the help texts for that person's area. Customer names, phone, account and ID numbers and email addresses are replaced first. The audit log says that someone asked and how much it used, not what they asked. The answer is shown as plain text and can start nothing.
+
+It is **off until the owner enters a key** of their own Claude account. It was tested against a stand-in, not against the real service. If the model declines a question, the service may pass it to another Claude model (`fallbacks: default`); this is on for Opus and Sonnet. No table changed; the settings are rows in `platform_settings`. Tests: `tests/ai_test.php`, and more checks in `tests/logo_test.php`.
+
+### Smaller, round logos
+
+The owner found the logos too big and asked for circles in place of the hexagons. Both logos now stand on small white circles at sign-in, on dashboards, in the footer, in the list of institutions and on the profile. The KUDIX logo in the top bar and on the front page is smaller, and so are the logos on receipts and printed pages, which have no shape behind them. No logo is cut or stretched. Only `assets/css/kudix.css` and `index.php` changed. On phones, a waiting request now shows its amount and button below its text.
+
+## SMS for everything on an account, emails to institutions, birthday wishes (2026-12-27)
+
+Asked by the owner: SMS to customers for every transaction and whatever they need to know about their account; emails to institutions about their subscription, every action on their account, and announcements; birthday SMS to customers and staff.
+
+| Added or changed | Where |
+|---|---|
+| 18 new messages: interest, charge or penalty on a loan, loan fee, account closed, dormant, usable again, frozen, held, released, details changed, identity check, customer status, new repayment plan, changed deposit instruction, failed payment, online security, two birthday wishes | `tools/blocks/NOTIFY.php` and the pages where these things happen |
+| Emails to institutions: plan, account, support, announcements, staff and connections | `tools/blocks/INSTITUTION.php`, `INSTITUTION_SEND.php` (new) |
+| Mail server, kinds of email, log, send again, stop | `super_admin/institution_emails.php` (new) |
+| Announcements also by email, at their start time | `super_admin/announcements.php` |
+| Birthday wishes, and sending of all emails | `jobs/messages.php` |
+| Date of birth of staff | `tenant/staff_member.php` |
+| Table `institution_emails`, column `users.date_of_birth` | `database/database.sql`, `tools/upgrade_database.php` |
+
+Choices made, which the owner can change:
+
+- SMS go only to customers whose agreement is recorded, birthday wishes too.
+- Messages about freezing and holds start switched off, and a suspension is never announced, so that a customer under investigation is not warned. A loan write-off is not announced either.
+- A changed phone number or email address is told to the old one as well. The new one is not named to the customer's old phone.
+- Emails about support say that there is an answer, not what it says.
+
+Emails and SMS were tested against stand-ins, not with a real provider. Tests: `tests/emails_test.php` (new), and more checks in `tests/sms_test.php`.
+
+### The page after a quiet time
+
+Asked by the owner: a beautiful page with the KUDIX logo, a transparent background and animation when someone is signed out for being idle. It now shows the logo on its round plate with light circling it, on a see-through card over a slowly moving sky, with the institution's name and **Sign in**. The page that was open is removed first, so nothing of it shows through the card. People who prefer less movement see it standing still. Only `assets/js/kudix.js` and `assets/css/kudix.css` changed; when and why KUDIX signs someone out did not.
+
+### The same design for signing in and out
+
+Asked by the owner after seeing that page. Sign-in, forgotten password, new password and first use, in all three areas, now have the same moving sky and see-through card; the two-part page with the slanted dark side is gone. Both logos stay at sign-in, each with light circling it. Signing out no longer returns to the sign-in form but ends on its own page, **You have signed out**, shown only to the browser that signed out. After a mistake the card stands still and the message comes first. On a computer that draws slowly the background rests by itself (`skyPace()` in `kudix.js`); on this computer it runs at 59 pictures a second. No scrolling at 1366x768, 1366x650, 1024x600, 390x740 and 360x600, also with an error message. Files: `tools/blocks/LAYOUT.php`, `PAGE_LOGOUT.php`, `assets/css/kudix.css`, `assets/js/kudix.js`; more checks in `tests/auth_test.php`. No table changed.
+
+## Smaller logos with a turning light
+
+The owner asked for smaller logos of the institution and KUDIX on all pages, with the turning light of the sign-in pages around them.
+
+- Every logo on a screen now stands in the same white circle (`.k-plate` in `assets/css/kudix.css`) with two fine rings of light that turn slowly in opposite directions: top bar, phone menu, dashboard band, footer, institution profile, sign-in and signed-out pages, error pages and the public front page.
+- The logos are about a quarter smaller. `--p` sets the width of the circle and `--r` the thickness of the ring. The logo keeps its proportions.
+- The list of institutions shows the logos smaller but without rings, so that a long list stays quiet.
+- On paper the logos are smaller and have neither circle nor ring. In Excel files they are smaller too.
+- The rings stand still for people who prefer less movement, and on a computer that draws fewer than 25 pictures a second (`skyPace()` in `assets/js/kudix.js`, now on every page with a logo). A dashboard with the rings ran at 60 a second on the owner's computer, the same as without them.
+- The example pictures on the front page were taken again. No database change.
+
+## Trial data in the practice institution
+
+The owner asked for data in every part of the system, in the practice institution Success MME (code ONE), to click through it and give feedback. No figure, rate or charge in it is a recommendation; all people and organisations are made up.
+
+- The data was entered through the pages of a separate copy, day by day from 1 September to 26 December 2026, with different staff asking and approving and with a real day close each time. The books of every day agree. The result was then brought into the practice database in one step, after a rehearsal and two backups (`kudix-before-trial-data-…` and `kudix-just-before-trial-import-…` in the private backups folder).
+- The owner's own practice records were kept: the open till of `teller`, the approved deposit request, the four Example customers and their accounts.
+- To allow the earlier months, the ledger account settings of this institution now start on 1 January 2026. The provider type "Bank transfer" was switched on for the platform; it sends nothing.
+- Left empty on purpose: messages (they would reach real telephone numbers), online payment providers, USSD, support answers, announcements and two-factor sign-in.
+- Two small faults found and corrected: cashiers saw a link to **12-month trends** that they cannot open, and the request to open a "Business account" said "account" twice.
+
+## Pages completed
+| Page | Purpose | Permission |
+|---|---|---|
+| `super_admin/login.php`, `tenant/login.php` | Sign-in with optional second step | Public |
+| `*/logout.php` | Sign-out | Signed in |
+| `*/forgot_password.php` | Request a reset link | Public |
+| `*/reset_password.php` | Set a password from a link | Valid single-use link |
+| `*/security.php` | Own password, two-factor, sessions, sign-in history | Signed in |
+| `super_admin/audit_logs.php` | Platform audit events and export | `platform_audit.view`, `.export` |
+| `tenant/audit_logs.php` | Tenant audit events and export | `audit.view`, `.export` |
+| `super_admin/dashboard.php` | Platform totals, expiries, support queue, activity | `platform_dashboard.view` |
+| `super_admin/tenants.php` | Institution list | `platform_tenants.view` |
+| `super_admin/add_tenant.php` | Create an institution | `platform_tenants.create` |
+| `super_admin/tenant_profile.php` | Details, status changes, invitation link | `platform_tenants.view`, `.edit`, `.suspend`, `.activate`, `.archive` |
+| `super_admin/plans.php` | Prices, limits, modules | `platform_plans.view`, `.create`, `.edit` |
+| `super_admin/institution_emails.php` | Mail server, kinds of email and log of emails to institutions | `platform_settings.view`, `.edit` |
+| `super_admin/subscriptions.php` | Plan changes, renewal, cancellation | `platform_subscriptions.view`, `.create`, `.edit` |
+| `super_admin/billing.php` | Invoice list and export | `platform_billing.view`, `.export` |
+| `super_admin/invoice.php` | Invoice, payments, reversals, printing | `platform_billing.view`, `.post`, `.reverse` |
+| `super_admin/reports.php` | Revenue and subscription reports | `platform_reports.view`, `.export` |
+| `super_admin/tickets.php` | Support queue and replies | `platform_tickets.view`, `.edit` |
+| `super_admin/support_access.php`, `support_view.php` | Request and use approved access to an institution | `platform_support_access.view`, `.request` |
+| `super_admin/announcements.php` | Notices to institutions | `platform_announcements.view`, `.create`, `.edit` |
+| `super_admin/admins.php` | KUDIX team accounts | `platform_admins.view`, `.create`, `.edit`, `.suspend` |
+| `super_admin/settings.php` | Billing details, tax, defaults, maintenance mode | `platform_settings.view`, `.edit` |
+| `tenant/subscription.php` | The institution's plan, usage and invoices | `settings.view` |
+| `tenant/support.php` | Tickets; approve or end KUDIX access | `support.view`, `.create`, `support_access.view`, `.approve` |
+| `tenant/dashboard.php` | Live figures by permission and reach, branch table, recent transactions, setup steps | `dashboard.view`; each figure also needs its own module permission |
+| `tenant/branches.php` | Branches, managers, suspend, reopen, close | `branches.view`, `.create`, `.edit` |
+| `tenant/staff.php` | Staff list and filters | `staff.view` |
+| `tenant/staff_member.php` | Add or manage a person: branches, roles, links, access | `staff.view`, `.create`, `.edit`, `.suspend`, `roles.assign` |
+| `tenant/roles.php` | Roles and their permissions | `roles.view`, `.create`, `.edit` |
+| `tenant/settings.php` | Institution details, logo, colour, receipts, dates, sign-in rules, self-approval | `settings.view`, `.edit` |
+| `tenant/download.php` | Serves private files | Signed in (logo), `kyc.view` (KYC documents), `customers.view` (customer photo) |
+| `tenant/customers.php` | Customer list, search and export | `customers.view`, `.export` |
+| `tenant/customer_add.php` | Register individual, joint, group or business customers | `customers.create` |
+| `tenant/customer.php` | Profile, KYC, documents, notes, status, accounts | `customers.view`; actions need `customers.*`, `kyc.*`, `customer_notes.*` |
+| `tenant/savings_products.php` | Products, interest, branches and fees | `savings_products.view`, `.create`, `.edit` |
+| `tenant/savings_open.php` | Request an account | `savings_accounts.create` |
+| `tenant/savings_accounts.php` | Account list and export | `savings_accounts.view`, `.export` |
+| `tenant/savings_account.php` | One account: status, holds, signatories, charges, closing | `savings_accounts.view`; each action needs its own permission |
+| `tenant/statement.php` | Statement, passbook layout, print and CSV | `savings_accounts.view`, `savings_transactions.view`, `.export` |
+| `tenant/counter.php` | Deposits, withdrawals, transfers | `savings_transactions.deposit`, `.withdraw`, `.transfer` |
+| `tenant/till.php` | Open, fund, count and close one's own till | `teller_sessions.open`, `.close` |
+| `tenant/cash.php` | Vaults, tills, limits, cash movements, till differences | `tellers.*`, `cash.*`, `teller_sessions.view`, `.approve` |
+| `tenant/approvals.php` | Decide requests | `approvals.view`, `.approve`, and the permission of the action |
+| `tenant/savings_transactions.php` | Transaction list and export | `savings_transactions.view`, `.export` |
+| `tenant/receipt.php` | Receipt and reversal request | `savings_transactions.view`, `.reverse` |
+| `tenant/day_close.php` | Close the business date | `periods.view`, `.close` |
+| `tenant/susu_products.php` | Cycle, commission and branches | `susu_products.view`, `.create`, `.edit` |
+| `tenant/routes.php` | Routes, days, targets, collectors and their cash limit | `routes.view`, `.create`, `.edit` |
+| `tenant/collection_sheet.php` | Printable sheet of a route | `routes.view` |
+| `tenant/susu_accounts.php` | Susu account list and export | `susu_accounts.view`; `susu_collections.export` |
+| `tenant/susu_open.php` | Open a susu account | `susu_accounts.create` |
+| `tenant/susu_account.php` | One susu account: cycle, activity, changes | `susu_accounts.view`, `.create`, `.edit` |
+| `tenant/collect.php` | Record contributions on a route or at a till | `susu_collections.create` |
+| `tenant/remittances.php` | Hand over, receive and review collectors' cash | `remittances.view`, `.create`, `.approve` |
+| `tenant/susu_payout.php` | Pay out a cycle | `susu_payouts.create` |
+| `tenant/susu_receipt.php` | Receipts and reversal requests | `susu_collections.*`, `susu_payouts.*`, `remittances.*` |
+| `tenant/susu_statement.php` | Customer statement, print and CSV | `susu_accounts.view`, `susu_collections.view`, `.export` |
+| `tenant/susu_report.php` | Route and collector performance, missed contributions | `susu_collections.view`, `.export` |
+| `tenant/loan_products.php` | Loan terms, fees, eligibility and approval stages | `loan_products.view`, `.create`, `.edit` |
+| `tenant/loan_applications.php` | Application list and export | `loan_applications.view`, `.export` |
+| `tenant/loan_apply.php` | New application or draft changes | `loan_applications.create`, `.edit` |
+| `tenant/loan_application.php` | Checks, assessment, guarantors, collateral, documents, decisions | `loan_applications.*`, `loan_collateral.*` |
+| `tenant/loans.php` | Loan list and export | `loans.view`, `.export` |
+| `tenant/loan.php` | One loan: payout, schedule, charges, follow-up, changes, write-off | `loans.*`, `loan_recovery.*` |
+| `tenant/loan_repay.php` | Repayments and early payoff | `loans.repay` |
+| `tenant/loan_receipt.php` | Receipts and reversal requests | `loans.view`, `.reverse` |
+| `tenant/loan_statement.php` | Loan statement, print and CSV | `loans.view`, `.export` |
+| `tenant/loan_report.php` | Portfolio at risk, lending, collection, coming instalments | `loans.view`, `.export` |
+| `tenant/agents.php` | Agent list and registration | `agents.view`, `.create` |
+| `tenant/agent.php` | One agent: limits, wallet, commission, suspension, ending | `agents.view`, `.edit`, `agent_settlements.create` |
+| `tenant/agent_rules.php` | Services offered and commission | `agents.view`, `.edit` |
+| `tenant/agent_desk.php` | The agent's own page | `agent_services.create` |
+| `tenant/agent_settle.php` | Settle with an agent | `agent_settlements.create` |
+| `tenant/agent_receipt.php` | Receipts and reversal of settlements | `agent_services.view`, `agents.view`, `agent_settlements.reverse` |
+| `tenant/agent_statement.php` | Wallet statement, print and CSV | `agent_services.view`, `agents.view` |
+| `tenant/agent_report.php` | Performance and what needs attention | `agents.view` |
+| `tenant/cash_book.php` | Movements of one till, vault or collector | `cash.view` |
+| `tenant/chart_of_accounts.php` | Ledger accounts and their balances | `accounts.view`, `.create`, `.edit` |
+| `tenant/posting_accounts.php` | The account behind each automatic posting | `gl_mappings.view`, `.edit` |
+| `tenant/journals.php` | Entry list and export | `journals.view`, `.export` |
+| `tenant/journal.php` | One entry; reversal request | `journals.view`, `.reverse` |
+| `tenant/journal_new.php` | Entry by hand | `journals.create` |
+| `tenant/ledger.php` | Movements and balance of one account | `journals.view`, `.export` |
+| `tenant/financial_statements.php` | Trial balance, income statement, balance sheet, cash flow statement | `reports_financial.view`, `.export` |
+| `tenant/periods.php` | Close months and the financial year | `periods.view`, `.create`, `.close` |
+| `tenant/bank_accounts.php` | The institution's bank accounts | `bank_accounts.view`, `.create`, `.edit` |
+| `tenant/bank_statement.php` | Import a bank statement; start a reconciliation | `reconciliations.view`, `.create` |
+| `tenant/bank_reconcile.php` | Match a statement with the ledger | `reconciliations.view`, `.create`, `.approve` |
+| `tenant/reconciliations.php` | Records against the ledger | `reconciliations.view`, `.create`, `.approve` |
+| `tenant/cash_differences.php` | Clear shortages and overages; a collector's lost cash | `journals.view`, `.create` |
+| `tenant/loan_provisions.php` | Loan classes, percentages and provision runs | `journals.view`, `.create`, `gl_mappings.edit` |
+| `tenant/interest_corrections.php` | Correct savings interest not paid yet | `savings_interest.post` |
+| `tenant/deposit_products.php` | Fixed deposit terms, interest and early withdrawal | `fixed_deposits.view`, `.edit` |
+| `tenant/fixed_deposits.php` | Deposit list, maturities and export | `fixed_deposits.view`, `.export` |
+| `tenant/deposit_open.php` | Ask for a fixed deposit | `fixed_deposits.create` |
+| `tenant/fixed_deposit.php` | One deposit: pay out, renew, early withdrawal | `fixed_deposits.view`, `.create`, `.break` |
+| `tenant/deposit_receipt.php`, `deposit_certificate.php` | Receipt with reversal request; certificate to print | `fixed_deposits.view`, `.reverse` |
+| `tenant/expenses.php` | Expense list and export | `expenses.view`, `.export` |
+| `tenant/expense.php` | Ask for, pay and reverse an expense | `expenses.view`, `.create`, `.post`, `.reverse` |
+| `tenant/expense_setup.php` | Categories, suppliers, repeating expenses | `expenses.view`, `.post`, `.create` |
+| `tenant/other_income.php` | Income not from customers | `other_income.view`, `.create`, `.reverse` |
+| `tenant/budgets.php` | Budgets by account, branch and month; Excel | `budgets.view`, `.create`, `.edit`, `.approve` |
+| `tenant/expense_report.php` | Spending and income against budget | `expenses.view`, `.export` |
+| `tenant/notifications.php` | A person's own notices | Signed in |
+| `tenant/messages.php` | Message texts, announcements, delivery log | `messages.view`, `.edit`, `.create`, `.send` |
+| `tenant/assistant.php`, `customer_portal/assistant.php`, `super_admin/assistant.php` | Answers for the small chat window | Signed in; each figure needs its page's permission |
+| `tenant/sms_settings.php` | API key, URL and sender ID, which SMS go out, send what is waiting | `integrations.view`, `.edit`, `.test`; `messages.edit`, `.send` |
+| `tenant/integrations.php` | Connections to providers | `integrations.view`, `.edit`, `.test` |
+| `tenant/payments.php` | Provider payments, what needs attention, export | `payments.view`, `.export` |
+| `tenant/payment_new.php` | Ask a customer to pay, record a transfer, ask for a payout | `payments.create` |
+| `tenant/payment.php` | One payment and its history | `payments.view`, `.create`, `.reconcile` |
+| `tenant/payment_reconcile.php` | Compare with a provider's file; money to the bank | `payments.reconcile` |
+| `tenant/portal_access.php` | Online access of one customer | `customers.view`, `.edit` |
+| `tenant/reports.php` | 30 reports, with links to 5 more; print, Excel, CSV | `reports_customers`, `reports_savings`, `reports_loans`, `reports_cash`, `reports_financial`: `.view`, `.export` |
+| `tenant/analytics.php` | 12-month trends | As for reports, area by area |
+| `super_admin/ai_settings.php` | General questions in the assistant: key, model, limits, use | `platform_settings.view`, `.edit` |
+| `super_admin/download.php` | The logo of an institution | `platform_tenants.view` |
+| `super_admin/providers.php` | Which providers institutions may connect | `platform_settings.view`, `.edit` |
+| `customer_portal/login.php`, `logout.php`, `forgot_password.php`, `reset_password.php`, `activate.php` | Customer sign-in, first use and password | Public or valid code |
+| `customer_portal/dashboard.php`, `accounts.php`, `loans.php`, `statements.php`, `notices.php` | What the customer has and owes; statements to print or as CSV | The signed-in customer's own records |
+| `customer_portal/profile.php`, `security.php`, `download.php` | Own details, message choices, phone PIN, password, two-factor; own photo | The signed-in customer |
+| `webhooks/payment.php`, `message.php`, `ussd.php` | Notices from providers; phone banking | Secret address, and the provider's signature where it has one |
+| `tenant/search.php`, `super_admin/search.php` | Search from the top bar | The view permission of each kind of record |
+| `tenant/pulse.php`, `super_admin/pulse.php` | Tells open pages when something changed | Signed in |
+| `tenant/customer_import.php` | Register many customers from Excel or CSV | `customers.create` |
+
+`index.php` is the public front page with links to the three sign-in pages. `tenant/field_monitor.php` needs `susu_collections.view` or `agents.view`.
+
+## Supporting files
+
+| File | Purpose |
+|---|---|
+| `database/database.sql` | Complete schema and baseline data |
+| `tools/setup.php` | Creates private configuration and the first Super Admin |
+| `tools/sync_blocks.php`, `tools/blocks/` | Keep repeated page code identical |
+| `jobs/subscriptions.php` | Daily renewal and expiry job (command line only) |
+| `jobs/payments.php`, `messages.php` | Every minute: results of provider payments; SMS, email, emails to institutions and birthday wishes |
+| `jobs/cleanup.php` | Daily: removes old technical records |
+| `tools/backup.php`, `restore.php` | Encrypted backup; restore into a new database, with checks |
+| `tools/upgrade_database.php` | Brings an older database to the present schema version |
+| `tests/schema_test.php`, `auth_test.php`, `saas_test.php`, `tenant_test.php` | Database, security, Phase 4 and Phase 5 tests |
+| `tests/customers_test.php`, `counter_test.php`, `day_close_test.php` | Phase 6 tests; `bank.php` and `support.php` hold shared set-up |
+| `tests/susu_test.php`, `loans_test.php`, `agents_test.php` | Phase 7, 8 and 9 tests |
+| `tests/accounting_test.php`, `closing_test.php` | Phase 10 tests; `books.php` holds shared set-up |
+| `tests/everyday_test.php` | Finding work, approvals, General Manager, rules, branch limits, lowest balance, accounting overview |
+| `tests/assistant_test.php` | Answers by role, reach, plan and institution; hostile questions |
+| `tests/ai_test.php` | General questions: settings, what is sent and what is not, limits, failures; `fake/claude.php` stands in for the service |
+| `tests/logo_test.php` | Logo and picture uploads, both logos on pages, receipts, reports and Excel; logo at creation, profile, sign-in by code |
+| `tests/sms_test.php` | SMS settings, every new message, reminders, staff notices, sending |
+| `tests/emails_test.php` | Emails to institutions: every event, announcements, mail server, sending, switches, a database not yet upgraded |
+| `tests/front_test.php` | Pictures, search, live figures and Excel import |
+| `tests/deposits_test.php`, `expenses_test.php`, `payments_test.php`, `portal_test.php`, `reports_test.php` | Phase 11 to 13 tests; `fake/` holds stand-in providers |
+| `tests/isolation_test.php`, `security_test.php`, `concurrency_test.php`, `performance_test.php`, `backup_test.php` | Phase 14 tests; `filler.php` and `crowd.php` hold shared set-up |
+| `assets/` | KUDIX theme (`css/kudix.css`), shared menu and loading script (`js/kudix.js`), Bootstrap 5.3.3, Font Awesome 6.5.2, Onest typeface |
+| `documentation/` | Architecture, policies, database plan, install, security setup, operations, backup and recovery, incidents and retention, institution administrator and daily banking guides |
+
+## Tests
+
+| Test | MariaDB 10.4.32 | MySQL 8.0.40 |
+|---|---|---|
+| Schema | 80 passed, 0 failed | 80 passed, 0 failed |
+| Everyday work (review before Phase 15) | 52 passed, 0 failed | 52 passed, 0 failed |
+| Assistant | 106 passed, 0 failed | 106 passed, 0 failed |
+| General questions in the assistant | 98 passed, 0 failed | 98 passed, 0 failed |
+| Logos and pictures: upload, creation, profile, sign-in pages, receipts, reports, Excel | 96 passed, 0 failed | 96 passed, 0 failed |
+| SMS settings, all messages, birthdays | 94 passed, 0 failed | 94 passed, 0 failed |
+| Emails to institutions | 65 passed, 0 failed | 65 passed, 0 failed |
+| Phase 3 security | 82 passed, 0 failed | 79 passed, 0 failed (before the three new checks) |
+| Phase 4 SaaS portal | 109 passed, 0 failed | 109 passed, 0 failed |
+| Phase 4 with the restricted database user | 109 passed, 0 failed | Not run |
+| Phase 5 tenant administration | 120 passed, 0 failed | 120 passed, 0 failed |
+| Phase 5 with the restricted database user | 120 passed, 0 failed | Not run |
+| Phase 6 customers, KYC, products, account opening | 82 passed, 0 failed | 82 passed, 0 failed |
+| Phase 6 tills, counter, approvals, reversals | 100 passed, 0 failed | 100 passed, 0 failed |
+| Phase 6 day close, interest, fees, dormancy | 48 passed, 0 failed | 48 passed, 0 failed |
+| All three Phase 6 tests with the restricted database user | 226 passed, 0 failed | Not run |
+| Phase 7 susu, with the field monitor | 126 passed, 0 failed | 126 passed, 0 failed |
+| Phase 7 with the restricted database user | 120 passed, 0 failed | Not run |
+| Phase 8 loans | 141 passed, 0 failed | 141 passed, 0 failed |
+| Phase 8 with the restricted database user | 141 passed, 0 failed | Not run |
+| Phase 9 agents and cash, with the field monitor | 80 passed, 0 failed | 80 passed, 0 failed |
+| Phase 9 with the restricted database user | 78 passed, 0 failed | Not run |
+| Phase 10 accounts, entries, statements, posting accounts | 68 passed, 0 failed | 68 passed, 0 failed |
+| Phase 10 reconciliation, provisions, closing | 105 passed, 0 failed | 105 passed, 0 failed |
+| Front page, pictures, search, live figures, Excel import | 85 passed, 0 failed | 85 passed, 0 failed |
+| Both Phase 10 tests with the restricted database user | 173 passed, 0 failed | Not run |
+| Phase 11 fixed deposits | 83 passed, 0 failed | 83 passed, 0 failed |
+| Phase 11 expenses, income, budgets, messages | 111 passed, 0 failed | 111 passed, 0 failed |
+| Phase 12 payments, SMS, email, notices, jobs | 132 passed, 0 failed | 132 passed, 0 failed |
+| Phase 13 online access and phone banking | 116 passed, 0 failed | 116 passed, 0 failed |
+| Phase 13 reports and trends | 164 passed, 0 failed | 164 passed, 0 failed |
+| Phase 14 isolation | 17 passed, 0 failed | 17 passed, 0 failed |
+| Phase 14 security | 27 passed, 0 failed | 27 passed, 0 failed |
+| Phase 14 many at once | 13 passed, 0 failed | 13 passed, 0 failed |
+| Phase 14 backup and restore | 28 passed, 0 failed | 28 passed, 0 failed |
+| Phase 14 speed with many records | 9 passed, 0 failed | 9 passed, 0 failed |
+| Loans, day close, closing, deposits, expenses, payments, portal, reports and many at once, with the restricted database user | 892 passed, 0 failed | Not run |
+
+All of them ran again on both servers at the end of Phase 14, on the finished code. After the logo and assistant work of 2026-12-27, and again after the general questions were added, they ran again on both, except the backup test, the speed test and the runs with the restricted database user. To run a test, import `database.sql` into a new database whose name ends in `_test`, set `KUDIX_TEST_NAME` to it, then run, for example, `W:\xamp\php\php.exe -d extension=gd tests\counter_test.php`. Each test needs a freshly imported database. `schema_test.php` uses the connection in `KUDIX_TEST_DSN`; `backup_test.php` needs `KUDIX_TEST_BIN`, the folder that holds `mysqldump` and `mysql`.
+
+After the messages work of 2026-12-27 all suites ran again on both servers, except the backup test, the speed test and the runs with the restricted database user. In that round the loan test on MariaDB stopped at its 20-second limit while five tests ran at once, and still said "0 failed"; run alone it passed all 141 checks. A test that stops early now counts as failed.
+
+### What Phase 14 did, and found
+
+- **Isolation.** Every table of a second institution was filled with marked records. Signed in to the first, the test opened every page with those numbers, sent every form with them and tried 1,435 broken values: nothing of the other institution was shown or changed. Forms without their token changed nothing. A person without rights was refused everywhere.
+- **Many at once.** 360 simultaneous deposits, withdrawals, transfers and repeated clicks: no overdraft, nothing posted twice, books exact. Twelve checks of one mobile money payment at the same moment, with three jobs running, posted it once.
+- **Security.** All program files read for unsafe functions, queries built from visitors' input, forms without a token and stored secrets. All pages asked as a stranger, with borrowed and invented sessions, false host names and made-up file names. Provider addresses cannot point into the server's own network.
+- **Backup.** Made, restored into a new database and compared, including the uploads. Changed, cut and swapped files are refused, and so is a wrong key.
+- **Speed.** 5,000 customers, 100,000 transactions, 200,000 ledger lines and 1,000 loans, on this computer: half of the pages take less than 0.08 seconds and the slowest report 2.3 seconds. Three pages for one deposit take 0.2 seconds, 5,000 accounts in Excel 1.1 seconds.
+
+Defects found and fixed in Phase 14:
+
+- the dashboard took 7 seconds with many records, two reports 8 and 36 seconds; now under 1 second;
+- closing a day with 5,000 accounts and 1,000 loans took 22 seconds; now 4 to 9 seconds;
+- a provider connection whose saved keys can no longer be read stopped the page; now it is explained, and no payment is marked failed because of it;
+- branch managers could export financial reports they may not see (standard role for new institutions);
+- wrong input could cause an error page in budgets, vaults and the customer page;
+- the ledger page of a busy account was very large; it now shows 500 lines first;
+- the top menu needed two lines for people with every right.
+
+The stall noted after Phase 10 is explained. The loan test closes about five months in one step, with thousands of small database steps. That passed the test's limit of 20 seconds only when several tests ran at once on this computer. 22 repeat runs under load did not show it again, and no single statement was slow. Loans are now handled in groups, which removes most of those steps.
+Also passed: every Phase 10 page reviewed in Microsoft Edge, with the income statement, new entry and reconciliation also at phone width; balance sheet and bank reconciliation printed to PDF; 696 repeated-code copies compared with 0 differences.
+
+Pictures, search, live figures and Excel import on 2026-12-27, at the owner's request, without a database change. Customer photos beside every customer; one search in the top bar and search boxes on long lists; dashboards, their charts and the busiest lists refresh by themselves; customers, accounting entries and bank statements come in from Excel. A deposit made by another person appeared on an open dashboard after about 4 seconds. Twenty-nine pages were checked at phone and small laptop width with no overflow. `front_test.php` is new. It found and led to fixes for: an error on the dashboard of an institution without movements, platform search and live figures asking for a new sign-in, and organisations in a file checked as people.
+
+Fourth design round on 2026-12-27, after a picture the owner supplied: figure cards with a coloured edge, icon and note on every page that has them; both dashboards arranged with a chart, a side panel and paired panels. The institution chart covers 30 days; the platform chart covers 12 months. New checks in `counter_test.php` compare the chart with the records, per branch and per institution. No change to rules, permissions or the database.
+
+Third design round on 2026-12-26, at the owner's request: smaller cards, simpler pages and buttons, more space between menu items, a top bar that stays while scrolling, and see-through dropdowns. No change to rules, permissions or the database.
+
+Second design round on 2026-12-26, at the owner's request: the KUDIX logo from the project PDF on the top bar, phone menu, sign-in and password pages, error pages, platform invoices and browser tabs; the dashed strip and woven pattern removed; no shadows on dropdowns; smoother menus and page changes. No change to rules, permissions or the database.
+
+Redesign on 2026-12-26, at the owner's request, before Phase 11: the side menu became a top bar with dropdowns; new theme, typeface and loading states; no change to rules, permissions or the database. All page tests were run again on MariaDB with 0 failures; they were not repeated on MySQL 8. Twenty-four pages were checked for overflow at phone width, and printouts were checked again. One test in `saas_test.php` failed near midnight because it used the computer's timezone; it now uses Accra time.
+
+At the end of Phase 9: every Phase 9 page reviewed in Microsoft Edge, with the agent's page at phone width; agent statement and receipt printed to PDF; 546 repeated-code copies compared with 0 differences.
+
+At the end of Phase 8: every Phase 8 page reviewed in Microsoft Edge, with one also at phone width; loan statement and receipt printed to PDF; schedules for all three methods match the worked examples in `02_FINANCIAL_POLICIES.md` section 4; 471 repeated-code copies compared with 0 differences.
+
+At the end of Phase 7: every Phase 7 page reviewed in Microsoft Edge, with collecting and handover also at phone width; collection sheet, receipt and statement printed to PDF; 385 repeated-code copies compared with 0 differences.
+
+At the end of Phase 6: 284 repeated-code copies compared with 0 differences; every Phase 6 page reviewed in Microsoft Edge, with the counter, till, account and customer form also at phone width; statement and receipt printed to PDF.
+
+Defects found and fixed in Phase 4: a query alias that is a reserved word stopped both support access pages; the daily job's lock was shared by all databases on a server; institutions had no reminder before expiry.
+
+Defects found and fixed in Phase 5: people limited to one branch could edit institution-wide roles and settings; an oversized heading, an over-wide amount field and unclear wording when a branch cannot be closed.
+
+## Phase 5 acceptance checklist
+
+- [ ] Institution details, logo, colour and receipt wording saved; the receipt preview is right
+- [ ] Two branches added; one suspended and reopened
+- [ ] A branch that still has staff cannot be closed
+- [ ] Teller and branch manager added; each uses their link and signs in
+- [ ] The branch manager sees only their own branch; the teller sees no institution totals
+- [ ] A role copied, changed and given to someone with an end date
+- [ ] An administrator cannot change their own roles, and the last administrator cannot be removed
+- [ ] A person suspended (signed out at once), reactivated, and another archived
+- [ ] All of these changes appear in the audit log
+- [x] Owner confirms the permission rule in `01_ARCHITECTURE.md` section 6, and Q9
+- [x] Owner answers Q8 and Q10
+- [x] Owner approves the start of Phase 6
+
+Only the last three were confirmed by the owner's approval; the manual checks above them have not been reported as done.
+
+## Phase 6 acceptance checklist
+
+- [ ] Product added with limits, interest and a fee; the accountant agrees with the settings
+- [ ] Vault and till added; vault cash approved by a second person
+- [ ] Customer added; a second customer with the same phone gives a duplicate warning
+- [ ] KYC submitted by one person and approved by another
+- [ ] Account requested by customer service and approved by a manager
+- [ ] Till opened, cash sent and accepted
+- [ ] Deposit, withdrawal with fee and transfer posted; receipt printed
+- [ ] Withdrawal above the limit pays nothing until approved
+- [ ] Receipt reversed after approval; both entries appear on the statement
+- [ ] A teller in one branch cannot list another branch's accounts
+- [ ] Till counted with a difference; the supervisor sends it back, then accepts it
+- [ ] Day closed; the interest matches a hand calculation, and records match the ledger
+- [x] Owner approves the Phase 6 rules in `02_FINANCIAL_POLICIES.md` section 6 (approved with the start of Phase 7)
+- [x] Owner approves the start of Phase 7
+
+The manual checks above the last two have not been reported as done.
+
+## Phase 7 acceptance checklist
+
+- [ ] Susu product added; the accountant agrees with the commission
+- [ ] Route added with days, target, collector and cash limit
+- [ ] Susu account opened; its dates skip days the route is not visited
+- [ ] Collector records payments on a phone and shows the receipt
+- [ ] Collector stopped at the cash limit
+- [ ] Cash handed over and counted by a teller
+- [ ] Handover with a shortage reviewed by a supervisor
+- [ ] Cycle paid out in cash, and another into savings; the commission is right
+- [ ] Early payout approved by a second person
+- [ ] Contribution reversed after approval
+- [ ] Collection sheet, statement and report printed
+- [ ] Day closed; susu records match the ledger
+- [x] Owner approves the susu rules in `02_FINANCIAL_POLICIES.md` section 7 (approved with the start of Phase 8)
+- [x] Owner approves the start of Phase 8
+
+The manual checks above the last two have not been reported as done.
+
+## Phase 8 acceptance checklist
+
+- [ ] Loan product added; the accountant agrees with interest, fees, penalties and approval stages
+- [ ] Application made, with a guarantor, collateral and a document
+- [ ] Assessment saved; the share of income is right
+- [ ] Approved in stages by different people
+- [ ] Paid out by someone other than the applicant and last approver
+- [ ] Schedule checked against a hand calculation
+- [ ] Repayments taken in cash, from savings and by bank
+- [ ] Days closed until an instalment is overdue; overdue days and penalty are right
+- [ ] Loan paid off early; the interest saved is right
+- [ ] Loan rescheduled; the old schedule is kept
+- [ ] Repayment reversed after approval
+- [ ] Loan written off and a recovery recorded
+- [ ] Loan report and statement printed; day close agrees with the ledger
+- [x] Owner approves the loan rules in `02_FINANCIAL_POLICIES.md` section 8 (approved with the start of Phase 9)
+- [x] Owner approves the start of Phase 9
+
+The manual checks above the last two have not been reported as done.
+
+## Phase 9 acceptance checklist
+
+- [ ] Agent permissions added to the chosen roles
+- [ ] Commission set for each service; the accountant agrees, including on tax
+- [ ] Agent registered by one person and approved by another
+- [ ] Wallet filled at a till
+- [ ] Agent takes a deposit on a phone and shows the receipt
+- [ ] Agent stopped at the wallet balance and at the daily limit
+- [ ] Withdrawal approved after calling the customer, then paid
+- [ ] Commission paid into the wallet
+- [ ] A customer receipt reversed; the wallet and commission follow
+- [ ] Cash given to another till, and cash sent to another branch
+- [ ] Cash book and agent statement printed; day close agrees with the ledger
+- [x] Owner approves the rules in `02_FINANCIAL_POLICIES.md` section 9 (approved with the start of Phase 10)
+- [x] Owner approves the start of Phase 10
+
+The manual checks above the last two have not been reported as done.
+
+## Phase 10 acceptance checklist
+
+- [ ] Second accountant added, or `journals.approve` given to another role
+- [ ] Chart of accounts and posting accounts checked by the accountant
+- [ ] Entry made by one accountant and approved by another; the maker cannot approve it
+- [ ] Wrong entry reversed; both entries stay in the ledger
+- [ ] A receipt found from its ledger entry
+- [ ] Bank account added, statement imported and reconciled; someone else approves
+- [ ] Records against the ledger recorded and approved
+- [ ] Till shortage cleared through an approved entry
+- [ ] The accountant enters loan classes and percentages; a provision run agrees with a hand calculation
+- [ ] A month closed; an entry dated in it is refused
+- [ ] Year closed on a test copy; the result is in retained earnings
+- [ ] Statements printed; the accountant confirms their layout
+- [ ] Owner approves the rules in `02_FINANCIAL_POLICIES.md` section 10
+- [ ] Owner approves the start of Phase 11
+
+## Phase 11 acceptance checklist
+
+- [ ] Fixed deposit product added; the worked-out interest agrees with a hand calculation
+- [ ] Deposit opened from savings and approved by a second person; certificate printed
+- [ ] Deposit taken out early on a test copy: lower rate, full principal (Q15 default agreed, or another rule given)
+- [ ] Matured deposit paid out and another renewed
+- [ ] Expense asked for with its bill, approved by someone else, then paid; the entry is in the ledger
+- [ ] Budget approved and compared in the spending report
+- [ ] Message texts read and corrected in the institution's own words
+- [ ] Owner approves the rules in `02_FINANCIAL_POLICIES.md` sections 11 to 13
+
+## Phase 12 acceptance checklist
+
+- [ ] Practice copy upgraded to schema 1.1.0 (`INSTALL_DATABASE.md` section 6), after a backup
+- [ ] Merchant agreements and test keys obtained: MTN, Paystack, and others the owner wants
+- [ ] For each provider, in its test environment: connection tested, one payment in, one out, one refused, one left unanswered
+- [ ] The posted amounts agree with the provider's own report under **Provider reconciliation**
+- [ ] SMS sender name approved; one test message and one email received
+- [ ] USSD: short code and provider contract; PIN, balance and wrong PIN tried on a real phone
+- [ ] Owner approves the rules in `02_FINANCIAL_POLICIES.md` section 14
+
+## Phase 13 acceptance checklist
+
+- [ ] Each area's reports read by the person who will use them; totals agree with the ledger
+- [ ] A branch manager sees only their own branches
+- [ ] Report downloaded as Excel and opened in Excel; printed, and saved as PDF
+- [ ] Customer started with a starting code, signed in on a phone and downloaded a statement
+- [ ] Access stopped by staff; the customer is signed out
+- [ ] Q16 answered: which regulatory returns and tax rules apply, with their official forms
+- [ ] Owner approves the rules in `02_FINANCIAL_POLICIES.md` section 15
+
+## Phase 14 acceptance checklist
+
+- [ ] Owner has read the results below
+- [ ] Backup key made and stored apart; first backup made and restored on another computer
+- [ ] Names and phone numbers entered in `INCIDENTS_AND_RETENTION.md`; retention periods decided with a legal adviser
+- [ ] Independent security test and accounting review ordered. **These tests were made by the builder of the program and do not replace either**
+- [ ] Owner approves the start of Phase 15
+
+## The specification's acceptance criteria (section 29)
+
+| Criterion | Tested by | Result |
+|---|---|---|
+| Several institutions; staff reach only their own | `saas`, `isolation` | Passed |
+| Changing an ID, institution, branch or address gets past nothing | `isolation`, `tenant`, `security` | Passed |
+| Permissions checked on the server for every action | `isolation` (a person without rights, on every page and form) | Passed |
+| Customer registration and KYC review | `customers` | Passed |
+| Deposits, withdrawals, transfers: balances and ledger | `counter`, `concurrency` | Passed |
+| Susu collections and handovers agree | `susu` | Passed |
+| Loan schedules follow the documented rules; repayments | `loans` | Passed |
+| Till opening, activity, counting and closing | `counter`, `agents` | Passed |
+| Every entry balances; statements agree with the ledger | `accounting`, `closing`, `schema` | Passed |
+| Provider notices authenticated, verified, never posted twice | `payments` | Passed against stand-ins; **not with real providers** |
+| Reversals keep the original | `counter`, `susu`, `loans`, `closing`, `expenses`, `payments` | Passed |
+| Reports: live, right reach, permission for exports | `reports`, `isolation` | Passed |
+| Plan limits and expiry without losing records | `saas`, `tenant` | Passed |
+| Backups can be restored | `backup` | Passed |
+| Works on computers and phones | Every new page viewed in Microsoft Edge at 1366 and 390 pixels | Passed; not tried on Safari, Firefox or real phones |
+
+## Installed copy on this computer
+
+Installed 2026-12-26 at `http://localhost/kudix`: database `kudix`, database user `kudix_app`, private folder `W:\xamp\kudix_private`. It is a development installation holding made-up practice data only. Susu and loan samples were added on 2026-12-26; a backup from before that is in `W:\xamp\kudix_private\backups`. 
+
+Upgraded on 2026-12-27 with the owner's approval: schema 1.1.0; institution ONE moved from Starter to a plan named **Practice, all modules** (every module, no limits, Starter's price); its `admin` also holds the General Manager role. These two changes were made on the server, not through the pages, and are in the audit log. The backup from just before is `W:\xamp\kudix_private\backups\kudix-before-upgrade-20261227-002842.sql`; it was restored on a test server and compared. Institution TWO stays on Starter. On the same day, also approved: a backup (`kudix-before-sms-20261227-014632.sql`), the SMS provider type switched on, and the Windows task **KUDIX messages**, which sends waiting SMS every minute while this Windows user is signed in. Before real use, reinstall with an empty database.
+
+Upgraded to schema 1.2.0 on 2026-12-27 with the owner's approval. The backup from just before is `W:\xamp\kudix_private\backups\kudix-before-1.2.0-20261227-083232.sql`; it was restored on a separate server and compared before the upgrade. No existing record changed. All five jobs are scheduled in Windows: **KUDIX messages** every minute, and since the same day **KUDIX subscriptions** daily at 00:15 Ghana time, which is 16:15 (17:15 in summer) on this computer's clock. **KUDIX backup** runs daily at 23:30 Ghana time (15:30 here, 16:30 in summer) into `C:\kudix_backups`, encrypted, kept 30 days, with the read-only account `kudix_backup`. The first backup was restored on a separate server on 2026-12-27 in 13 seconds and all 17 checks were OK. C: and W: are on one physical disk, so copies elsewhere are still needed. **KUDIX payments** runs every minute and **KUDIX cleanup** daily at 01:00 Ghana time (17:00 here, 18:00 in summer).
+
+## Known issues and limits
+
+- Plan limits block a move to a smaller plan. Branch, staff and customer limits are enforced.
+- Subscription payments are entered by hand; there is no online collection.
+- Plan changes have no part-period charge or refund.
+- Renewals and expiries depend on the daily job being scheduled.
+- Institutions get emails only after the owner has entered a mail server, and only at the one address in their profile. Whether an email reached the inbox is not known; KUDIX sees only that the mail server accepted it.
+- Birthday wishes need the messages job. Staff get one only after their date of birth is entered. Joint, group and business customers have none.
+- **No provider has been tried for real.** MTN, Paystack, Telecel Cash, AT Money, SMS, email and USSD were tested against stand-ins on this computer. Each needs the owner's agreement, keys and a test in the provider's own test environment. For Telecel Cash and AT Money no public technical documents were found, so their connection is filled in from the merchant's contract.
+- Payments: a customer cannot start a payment from the portal; staff start it. Card payments on a Paystack page are not offered.
+- Online access shows information only. It depends on the server being reachable from the internet with HTTPS.
+- Reports open on screen, as Excel, as CSV and in print. A PDF is made with the browser's **Save as PDF**, not by the server.
+- Financial statements add up the whole ledger each time: about 1.5 seconds for 200,000 ledger lines on this computer, and longer in step with the ledger. Before an institution reaches about a million lines, closed months should get stored totals. That needs a new table and the owner's approval.
+- Closing a day takes longer in step with the number of running loans and accounts. The web server must allow a page to run for several minutes.
+- The speed test used one computer and one person at a time; a test on the real server belongs to Phase 15.
+- Reports are not regulatory returns, and no tax is calculated, until Q16 is answered.
+- Backup copies to another building are not made by KUDIX. Up to one day of work can be lost unless backups are made more often.
+- Excel import covers customers, accounting entries and bank statements. Opening savings and loan balances are not imported; the owner has to decide how they enter the books.
+- Old `.xls` files and files with a password must be saved again as `.xlsx`. Files were tested with 12 workbooks supplied with Microsoft Office; saving a filled-in template from Excel itself could not be tested, because Excel on this computer is not activated.
+- Without a mail server, development writes messages to a private folder and production cannot send password links.
+- Two-factor setup uses a typed key; there is no QR code.
+- The business date moves only when someone closes the day; it is not automatic.
+- Suspending a branch stops new customers, accounts and till openings there. A till already open can finish its day.
+- No standard role can freeze, hold, close or charge accounts, or export banking records; an administrator adds those permissions.
+- Savings: no overdraft, no interest on average balances, no signature images, no moving a customer to another branch.
+- Susu: whole contributions only; no offline collecting; no part payouts; no joint or group accounts. A payment made at the branch needs a till and an extra permission.
+- A collector who has lost all their cash cannot record a handover of zero. An accountant records the loss under **Shortages and overages**, and it needs approval.
+- Without the AI key the assistant matches words; it does not understand every sentence, and it answers in English only. When unsure it offers the nearest questions or says that it does not know.
+- General questions depend on the internet connection, on the owner's Claude account and its credit, and have not been tried against the real service. An AI answer can be wrong; the window says so. Names that are not customers, short names and private facts typed in other words are not taken out of a question.
+- The AI does not see records, so it cannot answer a question that mixes both, such as "write a reminder with the exact amount Ama owes". The figure and the letter are two questions.
+- Reminders reach a customer only when a message provider is switched on, or as a notice in their online access.
+- Agents: services are switched on for all agents together, not one by one. Withdrawals need approval until customers have a PIN or code. There is no work without internet.
+- Loans: a write-off cannot be reversed. The loan agreement prints the figures; its legal wording must come from the institution.
+- Approvals other than loan applications have one level.
+- Accounting: by default only accountants approve entries, so an institution needs two of them or a changed role.
+- Accounting: bank statements are imported as Excel or CSV, not PDF. Provisions use the days late on the current business date and cannot be prepared for a past date.
+- Accounting: a closed month cannot be opened again. Automatic entries are corrected through their own transaction. One currency only; no cost centres, no asset register.
+- Statements follow the chart of accounts and are not a regulatory return; regulatory reports depend on Q16.
+- Till counts list Ghana cedi notes and coins only. Date fields follow the browser's language setting.
+- Sessions, uploads and logs are on one server's disk; several web servers would need shared storage.
+- Account balances are updated by application code. They are compared with the ledger at each day close and under **Reconciliations**.
+- PHP `gd` is disabled on this computer. Logos and photos can be uploaded all the same; without `gd` there are no small copies for lists.
+- CSV files carry no logos, because the format holds only text. Printed pages, PDFs and Excel files do.

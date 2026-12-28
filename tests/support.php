@@ -1,0 +1,32 @@
+<?php
+// Helpers shared by the command-line tests. Not part of the application.
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+$pass = 0; $fail = 0;
+function check(string $label, bool $ok, string $detail = ''): void { global $pass, $fail; $ok ? $pass++ : $fail++; echo ($ok ? 'PASS  ' : 'FAIL  ') . $label . ($ok || $detail === '' ? '' : '  [' . mb_substr($detail, 0, 300) . ']') . PHP_EOL; }
+function value(string $sql, array $p = []): mixed { global $db; $s = $db->prepare($sql); $s->execute($p); return $s->fetchColumn(); }
+function run(string $sql, array $p = []): void { global $db; $db->prepare($sql)->execute($p); }
+function add(string $t, array $r): int { global $db; run("INSERT INTO `$t` (`" . implode('`,`', array_keys($r)) . '`) VALUES (' . implode(',', array_fill(0, count($r), '?')) . ')', array_values($r)); return (int) $db->lastInsertId(); }
+function remove_tree(string $d): void { foreach (scandir($d) as $f) { if ($f === '.' || $f === '..') { continue; } is_dir("$d/$f") ? remove_tree("$d/$f") : unlink("$d/$f"); } for ($i = 0; $i < 20 && !@rmdir($d); $i++) { usleep(50000); clearstatcache(); } }
+
+/** A small browser: keeps cookies and sends the page's CSRF token. */
+final class Browser
+{
+    public int $status = 0; public string $body = ''; public string $head = ''; public string $place = ''; private CurlHandle $ch;
+    public function __construct(private string $base) { $this->ch = curl_init(); curl_setopt_array($this->ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_COOKIEFILE => '', CURLOPT_TIMEOUT => 20]); }
+    private function send(string $path, array $o): self
+    {
+        curl_setopt_array($this->ch, $o + [CURLOPT_URL => $this->base . $path]);
+        $r = curl_exec($this->ch); if ($r === false) { throw new RuntimeException(curl_error($this->ch)); }
+        $n = curl_getinfo($this->ch, CURLINFO_HEADER_SIZE); $this->head = substr($r, 0, $n); $this->body = substr($r, $n);
+        $this->status = curl_getinfo($this->ch, CURLINFO_RESPONSE_CODE); $this->place = preg_match('/^Location: (.+?)\r?$/mi', $this->head, $m) ? $m[1] : '';
+        return $this;
+    }
+    public function get(string $path, array $headers = []): self { return $this->send($path, [CURLOPT_HTTPGET => true, CURLOPT_HTTPHEADER => $headers]); }
+    public function raw(string $path, array $data, array $headers = []): self { return $this->send($path, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => http_build_query($data), CURLOPT_HTTPHEADER => $headers]); }
+    /** Sends a form that contains a file. */
+    public function multipart(string $path, array $data): self { return $this->send($path, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $data, CURLOPT_HTTPHEADER => []]); }
+    public function post(string $path, array $data, array $headers = []): self { $this->get($path); preg_match('/name="csrf" value="([a-f0-9]+)"/', $this->body, $m); return $this->raw($path, $data + ['csrf' => $m[1] ?? ''], $headers); }
+    public function cookie(): string { foreach (curl_getinfo($this->ch, CURLINFO_COOKIELIST) as $l) { return substr(strrchr($l, "\t"), 1); } return ''; }
+    public function has(string $s): bool { return str_contains($this->body, $s); }
+}
