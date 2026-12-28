@@ -59,6 +59,21 @@
   });
   addEventListener('pageshow', ev => { if (ev.persisted) { reset(); } });
 
+  /* ---------- One window, one account ----------
+     When another person signed in at the same address, a window that was left open says so instead of quietly showing the other account. */
+  try {
+    const key = 'kudixWho' + location.pathname.replace(/[^/]*$/, '');
+    if (!content || !content.dataset.who) { sessionStorage.removeItem(key); }
+    else {
+      const was = sessionStorage.getItem(key); sessionStorage.setItem(key, content.dataset.who);
+      if (was && was !== content.dataset.who) {
+        const box = doc.createElement('div'), text = doc.createElement('span'); box.className = 'alert alert-warning k-noprint'; box.setAttribute('role', 'alert');
+        text.textContent = 'This window now belongs to ' + content.dataset.name + '. The account that was open here before is signed out, and nothing was done with it. To work with two accounts, choose Open another account under your name.'; box.append(text);
+        const title = content.querySelector('.k-title'); if (title) { title.after(box); } else { content.prepend(box); }
+      }
+    }
+  } catch (e) { /* private window */ }
+
   /* ---------- Menus ---------- */
   doc.addEventListener('shown.bs.dropdown', ev => {
     const m = ev.target.parentElement.querySelector('.dropdown-menu');
@@ -258,6 +273,13 @@
     codeField.addEventListener('change', look); codeField.addEventListener('input', () => { clearTimeout(late); late = setTimeout(look, 1200); });
   }
   doc.addEventListener('change', e => { if (e.target.matches('select[data-submit]')) { e.target.form.requestSubmit(); } });
+  // Long filter forms show the first box and those in use. The others open with one press.
+  doc.querySelectorAll('form.k-filters[method="get"]').forEach(f => {
+    const boxes = [...f.children].filter(x => x.matches('div') && x.querySelector('input,select')); if (boxes.length < 4) { return; }
+    const used = x => [...x.querySelectorAll('input,select')].some(i => i.tagName === 'SELECT' ? i.selectedIndex > 0 : i.value !== ''), away = boxes.slice(1).filter(x => !used(x)); if (away.length < 2) { return; }
+    const more = make('button', 'btn btn-link', 'More filters'); more.type = 'button'; more.setAttribute('aria-expanded', 'false'); away.forEach(x => { x.hidden = true; }); (f.querySelector('.btn') || f.lastElementChild).after(more);
+    more.addEventListener('click', () => { const show = away[0].hidden; away.forEach(x => { x.hidden = !show; }); more.setAttribute('aria-expanded', String(show)); more.textContent = show ? 'Fewer filters' : 'More filters'; });
+  });
   const spots = content && content.querySelector('[data-live]') ? [...doc.querySelectorAll('[data-live]')] : [];
   if (spots.length) {
     const badge = make('p', 'k-live k-noprint'), text = make('span', '', 'Live'), title = content.querySelector('.k-title'); badge.append(text); badge.title = 'New figures appear here by themselves.'; title.append(badge);
@@ -270,7 +292,7 @@
       const start = performance.now(), r = await ask(location.href.split('#')[0]); if (r.status === 401) { ended(); return; } if (!r.ok) { throw new Error(); }
       const next = new DOMParser().parseFromString(await r.text(), 'text/html');
       spots.forEach(old => {
-        const now = next.querySelector('[data-live="' + old.dataset.live + '"]'); if (!now || old.contains(doc.activeElement)) { return; }
+        const now = next.querySelector('[data-live="' + old.dataset.live + '"]'); if (!now || old.contains(doc.activeElement) || old.querySelector('details[open]')) { return; }
         old.hidden = now.hidden; if (old.innerHTML === now.innerHTML) { return; } if (now.hasAttribute('aria-label')) { old.setAttribute('aria-label', now.getAttribute('aria-label')); }
         const before = new Set(rows(old).map(x => x.textContent)); old.replaceChildren(...now.childNodes);
         rows(old).forEach(x => { if (!before.has(x.textContent)) { x.classList.add('k-fresh'); } });

@@ -101,12 +101,20 @@ function live_request(): bool { return ($_SERVER['HTTP_X_KUDIX_LIVE'] ?? '') ===
 // Session. Each portal has its own cookie name, cookie path and storage folder.
 $sessionDir = KUDIX_PRIVATE_DIR . '/sessions/' . KUDIX_PORTAL;
 if (!is_dir($sessionDir) && !@mkdir($sessionDir, 0700, true) && !is_dir($sessionDir)) { throw new RuntimeException('Session folder is not writable'); }
-session_name('KUDIX_' . strtoupper(KUDIX_PORTAL));
-session_start([
-    'save_path' => $sessionDir, 'use_strict_mode' => true, 'use_only_cookies' => true, 'gc_maxlifetime' => 86400,
-    'cookie_lifetime' => 0, 'cookie_path' => rtrim(str_replace('\\', '/', dirname((string) $_SERVER['SCRIPT_NAME'])), '/') . '/',
-    'cookie_secure' => $isHttps, 'cookie_httponly' => true, 'cookie_samesite' => 'Lax',
-] + (live_request() ? ['read_and_close' => true] : []));
+// Several staff accounts can be open in one browser, each at its own address: tenant/ for the first, u2/ to u5/ for the others (see .htaccess).
+// Each address has its own session cookie, so what one account does never lands in another.
+$slot = static fn(string $k): int => (int) ($_SERVER[$k] ?? $_SERVER["REDIRECT_$k"] ?? 0);
+define('KUDIX_SLOTS', KUDIX_IS_TENANT && $slot('KUDIX_SLOTS') === 1); define('KUDIX_SLOT', KUDIX_SLOTS ? min(5, max(1, $slot('KUDIX_SLOT'))) : 1);
+/** The address of one of these places, for links and cookies. */
+function slot_path(int $n): string { $home = rtrim(str_replace('\\', '/', dirname((string) $_SERVER['SCRIPT_NAME'])), '/'); return $n === 1 ? "$home/" : substr($home, 0, (int) strrpos($home, '/')) . "/u$n/"; }
+function open_session(int $slot): void
+{
+    session_start([
+        'save_path' => $GLOBALS['sessionDir'], 'use_strict_mode' => true, 'use_only_cookies' => true, 'gc_maxlifetime' => 86400,
+        'cookie_lifetime' => 0, 'cookie_path' => slot_path($slot), 'cookie_secure' => $GLOBALS['isHttps'], 'cookie_httponly' => true, 'cookie_samesite' => 'Lax',
+    ] + (live_request() ? ['read_and_close' => true] : []));
+}
+session_name('KUDIX_' . strtoupper(KUDIX_PORTAL)); open_session(KUDIX_SLOT);
 
 function csrf_token(): string { return $_SESSION['csrf'] ??= bin2hex(random_bytes(32)); }
 function csrf_field(): string { return '<input type="hidden" name="csrf" value="' . csrf_token() . '">'; }
@@ -442,6 +450,14 @@ function gf_only(): bool
 {
     static $only = null; return $only ??= !q("SELECT EXISTS (SELECT 1 FROM roles r JOIN role_permissions x ON x.tenant_id = r.tenant_id AND x.role_id = r.id JOIN permissions p ON p.id = x.permission_id AND p.code IN ('savings_products.view','savings_accounts.create','savings_transactions.transfer','susu_accounts.view','fixed_deposits.view') WHERE r.tenant_id = ? AND r.is_active = 1)", [(int) ($GLOBALS['kudixAccount']['tenant_id'] ?? 0)])->fetchColumn();
 }
+/** Loan applications that the signed-in person may approve or refuse now, oldest first. Never those they made or assessed. */
+function loans_to_decide(int $t): array
+{
+    $a = $GLOBALS['kudixAccount']; $s = $a['permissions']['loan_applications.approve'] ?? null; if ($s === null || !in_array('loans', $a['modules'], true)) { return []; } $ids = $a['branch_ids'] ?: [0]; $me = $a['id'];
+    return q("SELECT a.id, a.application_number, a.requested_amount, a.submitted_at, a.customer_id, c.display_name, p.name AS product, u.full_name AS maker FROM loan_applications a JOIN customers c ON c.tenant_id = a.tenant_id AND c.id = a.customer_id JOIN loan_products p ON p.tenant_id = a.tenant_id AND p.id = a.loan_product_id LEFT JOIN users u ON u.tenant_id = a.tenant_id AND u.id = a.created_by LEFT JOIN loan_product_stages s ON s.tenant_id = a.tenant_id AND s.id = a.current_stage_id
+        WHERE a.tenant_id = ? AND a.status = 'in_review' AND a.created_by <> ? AND (s.role_id IS NULL OR s.role_id IN (SELECT r.role_id FROM user_roles r WHERE r.tenant_id = a.tenant_id AND r.user_id = ? AND (r.valid_from IS NULL OR r.valid_from <= UTC_DATE()) AND (r.valid_to IS NULL OR r.valid_to >= UTC_DATE()))) AND NOT EXISTS (SELECT 1 FROM loan_assessments z WHERE z.tenant_id = a.tenant_id AND z.loan_application_id = a.id AND z.assessed_by = ? AND z.created_at >= a.submitted_at) AND NOT EXISTS (SELECT 1 FROM loan_approvals z WHERE z.tenant_id = a.tenant_id AND z.loan_application_id = a.id AND z.decided_by = ? AND z.decision = 'approved' AND z.created_at >= a.submitted_at)"
+        . ($s === 'tenant' ? '' : ' AND a.branch_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')') . ' ORDER BY a.submitted_at, a.id LIMIT 100', [$t, $me, $me, $me, $me, ...($s === 'tenant' ? [] : $ids)])->fetchAll();
+}
 /** Frame for signed-in pages: top bar with menus, then the page. A page about one customer passes [ID, name] to show the picture beside the title. Items before the first heading stand alone; the others open from their heading. */
 function page_start(string $title, string $lead = '', ?array $customer = null): void
 {
@@ -453,7 +469,7 @@ function page_start(string $title, string $lead = '', ?array $customer = null): 
             ['', $gf ? 'Guarantee fund' : 'Savings'], ['savings_accounts.php', $gf ? 'GF accounts' : 'Savings accounts', $gf ? 'shield-halved' : 'piggy-bank', 'savings_accounts.view', 'savings'], ['savings_transactions.php', $gf ? 'GF transactions' : 'Transactions', 'receipt', 'savings_transactions.view', 'savings'], ...($gf ? [['counter.php', 'Pay back GF', 'hand-holding-dollar', 'savings_transactions.withdraw', 'savings']] : []), ['fixed_deposits.php', 'Fixed deposits', 'vault', 'fixed_deposits.view', 'fixed_deposits'], ['savings_products.php', 'Savings products', 'sliders', 'savings_products.view', 'savings'], ['deposit_products.php', 'Deposit products', 'list-check', 'fixed_deposits.edit', 'fixed_deposits'],
             ['', 'Cash'], ['till.php', 'My till', 'cash-register', 'teller_sessions.open', 'savings'], ...($gf ? [] : [['take_deposit.php', 'GF and loan deposits', 'money-bill-transfer', ['savings_transactions.deposit', 'loans.repay'], 'loans']]), ['call_over.php', 'Call over report', 'clipboard-check', 'deposit_checks.view'], ['cash.php', 'Tills and vaults', 'vault', ['tellers.view', 'cash.view', 'teller_sessions.view'], 'savings'], ['cash_book.php', 'Cash book', 'book', 'cash.view', 'savings'], ['deposit_reconcile.php', 'Deposit reconciliation', 'check-double', 'deposit_checks.view'], ['day_close.php', 'Day close', 'calendar-check', 'periods.view'], ['payments.php', 'Payments', 'mobile-screen', 'payments.view', 'payments'], ['payment_reconcile.php', 'Provider reconciliation', 'right-left', 'payments.reconcile', 'payments'],
             ['', 'Susu'], ['collect.php', 'Collect', 'hand-holding-dollar', 'susu_collections.create', 'susu'], ['susu_payout.php', 'Pay out', 'money-bill-wave', 'susu_payouts.create', 'susu'], ['susu_accounts.php', 'Susu accounts', 'book-open', 'susu_accounts.view', 'susu'], ['remittances.php', 'Collector cash', 'wallet', 'remittances.view', 'susu'], ['routes.php', 'Routes', 'route', 'routes.view', 'susu'], ['field_monitor.php', 'Field monitor', 'satellite-dish', 'susu_collections.view', 'susu'], ['susu_report.php', 'Susu report', 'chart-column', 'susu_collections.view', 'susu'], ['susu_products.php', 'Susu products', 'list-check', 'susu_products.view', 'susu'],
-            ['', 'Loans'], ['loan_applications.php', 'Applications', 'file-signature', 'loan_applications.view', 'loans'], ['loans.php', 'Loans', 'hand-holding-hand', 'loans.view', 'loans'], ['loan_repay.php', $gf ? 'Repay by bank or GF' : 'Take repayment', 'coins', 'loans.repay', 'loans'], ['credit_officers.php', 'Cashiers and PAR', 'user-tie', 'loans.view', 'loans'], ['loan_report.php', 'Loan report', 'chart-pie', 'loans.view', 'loans'], ['loan_products.php', 'Loan products', 'sliders', 'loan_products.view', 'loans'],
+            ['', 'Loans'], ['loan_applications.php', 'Applications', 'file-signature', 'loan_applications.view', 'loans'], ['loans.php', 'Loans', 'hand-holding-hand', 'loans.view', 'loans'], ['loan_repay.php', $gf ? 'Pay a loan from the GF' : 'Take repayment', 'coins', 'loans.repay', 'loans'], ['credit_officers.php', 'Cashiers and PAR', 'user-tie', 'loans.view', 'loans'], ['loan_report.php', 'Loan report', 'chart-pie', 'loans.view', 'loans'], ['loan_products.php', 'Loan products', 'sliders', 'loan_products.view', 'loans'],
             ['', 'Agents'], ['agent_desk.php', 'Serve customers', 'store', 'agent_services.create', 'agents'], ['agent_settle.php', 'Settle with agent', 'handshake', 'agent_settlements.create', 'agents'], ['agents.php', 'Agents', 'shop', 'agents.view', 'agents'], ['field_monitor.php', 'Field monitor', 'satellite-dish', 'agents.view', 'agents'], ['agent_report.php', 'Agent report', 'chart-line', 'agents.view', 'agents'], ['agent_rules.php', 'Agent services', 'percent', 'agents.view', 'agents'],
             ['', 'Expenses'], ['expenses.php', 'Expenses', 'file-invoice-dollar', 'expenses.view', 'expenses'], ['other_income.php', 'Other income', 'circle-dollar-to-slot', 'other_income.view', 'expenses'], ['budgets.php', 'Budgets', 'bullseye', 'budgets.view', 'expenses'], ['expense_report.php', 'Spending report', 'chart-column', 'expenses.view', 'expenses'], ['expense_setup.php', 'Categories and suppliers', 'tags', 'expenses.view', 'expenses'],
             ['', 'Accounting'], ['accounting.php', 'Accounting overview', 'scale-balanced', ['journals.view', 'accounts.view', 'reports_financial.view'], 'accounting'], ['journals.php', 'Journals', 'book-journal-whills', 'journals.view', 'accounting'], ['chart_of_accounts.php', 'Chart of accounts', 'sitemap', 'accounts.view', 'accounting'], ['financial_statements.php', 'Financial statements', 'file-lines', 'reports_financial.view', 'accounting'], ['bank_accounts.php', 'Bank accounts', 'building-columns', 'bank_accounts.view', 'accounting'], ['reconciliations.php', 'Reconciliations', 'check-double', 'reconciliations.view', 'accounting'], ['cash_differences.php', 'Shortages and overages', 'plus-minus', 'journals.view', 'accounting'], ['loan_provisions.php', 'Loan provisions', 'umbrella', 'journals.view', 'accounting'], ['interest_corrections.php', 'Interest corrections', 'pen-to-square', 'savings_interest.post', 'accounting'], ['periods.php', 'Periods', 'calendar-days', 'periods.view', 'accounting'], ['posting_accounts.php', 'Posting accounts', 'arrows-split-up-and-left', 'gl_mappings.view', 'accounting'],
@@ -463,6 +479,15 @@ function page_start(string $title, string $lead = '', ?array $customer = null): 
             ['', 'Revenue'], ['subscriptions.php', 'Subscriptions', 'rotate', 'platform_subscriptions.view'], ['billing.php', 'Billing', 'file-invoice', 'platform_billing.view'], ['plans.php', 'Plans', 'layer-group', 'platform_plans.view'], ['reports.php', 'Reports', 'chart-column', 'platform_reports.view'],
             ['', 'Support'], ['tickets.php', 'Support tickets', 'life-ring', 'platform_tickets.view'], ['support_access.php', 'Support access', 'key', 'platform_support_access.view'], ['announcements.php', 'Announcements', 'bullhorn', 'platform_announcements.view'], ['institution_emails.php', 'Emails to institutions', 'envelope', 'platform_settings.view'],
             ['', 'Administration'], ['admins.php', 'Platform team', 'users-gear', 'platform_admins.view'], ['providers.php', 'Providers', 'plug', 'platform_settings.view'], ['ai_settings.php', 'Assistant', 'comment-dots', 'platform_settings.view'], ['health.php', 'System health', 'heart-pulse', 'platform_settings.view'], ['settings.php', 'Settings', 'gear', 'platform_settings.view'], ['audit_logs.php', 'Audit log', 'clipboard-list', 'platform_audit.view']]);
+    // An institution that works only with loans and the guarantee fund sees a short menu. Every other page stands on Find a task.
+    $GLOBALS['kudixPages'] = []; if ($gf) {
+        $all = []; $under = ''; foreach ($menu as $m) { if ($m[0] === '') { $under = $m[1]; continue; } $all[$m[0]] ??= $m; $GLOBALS['kudixPages'][$under !== '' ? $under : 'Everyday'][$m[0]] = $m; } $menu = []; $decides = can('approvals.approve') || can('loan_applications.approve');
+        foreach (['' => ['dashboard.php' => '', 'take_deposit.php' => 'Deposit', 'customers.php' => '', 'loan_applications.php' => 'Loan applications', 'loans.php' => '', 'call_over.php' => 'Call over', 'balance.php' => 'Reconcile', 'approvals.php' => '', 'till.php' => '', 'day_close.php' => ''],
+            'Accounts' => ['expenses.php' => '', 'other_income.php' => '', 'bank_accounts.php' => '', 'cash.php' => '', 'cash_book.php' => '', 'journals.php' => '', 'chart_of_accounts.php' => '', 'financial_statements.php' => ''],
+            'Settings' => ['branches.php' => '', 'areas.php' => '', 'staff.php' => '', 'roles.php' => '', 'settings.php' => '', 'sms_settings.php' => '', 'audit_logs.php' => ''],
+            'More' => ['savings_accounts.php' => '', 'savings_transactions.php' => '', 'counter.php' => '', 'loan_repay.php' => '', 'credit_officers.php' => '', 'loan_products.php' => '', 'reports.php' => 'Reports', 'support.php' => '']] as $under => $list) { if ($under !== '' && ($decides || $under === 'More')) { $menu[] = ['', $under]; } foreach ($list as $to => $as) { if (isset($all[$to]) && ($decides || ($to !== 'approvals.php' && !in_array($under, ['Accounts', 'Settings'], true)))) { $menu[] = [$to, $as !== '' ? $as : $all[$to][1]] + $all[$to]; } } }
+        $menu[] = ['guide.php', 'All tasks', 'circle-question', null];
+    }
     $new = KUDIX_IS_CUSTOMER ? [] : (KUDIX_IS_TENANT
         ? [['customer_add.php', 'Customer', 'user-plus', 'customers.create'], ['savings_open.php', 'Savings account', 'piggy-bank', 'savings_accounts.create', 'savings'], ['deposit_open.php', 'Fixed deposit', 'vault', 'fixed_deposits.create', 'fixed_deposits'], ['susu_open.php', 'Susu account', 'book-open', 'susu_accounts.create', 'susu'], ['loan_apply.php', 'Loan application', 'file-signature', 'loan_applications.create', 'loans'], ['payment_new.php', 'Payment', 'mobile-screen', 'payments.create', 'payments'], ['expense.php?new=1', 'Expense', 'file-invoice-dollar', 'expenses.create', 'expenses'], ['journal_new.php', 'Accounting entry', 'book-journal-whills', 'journals.create', 'accounting'], ['staff_member.php', 'Staff member', 'user-tie', 'staff.create']]
         : [['add_tenant.php', 'Institution', 'building-columns', 'platform_tenants.create'], ['announcements.php', 'Announcement', 'bullhorn', 'platform_announcements.create']]);
@@ -471,7 +496,8 @@ function page_start(string $title, string $lead = '', ?array $customer = null): 
     $allowed = static fn(array $m): bool => (!isset($m[4]) || in_array($m[4], $a['modules'], true)) && ($m[3] === null || array_filter((array) $m[3], 'can') !== []);
     // Requests of other people that wait in this person's branches. Someone who only asks sees no number.
     $wait = 0; if (KUDIX_IS_TENANT && can('approvals.approve') && (($s = $a['permissions']['approvals.view'] ?? 'own') !== 'own')) { $ids = $a['branch_ids'] ?: [0]; $wait = (int) q("SELECT COUNT(*) FROM approval_requests WHERE tenant_id = ? AND status = 'pending' AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP()) AND requested_by <> ?" . ($s === 'tenant' ? '' : ' AND branch_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'), [$a['tenant_id'], $a['id'], ...($s === 'tenant' ? [] : $ids)])->fetchColumn(); }
-    $item = static fn(array $m, string $class): string => '<li><a class="' . $class . ($m[0] === $current ? ' active" aria-current="page' : '') . '" href="' . $m[0] . '">' . $icon($m[2]) . '<span>' . e($m[1]) . '</span>' . ($m[0] === 'approvals.php' && $wait > 0 ? '<b class="k-badge">' . ($wait > 99 ? '99+' : $wait) . '<span class="visually-hidden"> waiting</span></b>' : '') . '</a></li>';
+    if (KUDIX_IS_TENANT && can('approvals.view')) { $wait += count(loans_to_decide((int) $a['tenant_id'])); }
+    $item = static fn(array $m, string $class): string => '<li><a class="' . $class . ($gf && $m[0] === 'take_deposit.php' ? ' k-gold' : '') . ($m[0] === $current ? ' active" aria-current="page' : '') . '" href="' . $m[0] . '">' . $icon($m[2]) . '<span>' . e($m[1]) . '</span>' . ($m[0] === 'approvals.php' && $wait > 0 ? '<b class="k-badge">' . ($wait > 99 ? '99+' : $wait) . '<span class="visually-hidden"> waiting</span></b>' : '') . '</a></li>';
     $groups = []; $g = '';
     foreach ($menu as $m) { if ($m[0] === '') { $g = $m[1]; continue; } if (!$allowed($m)) { continue; } $groups[$g][] = $m; if ($m[0] === $current && ($current !== $here || (isset($_GET['id']) && in_array($here, ['other_income.php', 'budgets.php', 'integrations.php'], true)))) { $back = '<a class="k-back" href="' . $m[0] . '">' . e($m[1]) . '</a>'; } }
     $bar = '';
@@ -480,33 +506,31 @@ function page_start(string $title, string $lead = '', ?array $customer = null): 
         $on = in_array($current, array_column($items, 0), true);
         $bar .= '<li class="dropdown"><button type="button" class="k-nav-link dropdown-toggle' . ($on ? ' active' : '') . '" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">' . e($g) . ($on ? '<span class="visually-hidden"> (current section)</span>' : '') . '</button><ul class="dropdown-menu' . (count($items) > 7 ? ' k-menu-wide' : '') . '">' . implode('', array_map(static fn($m) => $item($m, 'dropdown-item'), $items)) . '</ul></li>';
     }
-    // Where the page belongs: shown as a trail in the page header, and as links at the foot.
-    $trail = ''; $art = $here === 'guide.php' ? 'circle-question' : 'shield-halved'; foreach ($groups as $g => $items) { foreach ($items as $m) { if ($m[0] === $current) { $art = $m[2]; $trail = $g; } } }
-    $GLOBALS['kudixFoot'] = array_slice(array_filter($groups, static fn($items, $g) => count($items) > 1 || $g === '', ARRAY_FILTER_USE_BOTH), 0, 5, true);
+    // Where the page belongs: shown as a trail in the page header.
+    $trail = ''; foreach ($groups as $g => $items) { foreach ($items as $m) { if ($m[0] === $current) { $trail = $g; } } } $GLOBALS['kudixPages'] = array_filter(array_map(static fn($items) => array_filter($items, $allowed), $GLOBALS['kudixPages']));
+    $gold = $gf && (can('savings_transactions.deposit') || can('loans.repay')) ? '<a class="k-new k-new-gold d-lg-none" href="take_deposit.php">Deposit</a>' : '';
     $new = array_values(array_filter($new, $allowed)); $name = (string) $a['full_name']; $initials = initials($name); $org = KUDIX_PORTAL !== 'platform' ? $a['tenant_name'] : 'KUDIX platform';
     $seek = array_filter(KUDIX_IS_TENANT ? ['customers.view', 'savings_accounts.view', 'susu_accounts.view', 'loans.view', 'loan_applications.view', 'fixed_deposits.view', 'expenses.view', 'agents.view', 'journals.view', 'staff.view'] : ['platform_tenants.view', 'platform_billing.view', 'platform_tickets.view', 'platform_admins.view'], 'can') !== []; $hint = KUDIX_IS_TENANT ? 'Search customers, accounts, loans' : 'Search institutions, invoices, tickets';
     html_head($title);
     echo '<body class="k-app ' . (KUDIX_PORTAL === 'platform' ? 'is-platform' : 'is-tenant') . '"><a class="visually-hidden-focusable k-skip" href="#content">Skip to content</a><header class="k-head"><div class="k-wrap k-head-top"><button class="k-menu-btn d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#menu" aria-controls="menu" aria-label="Open menu">' . $icon('bars') . '</button><a class="k-home-link" href="dashboard.php" aria-label="KUDIX Micro Banking, dashboard"><span class="k-plate is-kudix">' . logo_html() . '</span></a>'
         . '<div class="k-org">' . (($own = org_logo()) !== null ? '<span class="k-plate"><img class="k-org-logo" src="' . e($own) . '" alt=""></span>' : '') . '<span class="k-org-name">' . e($org) . '</span></div>'
         . ($seek && $here !== 'search.php' ? '<form class="k-seek" role="search" action="search.php" method="get"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" name="q" id="seek" maxlength="100" autocomplete="off" placeholder="' . $hint . '" aria-label="' . $hint . '" aria-controls="seekList"><kbd aria-hidden="true">/</kbd><div class="k-seek-list" id="seekList" role="region" aria-label="Search results" hidden></div></form>' : '')
-        . '<div class="k-tools">' . ($seek ? '<a class="k-seek-link" href="search.php" aria-label="Search">' . $icon('magnifying-glass') . '</a>' : '')
+        . '<div class="k-tools">' . $gold . ($seek ? '<a class="k-seek-link" href="search.php" aria-label="Search">' . $icon('magnifying-glass') . '</a>' : '')
         . (count($new) === 1 ? '<a class="k-new" href="' . $new[0][0] . '" aria-label="New ' . e(lcfirst($new[0][1])) . '">' . $icon('plus') . '<span>' . e($new[0][1]) . '</span></a>' : '')
         . (count($new) > 1 ? '<div class="dropdown"><button type="button" class="k-new dropdown-toggle" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">' . $icon('plus') . '<span>New</span></button><ul class="dropdown-menu dropdown-menu-end">' . implode('', array_map(static fn($m) => '<li><a class="dropdown-item" href="' . $m[0] . '">' . $icon($m[2]) . '<span>' . e($m[1]) . '</span></a></li>', $new)) . '</ul></div>' : '')
         . (KUDIX_PORTAL !== 'platform' ? '<a class="k-bell" href="' . (KUDIX_IS_TENANT ? 'notifications.php' : 'notices.php') . '" data-live="bell" aria-label="Notices' . (($n = (int) q('SELECT COUNT(*) FROM notifications WHERE tenant_id = ? AND ' . (KUDIX_IS_TENANT ? 'user_id' : 'customer_portal_user_id') . ' = ? AND read_at IS NULL', [$a['tenant_id'], $a['id']])->fetchColumn()) > 0 ? ", $n unread" : '') . '">' . $icon('bell') . ($n > 0 ? '<span aria-hidden="true">' . ($n > 99 ? '99+' : $n) . '</span>' : '') . '</a>' : '')
-        . '<div class="dropdown"><button type="button" class="k-me dropdown-toggle" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" aria-label="Your account, ' . e($name) . '"><span class="k-avatar" aria-hidden="true">' . e($initials) . '</span><span class="k-me-name">' . e($name) . '</span></button><div class="dropdown-menu dropdown-menu-end"><p class="k-me-head"><strong>' . e($name) . '</strong><span>' . e($org) . '</span></p><a class="dropdown-item' . ($here === 'security.php' ? ' active" aria-current="page' : '') . '" href="security.php">' . $icon('shield-halved') . '<span>My security</span></a>' . (KUDIX_IS_TENANT && can('integrations.edit') && in_array('messaging', $GLOBALS['kudixAccount']['modules'], true) ? '<a class="dropdown-item' . ($here === 'sms_settings.php' ? ' active" aria-current="page' : '') . '" href="sms_settings.php">' . $icon('comment-sms') . '<span>SMS settings</span></a>' : '') . (KUDIX_IS_TENANT ? '<a class="dropdown-item' . ($here === 'guide.php' ? ' active" aria-current="page' : '') . '" href="guide.php">' . $icon('circle-question') . '<span>Find a task</span></a>' : '') . '<form method="post" action="logout.php">' . csrf_field() . '<button class="dropdown-item" type="submit">' . $icon('right-from-bracket') . '<span>Sign out</span></button></form></div></div></div></div>'
+        . '<div class="dropdown"><button type="button" class="k-me dropdown-toggle" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" aria-label="Your account, ' . e($name) . '"><span class="k-avatar" aria-hidden="true">' . e($initials) . '</span><span class="k-me-name">' . e($name) . '</span></button><div class="dropdown-menu dropdown-menu-end"><p class="k-me-head"><strong>' . e($name) . '</strong><span>' . e($org) . '</span></p><a class="dropdown-item' . ($here === 'security.php' ? ' active" aria-current="page' : '') . '" href="security.php">' . $icon('shield-halved') . '<span>My security</span></a>' . (KUDIX_IS_TENANT && can('integrations.edit') && in_array('messaging', $GLOBALS['kudixAccount']['modules'], true) ? '<a class="dropdown-item' . ($here === 'sms_settings.php' ? ' active" aria-current="page' : '') . '" href="sms_settings.php">' . $icon('comment-sms') . '<span>SMS settings</span></a>' : '') . (KUDIX_IS_TENANT ? '<a class="dropdown-item' . ($here === 'guide.php' ? ' active" aria-current="page' : '') . '" href="guide.php">' . $icon('circle-question') . '<span>Find a task</span></a>' : '') . (KUDIX_SLOTS ? '<a class="dropdown-item" href="login.php?other=1" target="_blank" rel="noopener">' . $icon('user-plus') . '<span>Open another account</span></a>' : '') . '<form method="post" action="logout.php">' . csrf_field() . '<button class="dropdown-item" type="submit">' . $icon('right-from-bracket') . '<span>Sign out</span></button></form></div></div></div></div>'
         . '<nav class="k-nav offcanvas-lg offcanvas-start" id="menu" tabindex="-1" aria-label="Main menu"><div class="k-nav-top d-lg-none"><span class="k-plate is-kudix">' . logo_html() . '</span><button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#menu" aria-label="Close menu"></button></div><ul class="k-wrap k-nav-list">' . $bar . '</ul></nav></header><div class="k-body">';
     if (KUDIX_IS_TENANT && $a['tenant_status'] === 'read_only') { echo '<div class="k-banner" role="status">Your institution is in read-only mode. You can view and export records, but not change them.</div>'; }
     if (KUDIX_IS_TENANT && can('settings.view') && ($notice = renewal_notice((int) $a['tenant_id'])) !== null) { echo '<div class="k-banner" role="status">' . e($notice) . ' <a href="subscription.php">View subscription</a></div>'; }
     if (KUDIX_IS_TENANT && one("SELECT id FROM support_access_grants WHERE tenant_id = ? AND status = 'approved' AND expires_at > UTC_TIMESTAMP() LIMIT 1", [$a['tenant_id']]) !== null) { echo '<div class="k-banner" role="status">KUDIX support currently has approved read-only access. An administrator can end it on the Support page.</div>'; }
-    echo '<main id="content" class="k-content" data-left="' . (int) $a['seconds_left'] . '" data-idle="' . (int) $a['session_idle_minutes'] * 60 . '"' . (KUDIX_IS_CUSTOMER ? '' : ' data-mark="' . live_mark() . '"') . '>' . letterhead() . '<div class="k-title' . ($here === 'dashboard.php' && KUDIX_PORTAL !== 'platform' ? ' has-pair' : '') . '">' . ($here === 'dashboard.php' ? '' : '<nav class="k-crumbs" aria-label="Where you are"><a href="dashboard.php">' . (KUDIX_IS_CUSTOMER ? 'Overview' : 'Dashboard') . '</a>' . ($trail !== '' ? '<span>' . e($trail) . '</span>' : '') . $back . '</nav>') . ($here === 'dashboard.php' && KUDIX_PORTAL !== 'platform' ? logo_pair($org, $own, 'k-title-pair') : '<span class="k-title-art" aria-hidden="true">' . $icon($art) . '</span>') . ($customer !== null ? '<div class="k-title-who">' . customer_face(...$customer) . '<div>' : '') . '<h1>' . e($title) . '</h1>' . ($lead !== '' ? '<p class="k-lead">' . e($lead) . '</p>' : '') . ($customer !== null ? '</div></div>' : '') . '</div>';
+    echo '<main id="content" class="k-content" data-left="' . (int) $a['seconds_left'] . '" data-idle="' . (int) $a['session_idle_minutes'] * 60 . '"' . ' data-who="' . substr(hash('sha256', KUDIX_PORTAL . ':' . $a['id']), 0, 12) . '" data-name="' . e($name) . '"' . (KUDIX_IS_CUSTOMER ? '' : ' data-mark="' . live_mark() . '"') . '>' . letterhead() . '<div class="k-title">' . ($here === 'dashboard.php' ? '' : '<nav class="k-crumbs" aria-label="Where you are"><a href="dashboard.php">' . (KUDIX_IS_CUSTOMER ? 'Overview' : 'Dashboard') . '</a>' . ($trail !== '' ? '<span>' . e($trail) . '</span>' : '') . $back . '</nav>') . ($customer !== null ? '<div class="k-title-who">' . customer_face(...$customer) . '<div>' : '') . '<h1>' . e($title) . '</h1>' . ($lead !== '' ? '<p class="k-lead">' . e($lead) . '</p>' : '') . ($customer !== null ? '</div></div>' : '') . '</div>';
     show_flash();
 }
 function page_end(): void
 {
-    $link = static fn(string $to, string $text): string => '<li><a href="' . $to . '">' . e($text) . '</a></li>'; $columns = ''; $a = $GLOBALS['kudixAccount'];
-    foreach ($GLOBALS['kudixFoot'] ?? [] as $g => $items) { $columns .= '<div><h2>' . e($g !== '' ? $g : 'Everyday') . '</h2><ul>' . implode('', array_map(static fn($m) => $link($m[0], $m[1]), array_slice($items, 0, 5))) . '</ul></div>'; }
-    $columns .= '<div><h2>Help</h2><ul>' . (KUDIX_IS_TENANT ? $link('guide.php', 'Find a task') . (can('support.view') ? $link('support.php', 'Ask KUDIX support') : '') : '') . $link('security.php', 'My security') . $link('../index.php', 'About KUDIX') . '</ul></div>';
-    echo '</main><footer class="k-foot"><div class="k-foot-in"><div class="k-foot-brand">' . (org_logo() !== null ? logo_pair((string) $a['tenant_name'], org_logo(), 'k-foot-pair') : '<span class="k-plate is-kudix k-foot-logo">' . logo_html() . '</span>') . '<p>' . e(KUDIX_PORTAL !== 'platform' ? (string) ($a['tenant_name'] ?? '') : 'Platform administration') . '</p></div><nav class="k-foot-links" aria-label="All sections">' . $columns . '</nav></div><div class="k-foot-end"><span>KUDIX Micro Banking</span><a href="#content" class="k-top">Back to top <i class="fa-solid fa-arrow-up" aria-hidden="true"></i></a></div></footer></div><div class="modal fade" id="confirmBox" tabindex="-1" aria-labelledby="confirmTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><div class="modal-body"><h2 id="confirmTitle" class="h5">Please confirm</h2><p id="confirmText"></p><div class="d-flex justify-content-end gap-2"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="button" class="btn btn-danger" id="confirmYes">Continue</button></div></div></div></div></div>' . (KUDIX_IS_CUSTOMER || security_step_needed($a) === null ? chat_box() : '')
+    $a = $GLOBALS['kudixAccount'];
+    echo '</main><footer class="k-foot"><span>' . e(KUDIX_PORTAL !== 'platform' ? (string) ($a['tenant_name'] ?? '') . ', with KUDIX Micro Banking' : 'KUDIX Micro Banking, platform administration') . '</span><nav aria-label="Help">' . (KUDIX_IS_TENANT ? '<a href="guide.php">Find a task</a>' : '') . '<a href="../index.php">About KUDIX</a><a href="#content" class="k-top">Back to top</a></nav></footer></div><div class="modal fade" id="confirmBox" tabindex="-1" aria-labelledby="confirmTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content"><div class="modal-body"><h2 id="confirmTitle" class="h5">Please confirm</h2><p id="confirmText"></p><div class="d-flex justify-content-end gap-2"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="button" class="btn btn-danger" id="confirmYes">Continue</button></div></div></div></div></div>' . (KUDIX_IS_CUSTOMER || security_step_needed($a) === null ? chat_box() : '')
         . '<script src="../assets/vendor/bootstrap/bootstrap.bundle.min.js"></script><script src="' . asset('js/kudix.js') . '"></script></body></html>';
 }
 // KUDIX:BLOCK LAYOUT END
@@ -831,7 +855,7 @@ const POLICIES = [
     'remind.deposit_days' => ['Reminders to customers', 'Fixed deposit about to mature', 'days', '7', 'Days before the maturity date. 0 sends none.'],
     'remind.missed_after' => ['Reminders to customers', 'Missed savings or susu contributions', 'days', '3', 'How many may be missed before the customer is told. 0 sends none. Told again after every 7 more for daily savers, and after each one for others.'],
     'remind.low_balance' => ['Reminders to customers', 'Low savings balance', 'money', '', 'The customer is told when a payment out takes the balance below this amount. Empty sends none.'],
-    'loan.payout_by_applicant' => ['Loan payout', 'The cashier who applied may pay out the loan', 'yesno', '0', 'Only after the General Manager has approved it. When this is off, another cashier or the accountant pays it out.'],
+    'loan.payout_by_applicant' => ['Loan payout', 'The cashier who applied may pay out the loan', 'yesno', '0', 'Only after someone else has approved it. When this is off, another cashier or the accountant pays it out.'],
     'calendar.holidays' => ['Public holidays', 'Public holidays', 'dates', '', 'One date on each line, as 2027-03-06. New loan schedules avoid these days when the loan product moves instalments off weekends.'],
     'loan.agreement' => ['Loan agreement', 'Your terms on the loan agreement', 'text', '', 'Printed under the figures of every loan agreement. Use the wording approved by your lawyer.'],
 ];
@@ -2516,14 +2540,410 @@ function reverse_settlement(int $t, array $day, string $ref, string $reason, int
 }
 // KUDIX:BLOCK AGENTS END
 
+// KUDIX:BLOCK APPROVALS START
+// Maker-checker requests. One person asks, another decides. The database refuses a decision by the maker,
+// except below the amount an institution has allowed in Settings; every such use is marked.
+
+// Action => [name, permission the approver needs, carried out as soon as it is approved]
+const ACCOUNTING_ACTIONS = ['journal.post', 'journal.reversal', 'provision.run', 'period.year_end']; // decided by accounting staff with the permission named below alone
+const APPROVAL_ACTIONS = [
+    'savings.deposit' => ['Deposit above limit', 'savings_transactions.approve', false], 'savings.withdrawal' => ['Withdrawal above limit', 'savings_transactions.approve', false],
+    'savings.transfer' => ['Transfer', 'savings_transactions.approve', true], 'savings.charge' => ['Charge', 'savings_transactions.approve', true], 'savings.reversal' => ['Reversal', 'savings_transactions.approve', true],
+    'savings.open' => ['New savings account', 'savings_accounts.approve', true], 'savings.close' => ['Close savings account', 'savings_accounts.approve', false],
+    'cash.vault_in' => ['Cash into vault', 'cash.approve', true], 'cash.vault_out' => ['Cash out of vault', 'cash.approve', true], 'cash.branch_transfer' => ['Cash to another branch', 'cash.approve', true],
+    'agent.open' => ['New agent', 'agents.approve', true], 'agent.withdrawal' => ['Withdrawal at an agent', 'savings_transactions.approve', false], 'agent.settlement' => ['Agent settlement', 'agent_settlements.approve', false], 'agent.commission' => ['Agent commission', 'agent_settlements.approve', true], 'agent.settlement_reversal' => ['Reversal of an agent settlement', 'agent_settlements.approve', true],
+    'susu.payout' => ['Susu payout', 'susu_payouts.approve', false], 'susu.collection_reversal' => ['Reversal of a susu contribution', 'susu_collections.approve', true], 'susu.payout_reversal' => ['Reversal of a susu payout', 'susu_payouts.approve', true], 'susu.remittance_reversal' => ['Reversal of a cash handover', 'remittances.approve', true],
+    'loan.repayment' => ['Loan repayment', 'loans.approve', false], 'loan.charge' => ['Loan charge', 'loans.approve', true], 'loan.restructure' => ['Change of loan schedule', 'loans.approve', true], 'loan.write_off' => ['Loan write-off', 'loans.approve', true],
+    'loan.repayment_reversal' => ['Reversal of a loan repayment', 'loans.approve', true], 'loan.disbursement_reversal' => ['Reversal of a loan payout', 'loans.approve', true], 'loan.charge_reversal' => ['Reversal of a loan charge', 'loans.approve', true],
+    'journal.post' => ['Accounting entry', 'journals.approve', true], 'journal.reversal' => ['Reversal of an accounting entry', 'journals.approve', true], 'provision.run' => ['Loan provisions', 'journals.approve', true], 'period.year_end' => ['Year-end closing', 'periods.close', true],
+    'fixed_deposit.open' => ['New fixed deposit', 'fixed_deposits.approve', false], 'fixed_deposit.payout' => ['Fixed deposit payout', 'fixed_deposits.approve', false], 'fixed_deposit.renew' => ['Fixed deposit renewal', 'fixed_deposits.approve', true], 'fixed_deposit.break' => ['Early fixed deposit withdrawal', 'fixed_deposits.approve', false], 'fixed_deposit.reversal' => ['Reversal of a fixed deposit receipt', 'fixed_deposits.approve', true],
+    'expense.pay' => ['Expense', 'expenses.approve', false], 'expense.reversal' => ['Reversal of an expense', 'expenses.approve', true], 'income.record' => ['Other income', 'other_income.approve', true], 'income.reversal' => ['Reversal of other income', 'other_income.approve', true],
+    'payment.payout' => ['Payment to a customer', 'payments.approve', false], 'payment.reversal' => ['Payment sent back', 'payments.approve', true], 'payment.settlement' => ['Money between provider and bank', 'payments.approve', true],
+    'savings.interest' => ['Interest correction', 'savings_transactions.approve', true], 'cash.collector_loss' => ['Collection cash lost', 'cash.approve', true],
+];
+
+/** True when the staff member and the customer share a phone number or email address, or the staff member's customer record is a member. */
+function is_own_customer(int $t, int $userId, int $customerId): bool
+{
+    return one('SELECT u.id FROM users u JOIN customers c ON c.tenant_id = u.tenant_id AND (c.id = ? OR c.id IN (SELECT m.member_customer_id FROM customer_members m WHERE m.tenant_id = ? AND m.customer_id = ? AND m.left_on IS NULL)) WHERE u.tenant_id = ? AND u.id = ? AND ((u.phone IS NOT NULL AND u.phone IN (c.phone, c.alt_phone)) OR (u.email IS NOT NULL AND u.email = c.email)) LIMIT 1', [$customerId, $t, $customerId, $t, $userId]) !== null;
+}
+/** The permissions a person needs, for every branch of the request, to decide it. */
+function approval_needs(string $action): array { return in_array($action, ACCOUNTING_ACTIONS, true) ? [APPROVAL_ACTIONS[$action][1]] : ['approvals.approve', APPROVAL_ACTIONS[$action][1]]; }
+/** Why the signed-in person cannot decide a request, or null when they can. */
+function approval_block(int $t, array $r): ?string
+{
+    if (!isset(APPROVAL_ACTIONS[$r['action_code']])) { return 'This type of request is handled on its own page.'; } $me = $GLOBALS['kudixAccount'];
+    $other = $r['subject_type'] === 'journal_entry' ? array_map('intval', q('SELECT DISTINCT branch_id FROM journal_lines WHERE tenant_id = ? AND journal_entry_id = ?', [$t, $r['subject_id']])->fetchAll(PDO::FETCH_COLUMN)) : [];
+    foreach (approval_needs($r['action_code']) as $perm) { $s = $me['permissions'][$perm] ?? null; if ($s === null || $s === 'own' || ($s === 'branch' && array_diff([(int) $r['branch_id'], ...$other], my_branches()) !== [])) { return 'Your role cannot decide this request.'; } }
+    if ((int) $r['requested_by'] === (int) $me['id']) { $set = one('SELECT allow_self_approval, self_approval_max FROM tenant_settings WHERE tenant_id = ?', [$t]); if (!$set['allow_self_approval'] || $r['amount'] === null || bccomp($r['amount'], (string) $set['self_approval_max'], 4) > 0) { return 'Someone else must decide your request.'; } }
+    return null;
+}
+/** Names of the people who can decide a request, in words. Empty when nobody can. */
+function approver_names(int $t, array $r, int $max = 3): string
+{
+    if (!isset(APPROVAL_ACTIONS[$r['action_code']])) { return ''; } $ids = array_values(array_diff(holders($t, approval_needs($r['action_code']), (int) $r['branch_id']), [(int) $r['requested_by']])); if ($ids === []) { return ''; }
+    $names = q('SELECT full_name FROM users WHERE tenant_id = ? AND id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY full_name', [$t, ...$ids])->fetchAll(PDO::FETCH_COLUMN); $more = count($names) - $max; $names = $more > 0 ? [...array_slice($names, 0, $max), $more . ($more === 1 ? ' other' : ' others')] : $names; $last = array_pop($names);
+    return $names === [] ? $last : implode(', ', $names) . ' or ' . $last;
+}
+/** The next step of a waiting request: a button for someone who can decide it, otherwise the people it waits for. */
+function approval_step(int $t, array $r): string
+{
+    if ($r['status'] !== 'pending') { return ''; } if (approval_block($t, $r) === null) { return '<a class="btn btn-sm btn-primary" href="approvals.php?id=' . (int) $r['id'] . '">Approve or reject</a>'; }
+    $who = approver_names($t, $r); return '<small class="k-wait">' . ($who !== '' ? 'Waiting for ' . e($who) : 'Nobody can approve this yet. An administrator must give someone that right under Roles.') . '</small>';
+}
+/** Waiting requests that the signed-in person can decide, oldest first. No list of actions means every kind. */
+function approvals_for_me(int $t, ?array $actions = null, int $max = 5): array
+{
+    $actions ??= array_keys(APPROVAL_ACTIONS); $actions = array_values(array_filter($actions, static fn($a) => array_filter(approval_needs($a), 'can') === approval_needs($a))); if ($actions === []) { return []; }
+    $r = []; foreach (q("SELECT r.*, u.full_name FROM approval_requests r JOIN users u ON u.tenant_id = r.tenant_id AND u.id = r.requested_by WHERE r.tenant_id = ? AND r.status = 'pending' AND (r.expires_at IS NULL OR r.expires_at > UTC_TIMESTAMP()) AND r.action_code IN (" . implode(',', array_fill(0, count($actions), '?')) . ') ORDER BY r.id LIMIT 200', [$t, ...$actions]) as $x) { if (approval_block($t, $x) === null) { $r[] = $x; if (count($r) >= $max) { break; } } } return $r;
+}
+/** One loan application that waits for this person. */
+function loan_to_decide(array $r, string $currency): string { return '<li class="is-violet"><i class="fa-solid fa-file-signature" aria-hidden="true"></i><span>Loan for ' . e($r['display_name']) . '<small>' . e($r['product'] . ', ' . $r['application_number'] . ', asked by ' . ($r['maker'] ?? '-') . ($r['submitted_at'] !== null ? ', ' . local_time($r['submitted_at']) : '')) . '</small></span><strong>' . e(money($r['requested_amount'], $currency)) . '</strong><a class="btn btn-sm btn-primary" href="loan_application.php?id=' . (int) $r['id'] . '&amp;view=decisions">Approve or reject</a></li>'; }
+/** A panel with the requests this person can decide. Nothing is shown when there are none. */
+function approvals_panel(int $t, ?array $actions = null): void
+{
+    $rows = approvals_for_me($t, $actions, 6); $loans = $actions === null ? loans_to_decide($t) : []; if ($rows === [] && $loans === []) { return; } $more = count($rows) > 5 || count($loans) > 5; $cur = (string) q('SELECT currency FROM tenant_settings WHERE tenant_id = ?', [$t])->fetchColumn();
+    echo '<section class="k-panel k-panel-note" data-live="decide"><div class="k-panel-head"><h2>Waiting for your decision</h2><a href="approvals.php">All requests</a></div><ul class="k-rows">' . implode('', array_map(static fn($r) => loan_to_decide($r, $cur), array_slice($loans, 0, 5)));
+    foreach (array_slice($rows, 0, 5) as $r) { echo '<li class="is-violet"><i class="fa-solid fa-circle-check" aria-hidden="true"></i><span>' . e($r['summary']) . '<small>' . e(APPROVAL_ACTIONS[$r['action_code']][0] . ', asked by ' . $r['full_name'] . ', ' . local_time($r['created_at'])) . '</small></span>' . ($r['amount'] !== null && bccomp($r['amount'], '0', 4) > 0 ? '<strong>' . e(money($r['amount'], $cur)) . '</strong>' : '') . '<a class="btn btn-sm btn-primary" href="approvals.php?id=' . (int) $r['id'] . '">Approve or reject</a></li>'; }
+    echo '</ul>' . ($more ? '<p class="form-text mb-0">The oldest five of each kind are shown.</p>' : '') . '</section>';
+}
+/** Records a request. No amount means that a second person must always decide it; the database enforces this too. */
+function request_approval(int $t, int $branch, string $action, string $subject, int $subjectId, ?string $amount, string $summary, array $payload): int
+{
+    need(one("SELECT id FROM approval_requests WHERE tenant_id = ? AND action_code = ? AND subject_type = ? AND subject_id = ? AND status = 'pending' AND requested_by = ? AND amount <=> ?", [$t, $action, $subject, $subjectId, $GLOBALS['kudixAccount']['id'], $amount]) === null, 'The same request is already waiting for approval.');
+    $number = tenant_number($t, 'approval', 'AP-');
+    q('INSERT INTO approval_requests (tenant_id, branch_id, request_number, action_code, subject_type, subject_id, amount, summary, payload, requested_by) VALUES (?,?,?,?,?,?,?,?,?,?)', [$t, $branch, $number, $action, $subject, $subjectId, $amount, mb_substr($summary, 0, 255), json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), $GLOBALS['kudixAccount']['id']]);
+    $id = (int) $GLOBALS['db']->lastInsertId();
+    audit('approval.requested', 'success', ['branch_id' => $branch, 'target_type' => 'approval_request', 'target_id' => $id, 'after' => ['number' => $number, 'action' => $action, 'amount' => $amount, 'summary' => $summary]]);
+    notify_holders($t, approval_needs($action), $branch, 'Approval needed: ' . APPROVAL_ACTIONS[$action][0], mb_substr($summary, 0, 255), 'approvals.php?id=' . $id, (int) $GLOBALS['kudixAccount']['id']);
+    return $id;
+}
+/** Marks an approved request as carried out, so that it can never be used again. */
+function request_done(int $t, int $id): void
+{
+    need(q("UPDATE approval_requests SET status = 'executed', executed_at = UTC_TIMESTAMP() WHERE tenant_id = ? AND id = ? AND status = 'approved'", [$t, $id])->rowCount() === 1, 'This request has already been used or is not approved.');
+}
+/** Who approved a request, for the transaction record. */
+function approver_of(int $t, int $request): ?int { $v = q("SELECT decided_by FROM approval_decisions WHERE tenant_id = ? AND request_id = ? AND decision = 'approved' ORDER BY level_no DESC LIMIT 1", [$t, $request])->fetchColumn(); return $v === false ? null : (int) $v; }
+/** A second person must confirm. Returns true when the institution's own-approval allowance was used instead. */
+function second_person(array $day, int $maker, string $amount, string $message): bool
+{
+    if ($maker !== (int) $GLOBALS['kudixAccount']['id']) { return false; }
+    need($day['allow_self_approval'] && bccomp($amount, (string) $day['self_approval_max'], 4) <= 0, $message); return true;
+}
+// KUDIX:BLOCK APPROVALS END
+
+// KUDIX:BLOCK CUSTOMERS START
+// Customer rules: who may see a record, form fields, duplicate checks and what KYC needs.
+
+const CUSTOMER_TYPES = ['individual' => 'Individual', 'joint' => 'Joint', 'group' => 'Group', 'corporate' => 'Business or organisation'];
+const ID_TYPES = ['ghana_card' => 'Ghana Card', 'passport' => 'Passport', 'voter_id' => 'Voter ID', 'driver_licence' => 'Driver\'s licence', 'other' => 'Other'];
+const DOCUMENT_TYPES = ['ghana_card' => 'Ghana Card', 'passport' => 'Passport', 'voter_id' => 'Voter ID', 'driver_licence' => 'Driver\'s licence', 'proof_of_address' => 'Proof of address', 'signature' => 'Signature', 'registration' => 'Registration certificate', 'resolution' => 'Resolution or mandate', 'other' => 'Other'];
+const CONSENT_TYPES = ['data_processing' => 'Keeping and using personal data', 'sms' => 'SMS messages', 'email' => 'Email messages'];
+
+function find_customer(int $t, int $id, string $scope, bool $lock = false): ?array { [$w, $p] = customer_filter($scope); return one("SELECT c.* FROM customers c WHERE c.tenant_id = ? AND c.id = ? AND $w" . ($lock ? ' FOR UPDATE' : ''), [$t, $id, ...$p]); }
+/** Finds the customer for new business by name, number or phone. Each result opens $page for that customer. $more adds a column: it gets the rows and gives [heading, [customer id => [cell, what stands in place of Choose, or null]]]. */
+function pick_customer(int $t, string $scope, string $page, string $find, ?callable $more = null): void
+{
+    [$w, $p] = customer_filter($scope); $p = [$t, ...$p]; if ($find !== '') { $phone = parse_phone($find) ?? $find; $w .= ' AND (c.display_name LIKE ? OR c.customer_number LIKE ? OR c.phone = ? OR c.alt_phone = ? OR c.loan_account_number = ? OR c.id IN (SELECT z.customer_id FROM savings_accounts z WHERE z.tenant_id = c.tenant_id AND z.account_number = ?))'; $like = '%' . addcslashes($find, '%_\\') . '%'; array_push($p, $like, $like, $phone, $phone, $find, $find); }
+    $rows = q("SELECT c.id, c.display_name, c.customer_number, c.phone, c.kyc_status, b.name AS branch FROM customers c JOIN branches b ON b.tenant_id = c.tenant_id AND b.id = c.branch_id WHERE c.tenant_id = ? AND c.status IN ('active','pending') AND $w ORDER BY " . ($find === '' ? 'c.id DESC' : 'c.display_name') . ' LIMIT 20', $p)->fetchAll();
+    echo '<section class="k-panel"><div class="k-panel-head"><h2>Choose the customer</h2>' . (can('customers.create') ? '<a class="btn btn-outline-primary" href="customer_add.php">Add a new customer</a>' : '') . '</div><form class="k-filters k-pick" method="get" role="search">' . field('number', 'Name, customer or account number, or phone', $find, 'search', ['maxlength' => 40, 'autofocus' => true]) . '<button class="btn btn-primary">Search</button></form>';
+    [$head, $extra] = $more !== null && $rows !== [] ? $more($rows) : ['', []];
+    if ($rows === []) { echo '<p class="k-empty">' . ($find === '' ? 'No customers yet.' : 'No customer matches.') . '</p>'; }
+    else { echo '<h3 class="h6 mt-3">' . ($find === '' ? 'Newest customers' : (count($rows) === 20 ? 'First 20 matches' : 'Matches')) . '</h3><div class="table-responsive"><table class="table"><thead><tr><th>Customer</th><th>Phone</th><th>Branch</th><th>KYC</th>' . ($head !== '' ? '<th>' . e($head) . '</th>' : '') . '<th></th></tr></thead><tbody>'; foreach ($rows as $r) { [$cell, $instead] = $extra[(int) $r['id']] ?? ['', null]; echo '<tr><td>' . who($r['id'], $r['display_name'], $r['customer_number'], "$page?customer=" . $r['id']) . '</td><td>' . e($r['phone'] ?? '-') . '</td><td>' . e($r['branch']) . '</td><td>' . badge($r['kyc_status']) . '</td>' . ($head !== '' ? "<td>$cell</td>" : '') . '<td>' . ($instead ?? '<a class="btn btn-sm btn-primary" href="' . "$page?customer=" . (int) $r['id'] . '">Choose<span class="visually-hidden"> ' . e($r['display_name']) . '</span></a>') . '</td></tr>'; } echo '</tbody></table></div>'; }
+    echo '</section>';
+}
+/** The customer that a phone number, customer number or account number points at, when there is exactly one. Names are chosen from the list. */
+function customer_by(int $t, string $scope, string $text): ?int
+{
+    if ($text === '') { return null; } $digits = preg_replace('/\D/', '', $text); $long = strlen($digits) >= 10; $phone = parse_phone($text) ?? $text; [$w, $p] = customer_filter($scope);
+    $r = q("SELECT c.id FROM customers c WHERE c.tenant_id = ? AND c.status IN ('active','pending') AND $w AND (c.customer_number = ? OR c.phone = ? OR c.alt_phone = ?" . ($long ? ' OR c.loan_account_number = ? OR c.id IN (SELECT z.customer_id FROM savings_accounts z WHERE z.tenant_id = c.tenant_id AND z.account_number = ?)' : '') . ') LIMIT 2', [$t, ...$p, strtoupper($text), $phone, $phone, ...($long ? [$digits, $digits] : [])])->fetchAll();
+    return count($r) === 1 ? (int) $r[0]['id'] : null;
+}
+/** The area and the officer in charge of a customer, for a list of facts. */
+function officer_facts(int $t, int $customer): string
+{
+    $x = one('SELECT a.name AS area, u.full_name AS officer FROM customers c LEFT JOIN areas a ON a.tenant_id = c.tenant_id AND a.id = c.area_id LEFT JOIN users u ON u.tenant_id = c.tenant_id AND u.id = c.assigned_officer_id WHERE c.tenant_id = ? AND c.id = ?', [$t, $customer]) ?? [];
+    return '<dt>Area</dt><dd>' . e($x['area'] ?? 'None') . '</dd><dt>Officer in charge</dt><dd>' . e($x['officer'] ?? 'None') . '</dd>';
+}
+/** Branches where the person may start new business. */
+function working_branches(int $t, string $scope): array { [$w, $p] = branch_filter($scope === 'own' ? 'branch' : $scope, 'id'); return array_column(q("SELECT id, name FROM branches WHERE tenant_id = ? AND status = 'active' AND $w ORDER BY is_head_office DESC, name", [$t, ...$p])->fetchAll(), 'name', 'id'); }
+function staff_in(int $t, int $branch): array { return array_column(q("SELECT u.id, u.full_name FROM users u JOIN user_branches b ON b.tenant_id = u.tenant_id AND b.user_id = u.id AND b.branch_id = ? WHERE u.tenant_id = ? AND u.status = 'active' ORDER BY u.full_name", [$branch, $t])->fetchAll(), 'full_name', 'id'); }
+
+/** Staff who take loan applications, do not approve them, and may work in this branch: the cashiers. */
+function officers(int $t, ?int $branch = null): array
+{
+    return array_column(q("SELECT DISTINCT u.id, u.full_name FROM users u JOIN user_roles ur ON ur.tenant_id = u.tenant_id AND ur.user_id = u.id AND (ur.valid_from IS NULL OR ur.valid_from <= UTC_DATE()) AND (ur.valid_to IS NULL OR ur.valid_to >= UTC_DATE()) JOIN roles r ON r.tenant_id = ur.tenant_id AND r.id = ur.role_id AND r.is_active = 1 JOIN role_permissions x ON x.tenant_id = r.tenant_id AND x.role_id = r.id JOIN permissions p ON p.id = x.permission_id AND p.code = 'loan_applications.create'
+        WHERE u.tenant_id = ? AND u.status IN ('active','invited','locked') AND NOT EXISTS (SELECT 1 FROM user_roles z JOIN roles o ON o.tenant_id = z.tenant_id AND o.id = z.role_id AND o.is_active = 1 JOIN role_permissions y ON y.tenant_id = z.tenant_id AND y.role_id = z.role_id JOIN permissions v ON v.id = y.permission_id AND v.code = 'loan_applications.approve' WHERE z.tenant_id = u.tenant_id AND z.user_id = u.id) AND (? IS NULL OR ur.data_scope = 'tenant' OR EXISTS (SELECT 1 FROM user_branches b WHERE b.tenant_id = u.tenant_id AND b.user_id = u.id AND b.branch_id = ?)) ORDER BY u.full_name", [$t, $branch, $branch])->fetchAll(), 'full_name', 'id');
+}
+/** The people who receive cash from a customer: the cashier and the agent of the area, and the officer in charge. Empty means that any cashier may. */
+function receivers(int $t, int $customer): array
+{
+    return array_column(q("SELECT u.id, u.full_name FROM customers c LEFT JOIN areas a ON a.tenant_id = c.tenant_id AND a.id = c.area_id JOIN users u ON u.tenant_id = c.tenant_id AND u.id IN (a.cashier_user_id, a.agent_user_id, c.assigned_officer_id) AND u.status = 'active' WHERE c.tenant_id = ? AND c.id = ? ORDER BY u.id = a.cashier_user_id DESC, u.full_name", [$t, $customer])->fetchAll(), 'full_name', 'id');
+}
+/** Says who receives money from this customer when the signed-in person does not, or null when they do. */
+function not_receiver(int $t, int $customer): ?string
+{
+    if (!gf_only()) { return null; } $r = receivers($t, $customer); if ($r === [] || isset($r[(int) $GLOBALS['kudixAccount']['id']])) { return null; }
+    $area = q('SELECT a.name FROM customers c JOIN areas a ON a.tenant_id = c.tenant_id AND a.id = c.area_id WHERE c.tenant_id = ? AND c.id = ?', [$t, $customer])->fetchColumn(); return ($area === false ? 'This customer' : 'This customer is in ' . $area . ' and') . ' pays to ' . implode(' or ', $r) . '.';
+}
+/** Areas in use, with their branch and cashier. */
+function areas(int $t): array { return array_column(q("SELECT a.*, b.name AS branch, u.full_name AS cashier FROM areas a JOIN branches b ON b.tenant_id = a.tenant_id AND b.id = a.branch_id AND b.status = 'active' LEFT JOIN users u ON u.tenant_id = a.tenant_id AND u.id = a.cashier_user_id AND u.status IN ('active','invited','locked') WHERE a.tenant_id = ? AND a.is_active = 1 ORDER BY a.name", [$t])->fetchAll(), null, 'id'); }
+/** The area list and the cashier list. Choosing an area chooses its cashier and branch. */
+function area_inputs(array $areas, array $officers, array $v, bool $must = true): string
+{
+    $map = array_map(static fn($a) => [$a['cashier'] !== null ? (int) $a['cashier_user_id'] : 0, (int) $a['branch_id']], $areas); $names = array_map(static fn($a) => $a['name'] . ', ' . $a['branch'], $areas);
+    return '<div class="k-grid" data-areas="' . e((string) json_encode($map === [] ? new stdClass() : $map)) . '">' . choice('area_id', 'Area', ['' => 'Choose the area'] + $names, $v['area_id'] ?? '', ['required' => $must], 'The cashier of the area is chosen for you') . choice('officer', 'Cashier (credit officer)', ['' => 'Cashier of the area'] + $officers, $v['officer'] ?? '') . '</div>';
+}
+/** Reads the area and cashier. The cashier of the area is used when none is chosen. Returns [area or null, cashier ID or null, branch ID or null]. */
+function area_values(int $t, array $areas): array
+{
+    $area = (int) input('area_id', 20); $o = (int) input('officer', 20); need($area === 0 || isset($areas[$area]), 'Choose an area from the list.'); $a = $areas[$area] ?? null; if ($o === 0 && $a !== null && $a['cashier'] !== null) { $o = (int) $a['cashier_user_id']; }
+    need($o === 0 || isset(officers($t)[$o]), 'Choose a cashier who is active.'); return [$a, $o ?: null, $a === null ? null : (int) $a['branch_id']];
+}
+const GUARANTOR_FIELDS = ['full_name' => ['Full name', 150], 'phone' => ['Phone', 25], 'alt_phone' => ['Second phone (optional)', 25], 'relationship' => ['Relationship to the customer', 60], 'id_type' => ['ID type', 40], 'id_number' => ['ID number', 60], 'occupation' => ['Occupation', 100], 'workplace' => ['Place of work (optional)', 150], 'address' => ['House or area where they live', 255]];
+/** Form for a guarantor. $v holds values by column name. */
+function guarantor_inputs(array $v = [], bool $pictures = true, string $photo = 'g_photo'): string
+{
+    $o = ''; foreach (GUARANTOR_FIELDS as $k => [$l, $max]) { $o .= $k === 'id_type' ? choice('g_id_type', $l, ['' => 'Choose'] + ID_TYPES, $v[$k] ?? '') : field('g_' . $k, $l, $v[$k] ?? '', str_contains($k, 'phone') ? 'tel' : 'text', ['maxlength' => $max]); }
+    return '<div class="k-grid">' . $o . ($pictures ? field($photo, 'Picture of the guarantor', '', 'file', ['accept' => 'image/png,image/jpeg', 'data-shrink' => 800], 'JPG or PNG, up to 2 MB') : '') . '</div>';
+}
+/** Reads and checks a guarantor. Returns the columns, or null when nothing was entered. */
+function guarantor_values(?array $from = null): ?array
+{
+    $v = []; foreach (GUARANTOR_FIELDS as $k => [, $max]) { $v[$k] = input('g_' . $k, $max, $from) ?: null; } if (array_filter($v) === []) { return null; }
+    need(mb_strlen((string) $v['full_name']) >= 3, 'Enter the guarantor\'s full name.'); $v['phone'] = parse_phone((string) $v['phone']); need($v['phone'] !== null, 'Enter a valid phone number for the guarantor.'); if ($v['alt_phone'] !== null) { $v['alt_phone'] = parse_phone($v['alt_phone']); need($v['alt_phone'] !== null, 'Enter a valid second phone number for the guarantor.'); }
+    need($v['relationship'] !== null, 'Say how the guarantor is related to the customer.'); need($v['id_type'] !== null && isset(ID_TYPES[$v['id_type']]) && $v['id_number'] !== null, 'Enter the guarantor\'s ID type and ID number.'); $v['id_number'] = strtoupper(preg_replace('/\s+/', '', $v['id_number'])); need($v['id_type'] !== 'ghana_card' || preg_match('/^[A-Z]{3}-\d{9}-\d$/', $v['id_number']) === 1, 'The guarantor\'s Ghana Card number looks like GHA-123456789-0.');
+    need($v['occupation'] !== null && $v['address'] !== null, 'Enter the guarantor\'s occupation and where they live.'); return $v;
+}
+/** Saves a guarantor of a customer. Returns the ID. */
+function add_guarantor(int $t, int $customer, array $v, ?string $photo): int
+{
+    $own = one('SELECT phone, alt_phone FROM customers WHERE tenant_id = ? AND id = ?', [$t, $customer]); need(!in_array($v['phone'], [$own['phone'], $own['alt_phone']], true), 'The guarantor must be another person, with their own phone number.');
+    need(one('SELECT id FROM customer_guarantors WHERE tenant_id = ? AND customer_id = ? AND is_active = 1 AND phone = ? LIMIT 1', [$t, $customer, $v['phone']]) === null, 'This guarantor is already recorded.'); $v = ['tenant_id' => $t, 'customer_id' => $customer, 'photo_path' => $photo, 'created_by' => (int) $GLOBALS['kudixAccount']['id']] + $v;
+    q('INSERT INTO customer_guarantors (' . implode(', ', array_keys($v)) . ') VALUES (' . implode(',', array_fill(0, count($v), '?')) . ')', array_values($v)); return (int) $GLOBALS['db']->lastInsertId();
+}
+/** Round picture of a guarantor, or their initials. $kind is guarantor (of a customer) or loan_guarantor (on an application). */
+function guarantor_face(array $g, string $kind = 'guarantor'): string 
+{
+    $url = 'download.php?type=' . $kind . '&amp;id=' . (int) $g['id']; $face = '<span class="k-face is-f' . crc32((string) $g['full_name']) % 5 . '" aria-hidden="true">' . e(initials((string) $g['full_name'])) . ($g['photo_path'] !== null ? '<img src="' . $url . '&amp;size=s" alt="" width="36" height="36" loading="lazy" decoding="async">' : '') . '</span>';
+    return $g['photo_path'] !== null ? '<a href="' . $url . '" target="_blank" rel="noopener" aria-label="Picture of ' . e($g['full_name']) . '">' . $face . '</a>' : $face;
+}
+
+/** Reads and checks the form, or one row of an imported file. Returns [customers columns, individual or corporate columns]. */
+function customer_values(string $type, ?array $from = null): array
+{
+    $v = static fn(string $k, int $max = 100): ?string => input($k, $max, $from) === '' ? null : input($k, $max, $from);
+    $phone = static function (string $k, string $what) use ($v): ?string { $x = $v($k, 25); return $x === null ? null : (parse_phone($x) ?? (preg_match('/^\+[1-9]\d{7,14}$/', str_replace(' ', '', $x)) ? str_replace(' ', '', $x) : throw new DomainException("Enter a valid $what, for example 024 412 3456."))); };
+    $date = static function (string $k, string $what) use ($v): ?string { $x = $v($k, 10); need($x === null || parse_date($x) !== null, "Enter a valid $what."); return $x; };
+    $today = gmdate('Y-m-d'); $about = null;
+    $main = ['phone' => $phone('phone', 'phone number'), 'alt_phone' => $phone('alt_phone', 'second phone number'), 'email' => $v('email', 190) === null ? null : mb_strtolower((string) $v('email', 190)), 'classification' => $v('classification', 60)];
+    need($main['phone'] !== null, 'Enter a phone number.'); need($main['email'] === null || filter_var($main['email'], FILTER_VALIDATE_EMAIL) !== false, 'Enter a valid email address.');
+    if ($type === 'individual') {
+        $about = ['title' => $v('title', 20), 'first_name' => $v('first_name', 80), 'middle_name' => $v('middle_name', 80), 'last_name' => $v('last_name', 80), 'gender' => $v('gender', 20), 'date_of_birth' => $date('date_of_birth', 'date of birth'), 'marital_status' => $v('marital_status', 30), 'nationality' => $v('nationality', 60), 'id_type' => $v('id_type', 40), 'id_number' => $v('id_number', 60),
+            'id_issued_on' => $date('id_issued_on', 'issue date'), 'id_expires_on' => $date('id_expires_on', 'expiry date'), 'occupation' => $v('occupation'), 'employer' => $v('employer', 150), 'monthly_income' => null];
+        need($about['first_name'] !== null && $about['last_name'] !== null, 'Enter the first name and the last name.'); need($about['date_of_birth'] === null || ($about['date_of_birth'] <= $today && $about['date_of_birth'] > '1900-01-01'), 'Check the date of birth.');
+        if ($v('monthly_income', 20) !== null) { $about['monthly_income'] = parse_money((string) $v('monthly_income', 20)) ?? throw new DomainException('Enter the monthly income as an amount.'); }
+        need(($about['id_type'] === null) === ($about['id_number'] === null), 'Enter both the ID type and the ID number.'); need($about['id_type'] === null || isset(ID_TYPES[$about['id_type']]), 'Choose an ID type.');
+        if ($about['id_number'] !== null) { $about['id_number'] = strtoupper(preg_replace('/\s+/', '', $about['id_number'])); need($about['id_type'] !== 'ghana_card' || preg_match('/^[A-Z]{3}-\d{9}-\d$/', $about['id_number']) === 1, 'A Ghana Card number looks like GHA-123456789-0.'); }
+        $main['display_name'] = trim(implode(' ', array_filter([$about['first_name'], $about['middle_name'], $about['last_name']])));
+    } elseif ($type === 'corporate') {
+        $about = ['registered_name' => $v('registered_name', 190), 'registration_number' => $v('registration_number', 60), 'tax_number' => $v('tax_number', 60), 'business_type' => $v('business_type', 80), 'industry' => $v('industry', 80), 'registered_on' => $date('registered_on', 'registration date'), 'contact_person' => $v('contact_person', 150), 'contact_phone' => $phone('contact_phone', 'contact phone number')];
+        need($about['registered_name'] !== null, 'Enter the registered name.'); if ($about['registration_number'] !== null) { $about['registration_number'] = strtoupper(preg_replace('/\s+/', '', $about['registration_number'])); }
+        $main['display_name'] = $about['registered_name'];
+    } else { $main['display_name'] = $v('display_name', 190); need($main['display_name'] !== null && mb_strlen($main['display_name']) >= 3, 'Enter a name for the ' . $type . ' customer.'); }
+    return [$main, $about];
+}
+/** Reads an address, or null when it is empty. */
+function address_values(?array $from = null): ?array
+{
+    $a = []; foreach (['line1' => 255, 'landmark' => 255, 'city' => 80, 'district' => 80, 'region' => 80, 'ghanapost_gps' => 20] as $k => $max) { $a[$k] = input($k, $max, $from) ?: null; }
+    if (array_filter($a) === []) { return null; }
+    need($a['line1'] !== null, 'Enter the street or area of the address.'); if ($a['ghanapost_gps'] !== null) { $a['ghanapost_gps'] = strtoupper($a['ghanapost_gps']); need(preg_match('/^[A-Z][A-Z0-9]-\d{3,4}-\d{4}$/', $a['ghanapost_gps']) === 1, 'Enter a GhanaPost GPS address such as GA-183-8164.'); }
+    return $a;
+}
+function customer_inputs(string $type, array $v): string
+{
+    $f = static fn(string $k, string $l, int $max = 100, string $kind = 'text', array $x = [], string $help = '') => field($k, $l, $v[$k] ?? '', $kind, ($kind === 'date' ? [] : ['maxlength' => $max]) + $x, $help); $o = $extra = '';
+    if ($type === 'individual') {
+        $o .= '<h2>Person</h2><div class="k-grid">' . $f('first_name', 'First name', 80, 'text', ['required' => true]) . $f('last_name', 'Last name', 80, 'text', ['required' => true]) . $f('date_of_birth', 'Date of birth', 10, 'date') . choice('gender', 'Gender (optional)', ['' => 'Not given', 'female' => 'Female', 'male' => 'Male', 'other' => 'Other'], $v['gender'] ?? '') . '</div>'
+            . '<h2>Identification</h2><div class="k-grid">' . choice('id_type', 'ID type', ['' => 'Not given yet'] + ID_TYPES, $v['id_type'] ?? '') . $f('id_number', 'ID number', 60, 'text', [], 'Ghana Card: GHA-123456789-0') . '</div>';
+        $extra = '<div class="k-grid">' . $f('title', 'Title', 20) . $f('middle_name', 'Middle names', 80) . choice('marital_status', 'Marital status', ['' => 'Not given', 'single' => 'Single', 'married' => 'Married', 'divorced' => 'Divorced', 'widowed' => 'Widowed'], $v['marital_status'] ?? '') . $f('nationality', 'Nationality', 60) . $f('id_issued_on', 'ID issued on', 10, 'date') . $f('id_expires_on', 'ID expires on', 10, 'date') . $f('occupation', 'Occupation') . $f('employer', 'Employer or business', 150) . field('monthly_income', 'Monthly income', isset($v['monthly_income']) && is_numeric($v['monthly_income']) ? money($v['monthly_income']) : ($v['monthly_income'] ?? ''), 'text', ['inputmode' => 'decimal', 'maxlength' => 20]) . '</div>';
+    } elseif ($type === 'corporate') {
+        $o .= '<h2>Organisation</h2><div class="k-grid">' . $f('registered_name', 'Registered name', 190, 'text', ['required' => true]) . $f('registration_number', 'Registration number', 60) . $f('tax_number', 'Tax number (optional)', 60) . $f('business_type', 'Type of organisation (optional)', 80) . $f('industry', 'Industry (optional)', 80) . $f('registered_on', 'Registered on (optional)', 10, 'date') . $f('contact_person', 'Contact person', 150) . $f('contact_phone', 'Contact person\'s phone', 25, 'tel') . '</div>';
+    } else { $o .= '<h2>' . CUSTOMER_TYPES[$type] . ' customer</h2><div class="k-grid">' . $f('display_name', $type === 'joint' ? 'Name for this joint customer' : 'Group name', 190, 'text', ['required' => true], 'Register each member as an individual first. You add them on the next page.') . '</div>'; }
+    // What is not needed stays folded away.
+    return $o . '<h2>Contact</h2><div class="k-grid">' . $f('phone', 'Phone', 25, 'tel', ['required' => true]) . $f('alt_phone', 'Second phone (optional)', 25, 'tel') . '</div><details class="k-extra mb-3"><summary>More details (optional)</summary><div class="mt-3">' . $extra . '<div class="k-grid">' . $f('email', 'Email address', 190, 'email') . $f('classification', 'Classification', 60, 'text', [], 'Your own grouping, such as Trader or Salaried') . '</div></div></details>';
+}
+function address_inputs(array $v, bool $need = false): string
+{
+    $o = $more = ''; foreach (['line1' => ['Street or area', 255], 'city' => ['City or town (optional)', 80], 'ghanapost_gps' => ['GhanaPost GPS (optional)', 20], 'landmark' => ['Nearest landmark', 255], 'district' => ['District', 80], 'region' => ['Region', 80]] as $k => [$l, $max]) { $x = field($k, $l, $v[$k] ?? '', 'text', ['maxlength' => $max, 'required' => $need && $k === 'line1']); if (in_array($k, ['landmark', 'district', 'region'], true)) { $more .= $x; } else { $o .= $x; } }
+    return '<div class="k-grid">' . $o . '</div><details class="k-extra mb-2"><summary>Landmark, district and region (optional)</summary><div class="k-grid mt-3">' . $more . '</div></details>';
+}
+/** Customers who look like the same person or organisation. The match is by ID, phone, or name with date of birth. */
+function possible_duplicates(int $t, array $main, ?array $about, int $except = 0): array
+{
+    $w = ['c.phone IN (?, ?)', 'c.alt_phone IN (?, ?)']; $p = [$main['phone'], $main['alt_phone'] ?? $main['phone'], $main['phone'], $main['alt_phone'] ?? $main['phone']];
+    if (($about['id_number'] ?? null) !== null) { $w[] = 'i.id_number = ?'; $p[] = $about['id_number']; }
+    if (($about['date_of_birth'] ?? null) !== null) { $w[] = '(i.first_name = ? AND i.last_name = ? AND i.date_of_birth = ?)'; array_push($p, $about['first_name'], $about['last_name'], $about['date_of_birth']); }
+    if (isset($about['registered_name'])) { $w[] = 'o.registered_name = ?'; $p[] = $about['registered_name']; if ($about['registration_number'] !== null) { $w[] = 'o.registration_number = ?'; $p[] = $about['registration_number']; } }
+    return q('SELECT c.id, c.customer_number, c.display_name, c.phone, c.status, c.branch_id, b.name AS branch, i.id_number, o.registration_number FROM customers c JOIN branches b ON b.tenant_id = c.tenant_id AND b.id = c.branch_id LEFT JOIN customer_individuals i ON i.tenant_id = c.tenant_id AND i.customer_id = c.id LEFT JOIN customer_corporates o ON o.tenant_id = c.tenant_id AND o.customer_id = c.id WHERE c.tenant_id = ? AND c.id <> ? AND (' . implode(' OR ', $w) . ') ORDER BY c.id LIMIT 6', [$t, $except, ...$p])->fetchAll();
+}
+/** What is still missing before KYC can be submitted. */
+function kyc_missing(int $t, array $c): array
+{
+    $id = (int) $c['id']; $m = []; $has = static fn(string $sql) => one($sql . ' LIMIT 1', [$t, $id]) !== null;
+    if ($c['customer_type'] === 'individual') {
+        $i = one('SELECT * FROM customer_individuals WHERE tenant_id = ? AND customer_id = ?', [$t, $id]);
+        if ($i['date_of_birth'] === null) { $m[] = 'Date of birth'; } if ($i['id_number'] === null) { $m[] = 'ID type and number'; } elseif ($i['id_expires_on'] !== null && $i['id_expires_on'] < gmdate('Y-m-d')) { $m[] = 'An ID that has not expired'; }
+        if (!$has("SELECT id FROM customer_contacts WHERE tenant_id = ? AND customer_id = ? AND contact_type = 'next_of_kin'")) { $m[] = 'Next of kin'; }
+    } elseif ($c['customer_type'] === 'corporate') { $o = one('SELECT * FROM customer_corporates WHERE tenant_id = ? AND customer_id = ?', [$t, $id]); if ($o['registration_number'] === null) { $m[] = 'Registration number'; } if ($o['contact_person'] === null) { $m[] = 'Contact person'; } }
+    else {
+        $n = (int) q('SELECT COUNT(*) FROM customer_members WHERE tenant_id = ? AND customer_id = ? AND left_on IS NULL', [$t, $id])->fetchColumn(); if ($n < 2) { $m[] = 'At least two members'; }
+        if ((int) q("SELECT COUNT(*) FROM customer_members m JOIN customers c ON c.tenant_id = m.tenant_id AND c.id = m.member_customer_id WHERE m.tenant_id = ? AND m.customer_id = ? AND m.left_on IS NULL AND c.kyc_status <> 'approved'", [$t, $id])->fetchColumn() > 0) { $m[] = 'Approved KYC for every member'; }
+    }
+    if (!$has('SELECT id FROM customer_addresses WHERE tenant_id = ? AND customer_id = ?')) { $m[] = 'Address'; }
+    if (in_array($c['customer_type'], ['individual', 'corporate'], true) && !$has("SELECT id FROM customer_documents WHERE tenant_id = ? AND customer_id = ? AND status IN ('pending','approved') AND (expires_on IS NULL OR expires_on >= UTC_DATE())")) { $m[] = 'At least one document'; }
+    $x = one("SELECT granted FROM customer_consents WHERE tenant_id = ? AND customer_id = ? AND consent_type = 'data_processing' ORDER BY id DESC LIMIT 1", [$t, $id]); if ($x === null || !$x['granted']) { $m[] = 'Consent to keep and use personal data'; }
+    return $m;
+}
+/** Reads the next of kin as [name, relationship, phone], or null when none is given. */
+function kin_values(?array $from = null): ?array
+{
+    $name = input('kin_name', 150, $from); $phone = input('kin_phone', 25, $from); if ($name === '' && $phone === '') { return null; }
+    $phone = parse_phone($phone); need($name !== '' && $phone !== null, 'Enter the next of kin\'s name and a valid phone number.'); return [$name, input('kin_relationship', 60, $from) ?: null, $phone];
+}
+/** Registers one customer whose values are already checked. Call inside attempt(), after lock_tenant() and need_capacity(). $consent is where the customer agreed, or null. $similar holds the numbers of similar customers that a person looked at. */
+function create_customer(int $t, array $day, int $branch, string $type, array $main, ?array $about, ?array $address, ?array $kin, ?string $consent, ?int $officer, array $similar, bool $sms = false, ?int $area = null): int
+{
+    $me = (int) $GLOBALS['kudixAccount']['id']; $add = static function (string $table, array $row): int { q("INSERT INTO $table (" . implode(', ', array_keys($row)) . ') VALUES (' . implode(',', array_fill(0, count($row), '?')) . ')', array_values($row)); return (int) $GLOBALS['db']->lastInsertId(); };
+    $number = tenant_number($t, 'customer', 'C', 7); $id = $add('customers', ['tenant_id' => $t, 'branch_id' => $branch, 'customer_number' => $number, 'customer_type' => $type, 'joined_on' => $day['business_date'], 'created_by' => $me, 'assigned_officer_id' => $officer, 'area_id' => $area] + $main); open_customer_accounts($t, $day, $id, $branch, $main['display_name']);
+    if ($about !== null) { $add($type === 'individual' ? 'customer_individuals' : 'customer_corporates', ['tenant_id' => $t, 'customer_id' => $id] + $about); }
+    if ($address !== null) { $add('customer_addresses', ['tenant_id' => $t, 'customer_id' => $id, 'address_type' => $type === 'corporate' ? 'business' : 'residential', 'is_primary' => 1] + $address); }
+    if ($kin !== null) { $add('customer_contacts', ['tenant_id' => $t, 'customer_id' => $id, 'contact_type' => 'next_of_kin', 'full_name' => $kin[0], 'relationship' => $kin[1], 'phone' => $kin[2]]); }
+    if ($consent !== null) { $add('customer_consents', ['tenant_id' => $t, 'customer_id' => $id, 'consent_type' => 'data_processing', 'granted' => 1, 'channel' => $consent, 'recorded_by' => $me]); }
+    if ($sms) { $add('customer_consents', ['tenant_id' => $t, 'customer_id' => $id, 'consent_type' => 'sms', 'granted' => 1, 'channel' => $consent ?? 'registration form', 'recorded_by' => $me]); }
+    audit('customer.created', 'success', ['branch_id' => $branch, 'target_type' => 'customer', 'target_id' => $id, 'after' => ['number' => $number, 'name' => $main['display_name'], 'type' => $type, 'similar_customers_checked' => $similar]]);
+    return $id;
+}
+function customer_photo(array $c): string { return $c['photo_path'] !== null ? '<img class="k-photo" src="download.php?type=customer_photo&amp;id=' . $c['id'] . '&amp;v=' . substr(md5($c['photo_path']), 0, 8) . '" alt="Photo of ' . e($c['display_name']) . '">' : '<div class="k-photo k-photo-none" aria-hidden="true"><i class="fa-solid fa-user"></i></div>'; }
+// KUDIX:BLOCK CUSTOMERS END
+
+// KUDIX:BLOCK CALLOVER START
+// The call over report. Cashiers receive cash and enter it, GF and loan repayments each. The accountant counts the cash of every cashier against these entries and confirms it.
+// An entry taken back on the same day counts for nothing. Taken back on a later day, it still counts on its own day and is subtracted on the later one.
+
+/** SQL for the entries of one day, one row for each receipt. 'sign' is 1 (counts), 0 (cancelled the same day) or -1 (an older entry taken back on this day). 'by_id' is the cashier who took the money. */
+function call_over_rows(int $t, string $scope, string $date): array
+{
+    $me = (int) $GLOBALS['kudixAccount']['id']; $see = static function (string $x) use ($scope, $me): array { [$w, $p] = branch_filter($scope === 'own' ? 'branch' : $scope, "$x.branch_id"); return ["($w OR $x.created_by = ?)", [...$p, $me]]; }; [$w1, $p1] = $see('x'); [$w2, $p2] = $see('r');
+    $sql = "SELECT 'gf' AS type, x.id, x.reference, COALESCE(x.transfer_group, x.reference) AS receipt, x.posted_at, x.amount, 'cash' AS method, x.status, x.created_by AS by_id, a.customer_id, a.account_number, IF(x.status = 'posted' OR v.txn_date > x.txn_date, 1, 0) AS sign, v.reference AS undone_by, v.reversal_reason AS reason, v.txn_date AS undone_on, v.posted_at AS undone_at, x.txn_date AS taken_on
+            FROM savings_transactions x JOIN savings_accounts a ON a.tenant_id = x.tenant_id AND a.id = x.savings_account_id LEFT JOIN savings_transactions v ON v.tenant_id = x.tenant_id AND v.reversal_of_id = x.id
+            WHERE x.tenant_id = ? AND x.txn_date = ? AND x.txn_type = 'deposit' AND x.teller_session_id IS NOT NULL AND x.status IN ('posted','reversed') AND x.reversal_of_id IS NULL AND $w1
+        UNION ALL SELECT 'gf', v.id, v.reference, COALESCE(x.transfer_group, x.reference), v.posted_at, x.amount, 'cash', 'taken_back', x.created_by, a.customer_id, a.account_number, -1, x.reference, v.reversal_reason, v.txn_date, v.posted_at, x.txn_date
+            FROM savings_transactions v JOIN savings_transactions x ON x.tenant_id = v.tenant_id AND x.id = v.reversal_of_id AND x.txn_date < v.txn_date JOIN savings_accounts a ON a.tenant_id = x.tenant_id AND a.id = x.savings_account_id
+            WHERE v.tenant_id = ? AND v.status = 'posted' AND v.txn_date = ? AND x.txn_type = 'deposit' AND x.teller_session_id IS NOT NULL AND $w1
+        UNION ALL SELECT 'loan', r.id, r.reference, r.reference, r.posted_at, r.amount, r.method, r.status, r.created_by, l.customer_id, COALESCE(k.loan_account_number, l.loan_number), IF(r.status = 'posted' OR v.txn_date > r.txn_date, 1, 0), v.reference, v.reversal_reason, v.txn_date, v.posted_at, r.txn_date
+            FROM loan_repayments r JOIN loans l ON l.tenant_id = r.tenant_id AND l.id = r.loan_id JOIN customers k ON k.tenant_id = l.tenant_id AND k.id = l.customer_id LEFT JOIN loan_repayments v ON v.tenant_id = r.tenant_id AND v.reversal_of_id = r.id
+            WHERE r.tenant_id = ? AND r.txn_date = ? AND (r.teller_session_id IS NOT NULL OR r.method = 'bank') AND r.status IN ('posted','reversed') AND r.reversal_of_id IS NULL AND $w2
+        UNION ALL SELECT 'loan', v.id, v.reference, r.reference, v.posted_at, r.amount, r.method, 'taken_back', r.created_by, l.customer_id, COALESCE(k.loan_account_number, l.loan_number), -1, r.reference, v.reversal_reason, v.txn_date, v.posted_at, r.txn_date
+            FROM loan_repayments v JOIN loan_repayments r ON r.tenant_id = v.tenant_id AND r.id = v.reversal_of_id AND r.txn_date < v.txn_date JOIN loans l ON l.tenant_id = r.tenant_id AND l.id = r.loan_id JOIN customers k ON k.tenant_id = l.tenant_id AND k.id = l.customer_id
+            WHERE v.tenant_id = ? AND v.status = 'posted' AND v.txn_date = ? AND (r.teller_session_id IS NOT NULL OR r.method = 'bank') AND $w2";
+    return [$sql, [$t, $date, ...$p1, $t, $date, ...$p1, $t, $date, ...$p2, $t, $date, ...$p2]];
+}
+/** The entries themselves, newest first, for one cashier or for everybody. */
+function call_over_list(int $t, string $scope, string $date, ?int $cashier = null, int $limit = 0): array
+{
+    [$sql, $p] = call_over_rows($t, $scope, $date); return q("SELECT d.*, c.display_name, u.full_name AS cashier FROM ($sql) d JOIN customers c ON c.tenant_id = ? AND c.id = d.customer_id LEFT JOIN users u ON u.tenant_id = ? AND u.id = d.by_id" . ($cashier !== null ? ' WHERE d.by_id = ?' : '') . ' ORDER BY d.posted_at DESC, d.type, d.id DESC' . ($limit > 0 ? " LIMIT $limit" : ''), [...$p, $t, $t, ...($cashier !== null ? [$cashier] : [])])->fetchAll();
+}
+const NO_ENTRIES = ['n' => 0, 'gf' => '0', 'loan' => '0', 'total' => '0', 'cash' => '0', 'undone' => 0, 'got' => ['amount' => '0', 'gf' => '0', 'loan' => '0']];
+/** Totals by cashier: how many entries count, GF, loan repayments, both together, how much of it was cash, and the cash that was handed in and confirmed. */
+function call_over_sums(int $t, string $scope, string $date): array
+{
+    [$sql, $p] = call_over_rows($t, $scope, $date); $out = [];
+    foreach (q("SELECT d.by_id, SUM(d.sign = 1) AS n, SUM(d.sign = 0) AS undone, SUM(IF(d.type = 'gf', d.sign * d.amount, 0)) AS gf, SUM(IF(d.type = 'loan', d.sign * d.amount, 0)) AS loan, SUM(d.sign * d.amount) AS total, SUM(IF(d.method = 'cash', d.sign * d.amount, 0)) AS cash FROM ($sql) d GROUP BY d.by_id", $p) as $r) { $out[(int) $r['by_id']] = ['n' => (int) $r['n'], 'undone' => (int) $r['undone']] + $r + NO_ENTRIES; }
+    foreach (q("SELECT user_id, SUM(amount) AS amount, SUM(COALESCE(gf_amount, 0)) AS gf, SUM(COALESCE(loan_amount, amount)) AS loan FROM cashier_bankings WHERE tenant_id = ? AND business_date = ? AND status = 'received' GROUP BY user_id", [$t, $date]) as $b) { $out[(int) $b['user_id']] = ['got' => $b] + ($out[(int) $b['user_id']] ?? NO_ENTRIES); }
+    return $out;
+}
+/** The cash still to be handed in: [GF, loan repayments]. More taken back than entered in one of them is taken off the other. */
+function call_over_due(array $s): array
+{
+    $gf = bcsub((string) $s['gf'], (string) $s['got']['gf'], 4); $loan = bcsub(bcsub((string) $s['cash'], (string) $s['gf'], 4), (string) $s['got']['loan'], 4); $low = static fn(string $v): bool => bccomp($v, '0', 4) < 0;
+    if ($low($gf)) { $loan = bcadd($loan, $gf, 4); $gf = '0'; } elseif ($low($loan)) { $gf = bcadd($gf, $loan, 4); $loan = '0'; } return [$gf, $loan];
+}
+/** Where the figures of a cashier stand: [colour, words, state]. The state is none, open (the accountant can confirm) or confirmed. */
+function call_over_match(array $s, string $currency): array
+{
+    [$gf, $loan] = call_over_due($s); $left = bcadd($gf, $loan, 4); $c = bccomp($left, '0', 4); $some = bccomp((string) $s['got']['amount'], '0', 4) > 0;
+    if ($c > 0) { return ['warn', $some ? money($left, $currency) . ' more was entered after the confirmation' : 'Not confirmed yet', 'open']; } if (!$some) { return ['', $s['n'] > 0 ? 'No cash to hand in' : 'No entries', 'none']; }
+    return ['good', 'Confirmed' . ($c < 0 ? ', and ' . money(ltrim($left, '-'), $currency) . ' was reversed after that' : ''), 'confirmed'];
+}
+/** Every cashier that this person may see: whoever has a till or takes loan applications, and anybody else with entries on the day. */
+function call_over_people(int $t, string $scope, array $sums): array
+{
+    $me = $GLOBALS['kudixAccount']; $all = $scope === 'tenant'; $see = $all ? [] : my_branches(); $people = [];
+    $ids = array_values(array_unique([(int) $me['id'], ...array_keys($sums), ...array_keys(officers($t)), ...array_map('intval', q("SELECT user_id FROM tellers WHERE tenant_id = ? AND status = 'active'", [$t])->fetchAll(PDO::FETCH_COLUMN))])); $in = implode(',', array_fill(0, count($ids), '?'));
+    foreach (q("SELECT u.id, u.full_name, u.status, (SELECT GROUP_CONCAT(a.name ORDER BY a.name SEPARATOR ', ') FROM areas a WHERE a.tenant_id = u.tenant_id AND a.cashier_user_id = u.id AND a.is_active = 1) AS areas, (SELECT GROUP_CONCAT(b.branch_id) FROM user_branches b WHERE b.tenant_id = u.tenant_id AND b.user_id = u.id) AS branches, l.id AS teller, l.branch_id AS till_branch, l.cash_account_id, k.name AS till FROM users u LEFT JOIN tellers l ON l.tenant_id = u.tenant_id AND l.user_id = u.id AND l.status = 'active' LEFT JOIN cash_accounts k ON k.tenant_id = l.tenant_id AND k.id = l.cash_account_id WHERE u.tenant_id = ? AND u.id IN ($in) ORDER BY u.full_name", [$t, ...$ids]) as $u) {
+        $u['id'] = (int) $u['id']; $busy = isset($sums[$u['id']]); $near = $all || array_intersect($see, array_map('intval', explode(',', (string) $u['branches']))) !== []; if ($u['id'] !== (int) $me['id'] && (!$near || (!$busy && $u['status'] === 'disabled'))) { continue; } if ($u['id'] === (int) $me['id'] && !$busy && $u['teller'] === null) { continue; } $people[$u['id']] = $u;
+    }
+    uasort($people, static fn($a, $b) => [$a['id'] !== (int) $me['id'], $a['full_name']] <=> [$b['id'] !== (int) $me['id'], $b['full_name']]); return $people;
+}
+/** What the till can still hand over of an amount. Cash that was paid out of it, for a loan for example, is no longer there. */
+function till_gives(int $t, int $cash, string $sum): string { $has = (string) q('SELECT balance FROM cash_accounts WHERE tenant_id = ? AND id = ?', [$t, $cash])->fetchColumn(); return bcadd(bccomp($has, $sum, 4) < 0 ? $has : $sum, '0', 4); }
+/** The button with which the accountant confirms that the cash of a cashier was received, or nothing. */
+function confirm_figures_button(array $u, array $s, string $currency, bool $today): string
+{
+    $me = $GLOBALS['kudixAccount']; if (!$today || $me['tenant_status'] === 'read_only' || (int) $u['id'] === (int) $me['id'] || call_over_match($s, $currency)[2] !== 'open' || !receives_cash((int) $u['till_branch'])) { return ''; } [$gf, $loan] = call_over_due($s); $sum = bcadd($gf, $loan, 4); $give = till_gives((int) $me['tenant_id'], (int) $u['cash_account_id'], $sum); $out = bcsub($sum, $give, 4);
+    return post_form('confirm', '<input type="hidden" name="row" value="' . (int) $u['id'] . '"><input type="hidden" name="amount" value="' . e($sum . '/' . $give) . '">', 'Confirm cash', 'Did you count ' . money($give, $currency) . ' in cash from ' . $u['full_name'] . '? GF ' . money($gf) . ', loan repayments ' . money($loan) . '.' . (bccomp($out, '0', 4) > 0 ? ' ' . money($out, $currency) . ' of it was already paid out of the till.' : '') . ' It then goes into the vault.', 'btn-sm btn-primary');
+}
+/** The figures of every cashier side by side. */
+function figures_table(array $people, array $sums, string $date, string $currency, bool $today): void
+{
+    $all = array_fill(0, 4, '0'); $num = static fn(string $v, bool $strong = false): string => '<td class="k-num">' . ($strong ? '<strong>' : '') . (bccomp($v, '0', 4) < 0 ? '-' : '') . e(money(ltrim($v, '-'))) . ($strong ? '</strong>' : '') . '</td>'; $rows = ''; $idle = [];
+    foreach ($people as $id => $u) {
+        $s = $sums[$id] ?? NO_ENTRIES; $m = call_over_match($s, $currency); $v = [(string) $s['gf'], (string) $s['loan'], (string) $s['total'], (string) $s['got']['amount']]; foreach ($v as $i => $n) { $all[$i] = bcadd($all[$i], $n, 4); } $link = '<a class="k-pickname" href="call_over.php?cashier=' . $id . '&amp;date=' . e($date) . '">' . e($u['full_name']) . ($id === (int) $GLOBALS['kudixAccount']['id'] ? ' (you)' : '') . '</a>';
+        if (!isset($sums[$id])) { $idle[] = $link; continue; }
+        $rows .= '<tr><td>' . $link . '<br><small>' . e($u['areas'] ?? $u['till'] ?? 'No area') . '</small></td>' . $num($v[0]) . $num($v[1]) . $num($v[2], true) . '<td class="k-wrap-cell">' . ($m[0] === '' ? '<span class="k-held">' : '<span class="k-status is-' . $m[0] . '">') . e($m[1]) . '</span>' . (bccomp((string) $s['total'], (string) $s['cash'], 4) !== 0 ? '<br><small>' . e(money(bcsub((string) $s['total'], (string) $s['cash'], 4))) . ' was not paid in cash</small>' : '') . '</td><td class="k-noprint">' . confirm_figures_button($u, $s, $currency, $today) . '</td></tr>';
+    }
+    if ($rows !== '') { echo '<div class="table-responsive"><table class="table"><thead><tr><th>Cashier</th><th class="k-num">' . (gf_only() ? 'GF' : 'Deposits') . ' (' . e($currency) . ')</th><th class="k-num">Loan repayments (' . e($currency) . ')</th><th class="k-num">Total (' . e($currency) . ')</th><th>Cash</th><th class="k-noprint"></th></tr></thead><tbody>' . $rows . '</tbody><tfoot><tr><th>All cashiers</th>' . str_replace(['<td', '</td>'], ['<th', '</th>'], implode('', array_map($num, array_slice($all, 0, 3)))) . '<th>' . e(money($all[3])) . ' confirmed</th><th class="k-noprint"></th></tr></tfoot></table></div>'; }
+    if ($idle !== []) { echo '<p class="k-quiet mb-0' . ($rows === '' ? '' : ' mt-2') . '">No entries on this day: ' . implode(', ', $idle) . '</p>'; }
+}
+/** The cashiers whose cash of a day is not confirmed: [name, what is missing]. */
+function figures_open(int $t, string $date, string $currency, ?int $user = null): array
+{
+    $r = []; foreach (call_over_sums($t, 'tenant', $date) as $id => $s) { if (($user === null || $user === $id) && call_over_match($s, $currency)[2] === 'open') { $r[] = [(string) q('SELECT full_name FROM users WHERE tenant_id = ? AND id = ?', [$t, $id])->fetchColumn(), money(bcadd(...[...call_over_due($s), 4]), $currency) . ' in cash is not confirmed yet']; } } return $r;
+}
+/** Whether this person receives the cash of cashiers in a branch: whoever moves cash, or approves it. */
+function receives_cash(int $branch): bool
+{
+    foreach (['cash.transfer', 'cash.approve'] as $k) { $s = $GLOBALS['kudixAccount']['permissions'][$k] ?? ''; if ($s === 'tenant' || ($s === 'branch' && in_array($branch, my_branches(), true))) { return true; } } return false;
+}
+/** The accountant counted the cash of a cashier. It must be what the cashier entered. The cash leaves the till and goes into the vault of the branch. $seen holds what stood on the screen of the accountant: the entries and the cash, with a stroke between them. */
+function confirm_figures(int $t, array $day, int $user, string $seen): string
+{
+    $me = $GLOBALS['kudixAccount']; $date = $day['business_date']; $cur = $day['currency']; $l = one("SELECT * FROM tellers WHERE tenant_id = ? AND user_id = ?", [$t, $user]); need($l !== null, 'This person has no till.'); need(receives_cash((int) $l['branch_id']), 'You do not receive cash in that branch.');
+    $v = one("SELECT id FROM cash_accounts WHERE tenant_id = ? AND branch_id = ? AND cash_type = 'vault' AND is_active = 1 ORDER BY id LIMIT 1", [$t, $l['branch_id']]); need($v !== null, 'This branch has no vault to put the cash in. Add one under Tills and vaults.'); $ids = [(int) $l['cash_account_id'], (int) $v['id']]; sort($ids); $c = []; foreach ($ids as $i) { $c[$i] = lock_cash($t, $i); } $till = $c[(int) $l['cash_account_id']]; $vault = $c[(int) $v['id']];
+    $s = call_over_sums($t, 'tenant', $date)[$user] ?? NO_ENTRIES; need(call_over_match($s, $cur)[2] === 'open', 'There is no cash to confirm for this cashier.'); [$gf, $loan] = call_over_due($s); $sum = bcadd($gf, $loan, 4); $give = till_gives($t, (int) $till['id'], $sum); need($seen === "$sum/$give", 'The entries changed while you were looking. The cash is now ' . money($give, $cur) . '. Check again.');
+    $own = second_person($day, $user, $sum, 'Someone else must confirm your cash.'); $ref = tenant_number($t, 'cash_banking', 'HI-'); $j = null; $note = bccomp($give, $sum, 4) === 0 ? null : money(bcsub($sum, $give, 4), $cur) . ' of it was already paid out of the till';
+    if (bccomp($give, '0', 4) > 0) {
+        $x = till_session($t, (int) $till['id']); need($x !== null, $till['name'] . ' is not open. Ask the cashier to open it.');
+        $j = post_journal($t, ['branch' => (int) $till['branch_id'], 'date' => $date, 'currency' => $cur, 'source' => 'cash', 'reference' => $ref, 'description' => $till['name'] . ' to ' . $vault['name'], 'maker' => $user], [[(int) $vault['branch_id'], (int) $vault['gl_account_id'], $give, null, 'cash_account', (int) $vault['id']], [(int) $till['branch_id'], (int) $till['gl_account_id'], '-' . $give, null, 'cash_account', (int) $till['id']]]);
+        $o = ['journal' => $j, 'date' => $date, 'type' => 'transfer', 'source' => 'cashier_banking', 'reference' => $ref, 'maker' => $user, 'approver' => (int) $me['id']]; move_cash($t, $till, $x, 'out', $give, $o); move_cash($t, $vault, null, 'in', $give, $o);
+    }
+    q("INSERT INTO cashier_bankings (tenant_id, branch_id, user_id, business_date, currency, amount, gf_amount, loan_amount, note, reference, cash_account_id, status, journal_entry_id, decided_by, decided_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?, 'received', ?,?, UTC_TIMESTAMP(), ?)", [$t, $till['branch_id'], $user, $date, $cur, $sum, $gf, $loan, $note, $ref, $till['id'], $j, $me['id'], $me['id']]);
+    audit('cash.figures_confirmed', 'success', ['branch_id' => $till['branch_id'], 'target_type' => 'cashier_banking', 'target_id' => $GLOBALS['db']->lastInsertId(), 'after' => ['reference' => $ref, 'cashier' => $user, 'amount' => $sum, 'gf' => $gf, 'loan' => $loan, 'cash_moved' => $give, 'journal' => $j, 'own_entry' => $own]]);
+    notify_user($t, $user, 'Your cash was confirmed', $me['full_name'] . ' received ' . money($give, $cur) . ' in cash from you, for entries of ' . money($sum, $cur) . '.', "call_over.php?cashier=$user&date=$date"); return $give;
+}
+// KUDIX:BLOCK CALLOVER END
+
 $me = require_login(); $scope = require_permission('periods.view'); $t = (int) $me['tenant_id'];
 
 /** What must be finished before the day can close: the sentence, what it is, its row and the details needed to finish it here. */
 function day_blockers(int $t): array
 {
     $r = [];
-    // A till closes only after its bank slips, so they come first.
-    foreach (q("SELECT x.id, x.user_id, x.business_date, x.amount, x.currency, x.bank_reference, u.full_name, b.name AS branch FROM cashier_bankings x JOIN users u ON u.tenant_id = x.tenant_id AND u.id = x.user_id JOIN branches b ON b.tenant_id = x.tenant_id AND b.id = x.branch_id WHERE x.tenant_id = ? AND x.status = 'waiting' ORDER BY x.id", [$t]) as $x) { $r[] = ['Bank slip ' . $x['bank_reference'] . ' of ' . money($x['amount'], $x['currency']) . ' from ' . $x['full_name'] . ' (' . $x['branch'] . ') has not been received.', 'slip', (int) $x['id'], $x]; }
+    // With the three roles, the cash of every cashier is confirmed before anything else. A till closes only after that.
+    $day = one('SELECT business_date, currency FROM tenant_settings WHERE tenant_id = ?', [$t]); if (gf_only()) { foreach (figures_open($t, $day['business_date'], $day['currency']) as [$name, $what]) { $r[] = ["$name: $what.", 'figures', 0, []]; } }
     foreach (q("SELECT s.id, s.branch_id, s.status, s.closed_by, l.user_id, c.name, c.balance, b.name AS branch FROM teller_sessions s JOIN tellers l ON l.tenant_id = s.tenant_id AND l.id = s.teller_id JOIN cash_accounts c ON c.tenant_id = l.tenant_id AND c.id = l.cash_account_id JOIN branches b ON b.tenant_id = s.tenant_id AND b.id = s.branch_id WHERE s.tenant_id = ? AND s.status <> 'closed' ORDER BY b.name, c.name", [$t]) as $s) { $r[] = [$s['name'] . ' (' . $s['branch'] . ') is ' . ($s['status'] === 'open' ? 'still open.' : 'waiting for a supervisor to review its count.'), $s['status'] === 'open' ? 'till' : 'review', (int) $s['id'], $s]; }
     foreach (q("SELECT x.id, x.reference, x.amount, x.currency, b.name AS branch FROM cash_transfers x JOIN branches b ON b.tenant_id = x.tenant_id AND b.id = x.branch_id WHERE x.tenant_id = ? AND x.status = 'initiated' AND x.transfer_type <> 'branch_transfer' ORDER BY x.id", [$t]) as $x) { $r[] = ['Cash transfer ' . $x['reference'] . ' of ' . money($x['amount'], $x['currency']) . ' (' . $x['branch'] . ') has not been received or cancelled.', 'transfer', (int) $x['id'], $x]; }
     foreach (q("SELECT x.id, x.reference, x.amount, x.currency, x.status, u.full_name, b.name AS branch FROM collector_remittances x JOIN users u ON u.tenant_id = x.tenant_id AND u.id = x.collector_user_id JOIN branches b ON b.tenant_id = x.tenant_id AND b.id = x.branch_id WHERE x.tenant_id = ? AND x.status IN ('initiated','pending_approval','approved') ORDER BY x.id", [$t]) as $x) { $r[] = ['Collector cash ' . $x['reference'] . ' of ' . money($x['amount'], $x['currency']) . ' from ' . $x['full_name'] . ' (' . $x['branch'] . ') ' . ($x['status'] === 'pending_approval' ? 'has a difference to review.' : 'has not been received or cancelled.'), 'handover', (int) $x['id'], $x]; }
@@ -2604,7 +3024,7 @@ function close_left_till(int $t, int $id, string $counted, string $why): string
     $x = one('SELECT s.branch_id, l.user_id, l.cash_account_id FROM teller_sessions s JOIN tellers l ON l.tenant_id = s.tenant_id AND l.id = s.teller_id WHERE s.tenant_id = ? AND s.id = ?', [$t, $id]); $reach = $me['permissions']['teller_sessions.approve'] ?? '';
     need($x !== null && ($reach === 'tenant' || ($reach === 'branch' && in_array((int) $x['branch_id'], my_branches(), true))), 'You cannot close a till of that branch.'); need((int) $x['user_id'] !== (int) $me['id'], 'Close your own till under My till.');
     $cash = lock_cash($t, (int) $x['cash_account_id']); $s = till_session($t, (int) $cash['id']); need($s !== null && (int) $s['id'] === $id, 'This till is no longer open.');
-    need(one("SELECT id FROM cash_transfers WHERE tenant_id = ? AND ? IN (from_cash_account_id, to_cash_account_id) AND status = 'initiated' LIMIT 1", [$t, $cash['id']]) === null, 'Cash is still on the way to or from this till. Receive or cancel it first.'); need(one("SELECT id FROM cashier_bankings WHERE tenant_id = ? AND cash_account_id = ? AND status = 'waiting' LIMIT 1", [$t, $cash['id']]) === null, 'A bank slip of this till has not been received. Receive or refuse it first.');
+    need(one("SELECT id FROM cash_transfers WHERE tenant_id = ? AND ? IN (from_cash_account_id, to_cash_account_id) AND status = 'initiated' LIMIT 1", [$t, $cash['id']]) === null, 'Cash is still on the way to or from this till. Receive or cancel it first.'); if (gf_only()) { $open = figures_open($t, $s['business_date'], $cur, (int) $x['user_id']); need($open === [], 'Confirm the cash of this cashier first. ' . ($open[0][1] ?? '') . '.'); }
     $n = parse_money($counted, (int) $day['currency_decimals']); need($n !== null, 'Count the cash in the till and enter the total.'); need($why !== '', 'Say why the cashier did not close the till.');
     $expected = bcsub(bcadd($s['opening_balance'], $s['total_in'], 4), $s['total_out'], 4); need(bccomp($expected, $cash['balance'], 4) === 0, 'The till\'s records do not agree. Contact KUDIX support before closing.'); $diff = bcsub($n, $expected, 4); $same = bccomp($diff, '0', 4) === 0;
     q('UPDATE teller_sessions SET expected_closing = ?, counted_closing = ?, difference = ?, status = ?, closed_by = ?, closed_at = ' . ($same ? 'UTC_TIMESTAMP()' : 'NULL') . ' WHERE tenant_id = ? AND id = ?', [$expected, $n, $diff, $same ? 'closed' : 'pending_close', $me['id'], $t, $id]);
@@ -2621,6 +3041,10 @@ function cancel_handover(int $t, int $id, string $why): string
     audit('remittance.cancelled', 'success', ['branch_id' => $x['branch_id'], 'target_type' => 'collector_remittance', 'target_id' => $id, 'reason' => $why, 'after' => ['reference' => $x['reference'], 'amount' => $x['amount'], 'difference' => $x['difference']]]); return $x['reference'] . ' was cancelled. The cash is still recorded with the collector.';
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && input('do', 20) === 'confirm') {
+    csrf_check(); if (!can('cash.transfer') && !can('cash.approve')) { kudix_stop(403, 'You do not have access', 'The accountant confirms the cash.'); } require_writable_tenant('savings'); $sum = '0'; $ok = attempt(function () use ($t, &$sum): void { $sum = confirm_figures($t, business_day($t), (int) input('row', 20), input('amount', 50)); });
+    if ($ok) { flash('success', 'Confirmed. ' . money($sum) . ' is now in the vault.'); } redirect('day_close.php');
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($do = input('do', 20), ['close_till', 'cancel_handover'], true)) {
     csrf_check(); require_permission($do === 'close_till' ? 'teller_sessions.approve' : 'periods.close'); require_writable_tenant(); $said = '';
     $ok = attempt(function () use ($do, $t, &$said): void { $row = (int) input('row', 20); $why = input('reason', 500); $said = $do === 'close_till' ? close_left_till($t, $row, input('counted', 20), $why) : cancel_handover($t, $row, $why); });
@@ -2661,7 +3085,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($ok) { flash('success', 'Day closed. The business date is now ' . show_date($report['next']) . '.'); foreach ($report['checks'] as $c) { if (!$c['agrees']) { flash('danger', $c['name'] . ' do not agree with the ledger. Tell your accountant today.'); } } } redirect('day_close.php');
 }
 $set = one('SELECT * FROM tenant_settings WHERE tenant_id = ?', [$t]); $today = $set['business_date']; $calendar = (new DateTimeImmutable('now', new DateTimeZone($set['timezone'])))->format('Y-m-d'); $cur = $set['currency']; $stop = day_blockers($t); $checks = $scope === 'tenant' ? day_checks($t) : []; $may = ($me['permissions']['periods.close'] ?? '') === 'tenant' && $me['tenant_status'] !== 'read_only';
-$tomorrow = (new DateTimeImmutable($today))->modify('+1 day')->format('Y-m-d'); $runs = q("SELECT * FROM job_runs WHERE tenant_id = ? AND job_name = 'day_close' ORDER BY id DESC LIMIT 15", [$t])->fetchAll(); $month = (new DateTimeImmutable($today))->format('Y-m-t') === $today;
+$tomorrow = (new DateTimeImmutable($today))->modify('+1 day')->format('Y-m-d'); $runs = q("SELECT * FROM job_runs WHERE tenant_id = ? AND job_name = 'day_close' ORDER BY id DESC LIMIT 5", [$t])->fetchAll(); $month = (new DateTimeImmutable($today))->format('Y-m-t') === $today;
 $words = ['accounts_earning' => 'Accounts earning interest', 'interest_paid' => 'Interest payments', 'fees_taken' => 'Monthly fees taken', 'fees_not_covered' => 'Accounts that could not cover the monthly fee', 'accounts_now_dormant' => 'Accounts that became dormant', 'kyc_expired' => 'Customers whose ID expired', 'requests_expired' => 'Unused requests that expired', 'missed_contributions' => 'Missed savings contributions', 'missed_susu' => 'Missed susu contributions', 'collectors_holding' => 'Collectors still holding cash', 'loans_earning' => 'Loans earning interest', 'deposits_earning' => 'Fixed deposits earning interest', 'deposits_matured' => 'Fixed deposits that matured', 'expenses_prepared' => 'Repeating expenses prepared', 'loan_penalties' => 'Loan penalties added', 'loans_overdue' => 'Overdue loans', 'agents_owing' => 'Agents who owe money', 'cash_between_branches' => 'Cash still on the way between branches']; $holding = q("SELECT u.full_name, c.balance, b.name AS branch FROM cash_accounts c JOIN users u ON u.tenant_id = c.tenant_id AND u.id = c.custodian_user_id JOIN branches b ON b.tenant_id = c.tenant_id AND b.id = c.branch_id WHERE c.tenant_id = ? AND c.cash_type = 'collector' AND c.balance > 0 ORDER BY c.balance DESC", [$t])->fetchAll();
 $live = $me['tenant_status'] !== 'read_only';
 /** What the person can do here about one unfinished item. */
@@ -2670,16 +3094,18 @@ $finish = static function (array $x) use ($me, $live, $may, $cur): string {
     if ($what === 'till' && (int) $d['user_id'] === (int) $me['id']) { return '<a class="btn btn-sm btn-primary" href="till.php">Close my till</a>'; }
     if ($what === 'till' && $live && ($reach === 'tenant' || ($reach === 'branch' && in_array((int) $d['branch_id'], my_branches(), true)))) { return '<details><summary>Close this till</summary><p class="mt-2 mb-2">The records show ' . e(money($d['balance'], $cur)) . '. Count the cash before you close.</p>' . post_form('close_till', $row . '<div class="k-grid">' . field('counted', "Cash counted in $cur", '', 'text', ['required' => true, 'inputmode' => 'decimal', 'maxlength' => 20, 'autocomplete' => 'off', 'suffix' => 't' . $id]) . $why('Why the cashier did not close it') . '</div>', 'Close till', '', 'btn-sm btn-primary') . '</details>'; }
     if ($what === 'handover' && $may) { return '<details><summary>Cancel this handover</summary><p class="mt-2 mb-2">Cancel it only if nobody received the cash. The amount stays recorded with the collector.</p>' . post_form('cancel_handover', $row . '<div class="k-narrow">' . $why('Reason') . '</div>', 'Cancel handover', '', 'btn-sm btn-primary') . '</details>'; }
-    if ($what === 'slip') { return can('deposit_checks.view') ? '<a class="btn btn-sm btn-primary" href="call_over.php?cashier=' . $d['user_id'] . '&amp;date=' . $d['business_date'] . '#bank">Open the slip</a>' : ''; }
+    if ($what === 'figures') { return ''; }
     if ($what === 'review' || $what === 'transfer') { return '<a class="btn btn-sm btn-outline-secondary" href="cash.php">Open Tills and vaults</a>'; } return '';
 };
 page_start('Day close', 'The business date is ' . show_date($today) . ($today === $calendar ? ', which is today.' : '. Today is ' . show_date($calendar) . '.'));
+$sums = gf_only() && can('deposit_checks.view') ? call_over_sums($t, $me['permissions']['deposit_checks.view'], $today) : null; $people = $sums === null ? [] : call_over_people($t, $me['permissions']['deposit_checks.view'], $sums);
 ?>
-<?php if ($stop !== []): ?><section class="k-panel k-panel-note"><h2>Finish these first: <?= count($stop) ?></h2><ul class="k-todo mb-0"><?php foreach ($stop as $x): ?><li><span><?= e($x[0]) ?></span><?= $finish($x) ?></li><?php endforeach; ?></ul></section><?php endif; ?>
-<section class="k-panel"><h2>Close <?= e(show_date($today)) ?></h2><p><?= $stop === [] ? 'All tills are closed. ' : '' ?>Closing the day works out interest<?= $month ? ', pays monthly interest and fees' : '' ?>, marks dormant accounts and moves to the next date. It cannot be undone.</p>
-<?php if ($may): ?><form method="post" data-confirm="Close <?= e(show_date($today)) ?>? Nothing more can be posted on that date." data-confirm-label="Close day"><?= csrf_field() ?><input type="hidden" name="today" value="<?= e($today) ?>"><div class="k-narrow"><?= field('next', 'Next business date', max($tomorrow, $calendar), 'date', ['required' => true, 'min' => $tomorrow], 'Skip weekends and holidays when you are closed. Interest is still worked out for each day.') ?></div><button class="btn btn-primary"<?= $stop === [] ? '' : ' disabled aria-describedby="whyNot"' ?>>Close day</button><?php if ($stop !== []): ?><p class="mt-2 mb-0" id="whyNot">You can press this when the list above is empty.</p><?php endif; ?></form><?php else: ?><p class="mb-0">Someone who may close periods for the whole institution does this.</p><?php endif; ?></section>
+<?php if ($people !== []): ?><section class="k-panel" id="figures"><div class="k-panel-head"><h2>1. Cash of every cashier</h2><a class="btn btn-sm btn-outline-secondary" href="call_over.php">Call over</a></div><?php figures_table($people, $sums, $today, $cur, true); ?></section><?php endif; ?>
+<?php $rest = $people === [] ? $stop : array_values(array_filter($stop, static fn($x) => $x[1] !== 'figures')); if ($rest !== []): ?><section class="k-panel k-panel-note"><h2><?= $people === [] ? '' : '2. ' ?>Finish these first</h2><ul class="k-todo mb-0"><?php foreach ($rest as $x): ?><li><span><?= e($x[0]) ?></span><?= $finish($x) ?></li><?php endforeach; ?></ul></section><?php endif; ?>
+<section class="k-panel"><h2><?= $people === [] ? '' : ($rest === [] ? '2. ' : '3. ') ?>Close <?= e(show_date($today)) ?></h2><p>This moves to the next date<?= $month ? ', pays monthly interest and fees' : '' ?> and cannot be undone.</p>
+<?php if ($may): ?><form method="post" data-confirm="Close <?= e(show_date($today)) ?>? Nothing more can be posted on that date." data-confirm-label="Close day"><?= csrf_field() ?><input type="hidden" name="today" value="<?= e($today) ?>"><div class="k-narrow"><?= field('next', 'Next business date', max($tomorrow, $calendar), 'date', ['required' => true, 'min' => $tomorrow], 'Skip days when you are closed') ?></div><button class="btn btn-primary"<?= $stop === [] ? '' : ' disabled aria-describedby="whyNot"' ?>>Close day</button><?php if ($stop !== []): ?><p class="mt-2 mb-0" id="whyNot"><?= $rest === [] ? 'Confirm the cash of every cashier first.' : 'Finish the list above first.' ?></p><?php endif; ?></form><?php else: ?><p class="mb-0">Someone who may close periods for the whole institution does this.</p><?php endif; ?></section>
 <?php if ($holding !== []): ?><section class="k-panel k-panel-note"><h2>Cash still with collectors</h2><p>The day can close, but this cash stays with the collector overnight.</p><ul class="mb-0"><?php foreach ($holding as $h): ?><li><?= e($h['full_name'] . ', ' . $h['branch'] . ': ' . money($h['balance'], $cur)) ?></li><?php endforeach; ?></ul></section><?php endif; ?>
-<?php if ($checks !== []): ?><section class="k-panel"><h2>Records and ledger</h2><div class="table-responsive"><table class="table"><thead><tr><th>Check</th><th class="k-num">Records (<?= e($cur) ?>)</th><th class="k-num">Ledger (<?= e($cur) ?>)</th><th>Result</th></tr></thead><tbody><?php foreach ($checks as [$n, $a, $b]): $same = bccomp($a, $b, 4) === 0; ?><tr><td><?= e($n) ?></td><td class="k-num"><?= e(money($a)) ?></td><td class="k-num"><?= e(money($b)) ?></td><td><span class="k-status <?= $same ? 'is-good' : 'is-bad' ?>"><?= $same ? 'Agree' : 'Differ by ' . e(money(bcsub($a, $b, 4))) ?></span></td></tr><?php endforeach; ?></tbody></table></div></section><?php endif; ?>
+<?php if ($checks !== []): $wrong = array_filter($checks, static fn($x) => bccomp($x[1], $x[2], 4) !== 0); $checks = array_filter($checks, static fn($x) => bccomp($x[1], '0', 4) !== 0 || bccomp($x[2], '0', 4) !== 0); ?><section class="k-panel"><details<?= $wrong === [] ? '' : ' open' ?>><summary><?= $wrong === [] ? 'Records and ledger agree' : 'Records and ledger differ' ?></summary><div class="table-responsive"><table class="table"><thead><tr><th>Check</th><th class="k-num">Records (<?= e($cur) ?>)</th><th class="k-num">Ledger (<?= e($cur) ?>)</th><th>Result</th></tr></thead><tbody><?php foreach ($checks as [$n, $a, $b]): $same = bccomp($a, $b, 4) === 0; ?><tr><td><?= e($n) ?></td><td class="k-num"><?= e(money($a)) ?></td><td class="k-num"><?= e(money($b)) ?></td><td><span class="k-status <?= $same ? 'is-good' : 'is-bad' ?>"><?= $same ? 'Agree' : 'Differ by ' . e(money(bcsub($a, $b, 4))) ?></span></td></tr><?php endforeach; ?></tbody></table></div></details></section><?php endif; ?>
 <section class="k-panel"><h2>Earlier days</h2><?php if ($runs === []): ?><p class="k-empty">No day has been closed yet.</p><?php endif; foreach ($runs as $r): $x = json_decode((string) $r['message'], true) ?: []; ?><details class="mb-3"><summary><?= e(show_date($r['business_date'])) ?>, closed by <?= e($x['closed_by'] ?? '-') ?> at <?= e(local_time($r['finished_at'])) ?></summary><dl class="k-facts"><?php foreach ($words as $k => $l): if (isset($x[$k])): ?><dt><?= e($l) ?></dt><dd><?= number_format((int) $x[$k]) ?></dd><?php endif; endforeach; ?><?php foreach ($x['checks'] ?? [] as $c): ?><dt><?= e($c['name']) ?></dt><dd><?= $c['agrees'] ? 'Agreed with the ledger at ' . e(money($c['records'], $cur)) : 'Did not agree: records ' . e(money($c['records'], $cur)) . ', ledger ' . e(money($c['ledger'], $cur)) ?></dd><?php endforeach; ?></dl></details><?php endforeach; ?></section>
 <?php
 page_end();

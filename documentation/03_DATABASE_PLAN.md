@@ -1,6 +1,6 @@
 # KUDIX: Database Design Plan
 
-Status: **implemented** in `database/database.sql`, now at schema version 1.3.2. The SQL file is the authority if the two differ.
+Status: **implemented** in `database/database.sql`, now at schema version 1.3.5. The SQL file is the authority if the two differ.
 
 ## 1. Conventions
 
@@ -258,6 +258,25 @@ The mail server and the switches for institution emails are rows in `platform_se
 | Change | Reason |
 |---|---|
 | `cashier_bankings`: number, till, bank account, slip file, status, journal, who decided and when | The accountant receives the slip; then the cash leaves the till. A row can go once from waiting to received, refused or cancelled; nothing else changes and no row is removed |
+
+### Changed in version 1.3.3 (bank slip before the receipts)
+| Change | Reason |
+|---|---|
+| `cashier_bankings.gf_amount`, `loan_amount` | What the slip contains, to compare with the entries. Together they are the amount |
+
+### Changed in version 1.3.4 (shared duties, customer balances)
+| Change | Reason |
+|---|---|
+| Table `balance_checks` | The GF and loan balance on a customer's card beside those in the system, with the result. Rows cannot be changed or removed |
+| More permissions for the roles General Manager and Accountant | Both make loan applications and reverse wrong entries; the accountant also adds customers and approves loans |
+| Approval stages of the General Manager are open to everyone who may approve loans | So that the accountant can approve too |
+
+### Changed in version 1.3.5 (cash only, agents of areas, KYC by anyone)
+| Change | Reason |
+|---|---|
+| `areas.agent_user_id` | A second person who may receive the cash of customers in the area |
+| `cashier_bankings` now records cash handed in | No column changed. Rows are written once, as received, with the journal from till to vault. Bank account and slip stay empty; older rows keep theirs |
+| `kyc.review` for the roles Accountant and Cashier | KYC is approved on the page where the documents are added |
 
 ## 4. Key constraints
 

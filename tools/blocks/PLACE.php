@@ -19,7 +19,7 @@ function place_by_code(string $code, bool $count = true): ?array
 /** Keeps the institution on this device for the next visit. The browser gets only a signed number. */
 function remember_place(int $tenantId): void
 {
-    setcookie('KUDIX_PLACE', $tenantId . '.' . keyed_hash('place:' . KUDIX_PORTAL . ':' . $tenantId), ['expires' => time() + 180 * 86400, 'path' => rtrim(dirname($_SERVER['SCRIPT_NAME']), '/\\') . '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
+    setcookie('KUDIX_PLACE', $tenantId . '.' . keyed_hash('place:' . KUDIX_PORTAL . ':' . $tenantId), ['expires' => time() + 180 * 86400, 'path' => slot_path($GLOBALS['kudixSlotNow'] ?? KUDIX_SLOT), 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
 }
 /** The institution that was last used on this device. */
 function remembered_place(): ?array

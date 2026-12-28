@@ -17,15 +17,39 @@ function pick_customer(int $t, string $scope, string $page, string $find, ?calla
     else { echo '<h3 class="h6 mt-3">' . ($find === '' ? 'Newest customers' : (count($rows) === 20 ? 'First 20 matches' : 'Matches')) . '</h3><div class="table-responsive"><table class="table"><thead><tr><th>Customer</th><th>Phone</th><th>Branch</th><th>KYC</th>' . ($head !== '' ? '<th>' . e($head) . '</th>' : '') . '<th></th></tr></thead><tbody>'; foreach ($rows as $r) { [$cell, $instead] = $extra[(int) $r['id']] ?? ['', null]; echo '<tr><td>' . who($r['id'], $r['display_name'], $r['customer_number'], "$page?customer=" . $r['id']) . '</td><td>' . e($r['phone'] ?? '-') . '</td><td>' . e($r['branch']) . '</td><td>' . badge($r['kyc_status']) . '</td>' . ($head !== '' ? "<td>$cell</td>" : '') . '<td>' . ($instead ?? '<a class="btn btn-sm btn-primary" href="' . "$page?customer=" . (int) $r['id'] . '">Choose<span class="visually-hidden"> ' . e($r['display_name']) . '</span></a>') . '</td></tr>'; } echo '</tbody></table></div>'; }
     echo '</section>';
 }
+/** The customer that a phone number, customer number or account number points at, when there is exactly one. Names are chosen from the list. */
+function customer_by(int $t, string $scope, string $text): ?int
+{
+    if ($text === '') { return null; } $digits = preg_replace('/\D/', '', $text); $long = strlen($digits) >= 10; $phone = parse_phone($text) ?? $text; [$w, $p] = customer_filter($scope);
+    $r = q("SELECT c.id FROM customers c WHERE c.tenant_id = ? AND c.status IN ('active','pending') AND $w AND (c.customer_number = ? OR c.phone = ? OR c.alt_phone = ?" . ($long ? ' OR c.loan_account_number = ? OR c.id IN (SELECT z.customer_id FROM savings_accounts z WHERE z.tenant_id = c.tenant_id AND z.account_number = ?)' : '') . ') LIMIT 2', [$t, ...$p, strtoupper($text), $phone, $phone, ...($long ? [$digits, $digits] : [])])->fetchAll();
+    return count($r) === 1 ? (int) $r[0]['id'] : null;
+}
+/** The area and the officer in charge of a customer, for a list of facts. */
+function officer_facts(int $t, int $customer): string
+{
+    $x = one('SELECT a.name AS area, u.full_name AS officer FROM customers c LEFT JOIN areas a ON a.tenant_id = c.tenant_id AND a.id = c.area_id LEFT JOIN users u ON u.tenant_id = c.tenant_id AND u.id = c.assigned_officer_id WHERE c.tenant_id = ? AND c.id = ?', [$t, $customer]) ?? [];
+    return '<dt>Area</dt><dd>' . e($x['area'] ?? 'None') . '</dd><dt>Officer in charge</dt><dd>' . e($x['officer'] ?? 'None') . '</dd>';
+}
 /** Branches where the person may start new business. */
 function working_branches(int $t, string $scope): array { [$w, $p] = branch_filter($scope === 'own' ? 'branch' : $scope, 'id'); return array_column(q("SELECT id, name FROM branches WHERE tenant_id = ? AND status = 'active' AND $w ORDER BY is_head_office DESC, name", [$t, ...$p])->fetchAll(), 'name', 'id'); }
 function staff_in(int $t, int $branch): array { return array_column(q("SELECT u.id, u.full_name FROM users u JOIN user_branches b ON b.tenant_id = u.tenant_id AND b.user_id = u.id AND b.branch_id = ? WHERE u.tenant_id = ? AND u.status = 'active' ORDER BY u.full_name", [$branch, $t])->fetchAll(), 'full_name', 'id'); }
 
-/** Staff who take loan applications and may work in this branch: the cashiers. */
+/** Staff who take loan applications, do not approve them, and may work in this branch: the cashiers. */
 function officers(int $t, ?int $branch = null): array
 {
     return array_column(q("SELECT DISTINCT u.id, u.full_name FROM users u JOIN user_roles ur ON ur.tenant_id = u.tenant_id AND ur.user_id = u.id AND (ur.valid_from IS NULL OR ur.valid_from <= UTC_DATE()) AND (ur.valid_to IS NULL OR ur.valid_to >= UTC_DATE()) JOIN roles r ON r.tenant_id = ur.tenant_id AND r.id = ur.role_id AND r.is_active = 1 JOIN role_permissions x ON x.tenant_id = r.tenant_id AND x.role_id = r.id JOIN permissions p ON p.id = x.permission_id AND p.code = 'loan_applications.create'
-        WHERE u.tenant_id = ? AND u.status IN ('active','invited','locked') AND (? IS NULL OR ur.data_scope = 'tenant' OR EXISTS (SELECT 1 FROM user_branches b WHERE b.tenant_id = u.tenant_id AND b.user_id = u.id AND b.branch_id = ?)) ORDER BY u.full_name", [$t, $branch, $branch])->fetchAll(), 'full_name', 'id');
+        WHERE u.tenant_id = ? AND u.status IN ('active','invited','locked') AND NOT EXISTS (SELECT 1 FROM user_roles z JOIN roles o ON o.tenant_id = z.tenant_id AND o.id = z.role_id AND o.is_active = 1 JOIN role_permissions y ON y.tenant_id = z.tenant_id AND y.role_id = z.role_id JOIN permissions v ON v.id = y.permission_id AND v.code = 'loan_applications.approve' WHERE z.tenant_id = u.tenant_id AND z.user_id = u.id) AND (? IS NULL OR ur.data_scope = 'tenant' OR EXISTS (SELECT 1 FROM user_branches b WHERE b.tenant_id = u.tenant_id AND b.user_id = u.id AND b.branch_id = ?)) ORDER BY u.full_name", [$t, $branch, $branch])->fetchAll(), 'full_name', 'id');
+}
+/** The people who receive cash from a customer: the cashier and the agent of the area, and the officer in charge. Empty means that any cashier may. */
+function receivers(int $t, int $customer): array
+{
+    return array_column(q("SELECT u.id, u.full_name FROM customers c LEFT JOIN areas a ON a.tenant_id = c.tenant_id AND a.id = c.area_id JOIN users u ON u.tenant_id = c.tenant_id AND u.id IN (a.cashier_user_id, a.agent_user_id, c.assigned_officer_id) AND u.status = 'active' WHERE c.tenant_id = ? AND c.id = ? ORDER BY u.id = a.cashier_user_id DESC, u.full_name", [$t, $customer])->fetchAll(), 'full_name', 'id');
+}
+/** Says who receives money from this customer when the signed-in person does not, or null when they do. */
+function not_receiver(int $t, int $customer): ?string
+{
+    if (!gf_only()) { return null; } $r = receivers($t, $customer); if ($r === [] || isset($r[(int) $GLOBALS['kudixAccount']['id']])) { return null; }
+    $area = q('SELECT a.name FROM customers c JOIN areas a ON a.tenant_id = c.tenant_id AND a.id = c.area_id WHERE c.tenant_id = ? AND c.id = ?', [$t, $customer])->fetchColumn(); return ($area === false ? 'This customer' : 'This customer is in ' . $area . ' and') . ' pays to ' . implode(' or ', $r) . '.';
 }
 /** Areas in use, with their branch and cashier. */
 function areas(int $t): array { return array_column(q("SELECT a.*, b.name AS branch, u.full_name AS cashier FROM areas a JOIN branches b ON b.tenant_id = a.tenant_id AND b.id = a.branch_id AND b.status = 'active' LEFT JOIN users u ON u.tenant_id = a.tenant_id AND u.id = a.cashier_user_id AND u.status IN ('active','invited','locked') WHERE a.tenant_id = ? AND a.is_active = 1 ORDER BY a.name", [$t])->fetchAll(), null, 'id'); }
@@ -104,20 +128,21 @@ function address_values(?array $from = null): ?array
 }
 function customer_inputs(string $type, array $v): string
 {
-    $f = static fn(string $k, string $l, int $max = 100, string $kind = 'text', array $x = [], string $help = '') => field($k, $l, $v[$k] ?? '', $kind, ($kind === 'date' ? [] : ['maxlength' => $max]) + $x, $help); $o = '';
+    $f = static fn(string $k, string $l, int $max = 100, string $kind = 'text', array $x = [], string $help = '') => field($k, $l, $v[$k] ?? '', $kind, ($kind === 'date' ? [] : ['maxlength' => $max]) + $x, $help); $o = $extra = '';
     if ($type === 'individual') {
-        $o .= '<h2>Person</h2><div class="k-grid">' . $f('title', 'Title (optional)', 20) . $f('first_name', 'First name', 80, 'text', ['required' => true]) . $f('middle_name', 'Middle names (optional)', 80) . $f('last_name', 'Last name', 80, 'text', ['required' => true]) . $f('date_of_birth', 'Date of birth', 10, 'date') . choice('gender', 'Gender (optional)', ['' => 'Not given', 'female' => 'Female', 'male' => 'Male', 'other' => 'Other'], $v['gender'] ?? '') . choice('marital_status', 'Marital status (optional)', ['' => 'Not given', 'single' => 'Single', 'married' => 'Married', 'divorced' => 'Divorced', 'widowed' => 'Widowed'], $v['marital_status'] ?? '') . $f('nationality', 'Nationality (optional)', 60) . '</div>'
-            . '<h2>Identification</h2><div class="k-grid">' . choice('id_type', 'ID type', ['' => 'Not given yet'] + ID_TYPES, $v['id_type'] ?? '') . $f('id_number', 'ID number', 60, 'text', [], 'Ghana Card: GHA-123456789-0') . $f('id_issued_on', 'Issued on (optional)', 10, 'date') . $f('id_expires_on', 'Expires on (optional)', 10, 'date') . '</div>'
-            . '<h2>Work</h2><div class="k-grid">' . $f('occupation', 'Occupation (optional)') . $f('employer', 'Employer or business (optional)', 150) . field('monthly_income', 'Monthly income (optional)', isset($v['monthly_income']) && is_numeric($v['monthly_income']) ? money($v['monthly_income']) : ($v['monthly_income'] ?? ''), 'text', ['inputmode' => 'decimal', 'maxlength' => 20]) . '</div>';
+        $o .= '<h2>Person</h2><div class="k-grid">' . $f('first_name', 'First name', 80, 'text', ['required' => true]) . $f('last_name', 'Last name', 80, 'text', ['required' => true]) . $f('date_of_birth', 'Date of birth', 10, 'date') . choice('gender', 'Gender (optional)', ['' => 'Not given', 'female' => 'Female', 'male' => 'Male', 'other' => 'Other'], $v['gender'] ?? '') . '</div>'
+            . '<h2>Identification</h2><div class="k-grid">' . choice('id_type', 'ID type', ['' => 'Not given yet'] + ID_TYPES, $v['id_type'] ?? '') . $f('id_number', 'ID number', 60, 'text', [], 'Ghana Card: GHA-123456789-0') . '</div>';
+        $extra = '<div class="k-grid">' . $f('title', 'Title', 20) . $f('middle_name', 'Middle names', 80) . choice('marital_status', 'Marital status', ['' => 'Not given', 'single' => 'Single', 'married' => 'Married', 'divorced' => 'Divorced', 'widowed' => 'Widowed'], $v['marital_status'] ?? '') . $f('nationality', 'Nationality', 60) . $f('id_issued_on', 'ID issued on', 10, 'date') . $f('id_expires_on', 'ID expires on', 10, 'date') . $f('occupation', 'Occupation') . $f('employer', 'Employer or business', 150) . field('monthly_income', 'Monthly income', isset($v['monthly_income']) && is_numeric($v['monthly_income']) ? money($v['monthly_income']) : ($v['monthly_income'] ?? ''), 'text', ['inputmode' => 'decimal', 'maxlength' => 20]) . '</div>';
     } elseif ($type === 'corporate') {
         $o .= '<h2>Organisation</h2><div class="k-grid">' . $f('registered_name', 'Registered name', 190, 'text', ['required' => true]) . $f('registration_number', 'Registration number', 60) . $f('tax_number', 'Tax number (optional)', 60) . $f('business_type', 'Type of organisation (optional)', 80) . $f('industry', 'Industry (optional)', 80) . $f('registered_on', 'Registered on (optional)', 10, 'date') . $f('contact_person', 'Contact person', 150) . $f('contact_phone', 'Contact person\'s phone', 25, 'tel') . '</div>';
     } else { $o .= '<h2>' . CUSTOMER_TYPES[$type] . ' customer</h2><div class="k-grid">' . $f('display_name', $type === 'joint' ? 'Name for this joint customer' : 'Group name', 190, 'text', ['required' => true], 'Register each member as an individual first. You add them on the next page.') . '</div>'; }
-    return $o . '<h2>Contact</h2><div class="k-grid">' . $f('phone', 'Phone', 25, 'tel', ['required' => true]) . $f('alt_phone', 'Second phone (optional)', 25, 'tel') . $f('email', 'Email address (optional)', 190, 'email') . $f('classification', 'Classification (optional)', 60, 'text', [], 'Your own grouping, such as Trader or Salaried') . '</div>';
+    // What is not needed stays folded away.
+    return $o . '<h2>Contact</h2><div class="k-grid">' . $f('phone', 'Phone', 25, 'tel', ['required' => true]) . $f('alt_phone', 'Second phone (optional)', 25, 'tel') . '</div><details class="k-extra mb-3"><summary>More details (optional)</summary><div class="mt-3">' . $extra . '<div class="k-grid">' . $f('email', 'Email address', 190, 'email') . $f('classification', 'Classification', 60, 'text', [], 'Your own grouping, such as Trader or Salaried') . '</div></div></details>';
 }
 function address_inputs(array $v, bool $need = false): string
 {
-    $o = ''; foreach (['line1' => ['Street or area', 255], 'landmark' => ['Nearest landmark (optional)', 255], 'city' => ['City or town (optional)', 80], 'district' => ['District (optional)', 80], 'region' => ['Region (optional)', 80], 'ghanapost_gps' => ['GhanaPost GPS (optional)', 20]] as $k => [$l, $max]) { $o .= field($k, $l, $v[$k] ?? '', 'text', ['maxlength' => $max, 'required' => $need && $k === 'line1']); }
-    return '<div class="k-grid">' . $o . '</div>';
+    $o = $more = ''; foreach (['line1' => ['Street or area', 255], 'city' => ['City or town (optional)', 80], 'ghanapost_gps' => ['GhanaPost GPS (optional)', 20], 'landmark' => ['Nearest landmark', 255], 'district' => ['District', 80], 'region' => ['Region', 80]] as $k => [$l, $max]) { $x = field($k, $l, $v[$k] ?? '', 'text', ['maxlength' => $max, 'required' => $need && $k === 'line1']); if (in_array($k, ['landmark', 'district', 'region'], true)) { $more .= $x; } else { $o .= $x; } }
+    return '<div class="k-grid">' . $o . '</div><details class="k-extra mb-2"><summary>Landmark, district and region (optional)</summary><div class="k-grid mt-3">' . $more . '</div></details>';
 }
 /** Customers who look like the same person or organisation. The match is by ID, phone, or name with date of birth. */
 function possible_duplicates(int $t, array $main, ?array $about, int $except = 0): array

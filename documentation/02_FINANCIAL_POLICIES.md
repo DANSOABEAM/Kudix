@@ -120,13 +120,14 @@ Each product also sets day-count basis, repayment frequency, grace type and trea
 
 | Action | Rule |
 |---|---|
-| New account, KYC review, closing, charge, reversal | Always a second person |
+| New account, closing, charge, reversal | Always a second person |
+| KYC review | Anyone with the right to it, also the person who added the documents (owner, 2026-12-28) |
 | Deposit, withdrawal or transfer above the limit | Second person; the teller then completes a deposit or withdrawal at the counter |
 | Vault cash to or from the bank, or opening cash | Second person |
 | Till difference | A supervisor other than the teller, with an explanation |
 | Freeze, hold, signatories, target | One person, with a reason; the audit log records it. No standard role has these permissions |
 
-With limited self-approval switched on, a person may approve their own request up to the set amount. Account openings and KYC reviews are excluded, and each use is counted in Settings.
+With limited self-approval switched on, a person may approve their own request up to the set amount. Account openings are excluded, and each use is counted in Settings.
 
 **Tills**
 
@@ -382,15 +383,23 @@ With limited self-approval switched on, a person may approve their own request u
 - When an application is sent, that amount is held in the GF. It is let go when the application is refused or withdrawn, or when the loan is repaid. Held GF cannot be withdrawn.
 - Paying a loan from the GF, and paying GF back to a customer, always need approval.
 - A loan application needs a guarantor with a picture and an ID, when the product asks for guarantors.
-- Loans are approved by the General Manager after the cashier's application. Nobody approves an application they made, and the approver never pays out the loan.
+- Set by the owner on 2026-12-28: the General Manager, the accountant and the cashiers all add and edit customers and make loan applications. The General Manager **or** the accountant approves a loan; one approval is enough. Nobody approves an application they made or assessed, and the approver never pays out the loan.
+- The accountant also decides requests about loans, such as a large repayment or the reversal of a payout, but never their own request. Requests about GF stay with the General Manager.
 - An area has one cashier. Choosing the area of a customer chooses the cashier; it can be changed by hand.
 - A deposit check is a record on its own. It changes no posted entry and cannot be edited; a later check adds a new record.
 - Set by the owner on 2026-12-28: a cashier may reverse their own cash GF deposits and loan repayments **without approval**, on the business day they were entered and while their till is open. A reason is required. The reversal is an opposite entry through the same till; nothing is deleted. It is written to the audit log, the customer is told, and the General Manager and the accountant get a notice.
-- Every other reversal needs approval as before: an earlier day, another person's entry, a closed till, money paid through the bank or from the GF. A GF deposit cannot be reversed while it is held as guarantee for a loan, and a later repayment of a loan is reversed before an earlier one.
+- Set by the owner on 2026-12-28: the General Manager and the accountant may reverse the GF deposits and loan repayments of any cashier, on the business day they were entered, without a second approval. A cash entry goes back through the cashier's own till, which must be open. The cashier and the other approvers get a notice, and the audit log names who did it.
+- Every other reversal needs approval as before: an earlier day, a cashier reversing another cashier's entry, or money paid from the GF. A GF deposit cannot be reversed while it is held as guarantee for a loan, and a later repayment of a loan is reversed before an earlier one.
 - An entry reversed on a later day still counts on its own day in the call over report, and is taken off on the day of the reversal.
-- Set by the owner on 2026-12-28: the cashier takes the cash to the bank and gives the slip to the accountant. Entering the slip posts nothing. When the accountant receives it, KUDIX debits the bank account and credits the till, on the business date of that moment. Until then the cash counts as in the till, and neither the till nor the day can close.
-- Whoever may move or approve cash receives slips, but nobody their own, except within the institution's limit for approving own work. A refused or cancelled slip posts nothing. A record cannot be edited or deleted.
-- The report compares the slips of a day, waiting and received, with the cash entered on that day. Refused and cancelled ones do not count.
+- A customer's balance is compared with the customer's card on **Balance check**. The comparison is a record on its own and changes no balance. A difference is corrected by entering the missing receipt or reversing the wrong entry. There is no entry that simply sets a balance; the owner would have to decide who may do that and which ledger account carries the difference.
+- Set by the owner on 2026-12-28, in place of the bank slips of the same day: **loan repayments and GF deposits are received in cash only**. The server refuses every other method. Paying a loan from the customer's own GF stays, because no money is received; it always needs approval.
+- The cash is received by the **cashier of the customer's area**, by the **agent of that area**, or by the officer in charge of the customer. The agent is a second person with a cashier account, chosen by the General Manager for each area. If nobody is set for a customer, any cashier may receive it. This holds in institutions with the three roles.
+- At the end of the day the cashier hands the cash in. The accountant or the General Manager counts it and confirms it against the entries, GF and loan repayments together. KUDIX then moves the cash from the till into the vault of the branch: one journal, nothing at a bank. If entries changed after the page was opened, the confirmation is refused and the new amount is shown.
+- Cash that was already paid out of the till, for a loan or GF given back, is stated and not asked for a second time.
+- With the three roles, neither the till nor the day closes before the cash is confirmed. There is no exception for missing cash; the owner has not decided on one.
+- Nobody confirms their own cash, except within the institution's limit for approving own work. A confirmation cannot be edited or deleted.
+- Moving money from the vault to a bank account is separate accounting work and is not part of a repayment.
+- Set by the owner on 2026-12-28: **KYC may be approved by a cashier, the accountant or the General Manager, also by the person who added the documents.** All required documents and facts must be there, and a risk rating must be chosen. Staff cannot approve their own customer record. The audit log names who approved.
 - An institution can still switch on or build other roles; then the wider menus for savings, susu and fixed deposits return.
 
 ## 17. Decisions needed from the owner

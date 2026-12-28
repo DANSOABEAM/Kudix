@@ -1,4 +1,4 @@
-// The call over report: what each cashier entered on a day, the GF deposits and the loan repayments, and what was sent to the bank.
+// The call over report. Cashiers receive cash and enter it, GF and loan repayments each. The accountant counts the cash of every cashier against these entries and confirms it.
 // An entry taken back on the same day counts for nothing. Taken back on a later day, it still counts on its own day and is subtracted on the later one.
 
 /** SQL for the entries of one day, one row for each receipt. 'sign' is 1 (counts), 0 (cancelled the same day) or -1 (an older entry taken back on this day). 'by_id' is the cashier who took the money. */
@@ -24,52 +24,81 @@ function call_over_list(int $t, string $scope, string $date, ?int $cashier = nul
 {
     [$sql, $p] = call_over_rows($t, $scope, $date); return q("SELECT d.*, c.display_name, u.full_name AS cashier FROM ($sql) d JOIN customers c ON c.tenant_id = ? AND c.id = d.customer_id LEFT JOIN users u ON u.tenant_id = ? AND u.id = d.by_id" . ($cashier !== null ? ' WHERE d.by_id = ?' : '') . ' ORDER BY d.posted_at DESC, d.type, d.id DESC' . ($limit > 0 ? " LIMIT $limit" : ''), [...$p, $t, $t, ...($cashier !== null ? [$cashier] : [])])->fetchAll();
 }
-/** Totals by cashier: how many entries count, GF, loan repayments, both together, how much of it was cash, and what was sent to the bank (null when nothing was). */
+const NO_ENTRIES = ['n' => 0, 'gf' => '0', 'loan' => '0', 'total' => '0', 'cash' => '0', 'undone' => 0, 'got' => ['amount' => '0', 'gf' => '0', 'loan' => '0']];
+/** Totals by cashier: how many entries count, GF, loan repayments, both together, how much of it was cash, and the cash that was handed in and confirmed. */
 function call_over_sums(int $t, string $scope, string $date): array
 {
-    [$sql, $p] = call_over_rows($t, $scope, $date); $out = []; $none = ['n' => 0, 'gf' => '0', 'loan' => '0', 'total' => '0', 'cash' => '0', 'undone' => 0, 'bank' => null];
-    foreach (q("SELECT d.by_id, SUM(d.sign = 1) AS n, SUM(d.sign = 0) AS undone, SUM(IF(d.type = 'gf', d.sign * d.amount, 0)) AS gf, SUM(IF(d.type = 'loan', d.sign * d.amount, 0)) AS loan, SUM(d.sign * d.amount) AS total, SUM(IF(d.method = 'cash', d.sign * d.amount, 0)) AS cash FROM ($sql) d GROUP BY d.by_id", $p) as $r) { $out[(int) $r['by_id']] = ['n' => (int) $r['n'], 'undone' => (int) $r['undone']] + $r + $none; }
-    foreach (q("SELECT user_id, SUM(amount) AS amount, SUM(status = 'waiting') AS waiting FROM cashier_bankings WHERE tenant_id = ? AND business_date = ? AND status IN ('waiting','received') GROUP BY user_id", [$t, $date]) as $b) { $out[(int) $b['user_id']] = ['bank' => $b] + ($out[(int) $b['user_id']] ?? $none); }
+    [$sql, $p] = call_over_rows($t, $scope, $date); $out = [];
+    foreach (q("SELECT d.by_id, SUM(d.sign = 1) AS n, SUM(d.sign = 0) AS undone, SUM(IF(d.type = 'gf', d.sign * d.amount, 0)) AS gf, SUM(IF(d.type = 'loan', d.sign * d.amount, 0)) AS loan, SUM(d.sign * d.amount) AS total, SUM(IF(d.method = 'cash', d.sign * d.amount, 0)) AS cash FROM ($sql) d GROUP BY d.by_id", $p) as $r) { $out[(int) $r['by_id']] = ['n' => (int) $r['n'], 'undone' => (int) $r['undone']] + $r + NO_ENTRIES; }
+    foreach (q("SELECT user_id, SUM(amount) AS amount, SUM(COALESCE(gf_amount, 0)) AS gf, SUM(COALESCE(loan_amount, amount)) AS loan FROM cashier_bankings WHERE tenant_id = ? AND business_date = ? AND status = 'received' GROUP BY user_id", [$t, $date]) as $b) { $out[(int) $b['user_id']] = ['got' => $b] + ($out[(int) $b['user_id']] ?? NO_ENTRIES); }
     return $out;
 }
-/** Compares the cash of a cashier with what was sent to the bank: [colour, words]. */
+/** The cash still to be handed in: [GF, loan repayments]. More taken back than entered in one of them is taken off the other. */
+function call_over_due(array $s): array
+{
+    $gf = bcsub((string) $s['gf'], (string) $s['got']['gf'], 4); $loan = bcsub(bcsub((string) $s['cash'], (string) $s['gf'], 4), (string) $s['got']['loan'], 4); $low = static fn(string $v): bool => bccomp($v, '0', 4) < 0;
+    if ($low($gf)) { $loan = bcadd($loan, $gf, 4); $gf = '0'; } elseif ($low($loan)) { $gf = bcadd($gf, $loan, 4); $loan = '0'; } return [$gf, $loan];
+}
+/** Where the figures of a cashier stand: [colour, words, state]. The state is none, open (the accountant can confirm) or confirmed. */
 function call_over_match(array $s, string $currency): array
 {
-    if ($s['bank'] === null) { return bccomp($s['cash'], '0', 4) === 0 ? ['', 'Nothing to send'] : ['warn', 'Not sent to the bank yet']; } $d = bcsub($s['bank']['amount'], $s['cash'], 4);
-    return match (bccomp($d, '0', 4)) { 0 => (int) $s['bank']['waiting'] === 0 ? ['good', 'Matches'] : ['warn', 'Matches, waiting for the accountant'], -1 => ['bad', 'Short by ' . money(ltrim($d, '-'), $currency)], default => ['bad', 'Over by ' . money($d, $currency)] };
+    [$gf, $loan] = call_over_due($s); $left = bcadd($gf, $loan, 4); $c = bccomp($left, '0', 4); $some = bccomp((string) $s['got']['amount'], '0', 4) > 0;
+    if ($c > 0) { return ['warn', $some ? money($left, $currency) . ' more was entered after the confirmation' : 'Not confirmed yet', 'open']; } if (!$some) { return ['', $s['n'] > 0 ? 'No cash to hand in' : 'No entries', 'none']; }
+    return ['good', 'Confirmed' . ($c < 0 ? ', and ' . money(ltrim($left, '-'), $currency) . ' was reversed after that' : ''), 'confirmed'];
 }
-/** Cash taken to the bank, with the bank and the people. $where may use b (the deposit). */
-function bankings(int $t, string $scope, string $where, array $p): array
+/** Every cashier that this person may see: whoever has a till or takes loan applications, and anybody else with entries on the day. */
+function call_over_people(int $t, string $scope, array $sums): array
 {
-    [$w, $r] = branch_filter($scope === 'own' ? 'branch' : $scope, 'b.branch_id'); return q("SELECT b.*, u.full_name AS cashier, k.bank_name, k.account_number, v.full_name AS decider FROM cashier_bankings b JOIN users u ON u.tenant_id = b.tenant_id AND u.id = b.user_id LEFT JOIN bank_accounts k ON k.tenant_id = b.tenant_id AND k.id = b.bank_account_id LEFT JOIN users v ON v.tenant_id = b.tenant_id AND v.id = b.decided_by WHERE b.tenant_id = ? AND ($w OR b.user_id = ?) AND $where ORDER BY b.id", [$t, ...$r, (int) $GLOBALS['kudixAccount']['id'], ...$p])->fetchAll();
+    $me = $GLOBALS['kudixAccount']; $all = $scope === 'tenant'; $see = $all ? [] : my_branches(); $people = [];
+    $ids = array_values(array_unique([(int) $me['id'], ...array_keys($sums), ...array_keys(officers($t)), ...array_map('intval', q("SELECT user_id FROM tellers WHERE tenant_id = ? AND status = 'active'", [$t])->fetchAll(PDO::FETCH_COLUMN))])); $in = implode(',', array_fill(0, count($ids), '?'));
+    foreach (q("SELECT u.id, u.full_name, u.status, (SELECT GROUP_CONCAT(a.name ORDER BY a.name SEPARATOR ', ') FROM areas a WHERE a.tenant_id = u.tenant_id AND a.cashier_user_id = u.id AND a.is_active = 1) AS areas, (SELECT GROUP_CONCAT(b.branch_id) FROM user_branches b WHERE b.tenant_id = u.tenant_id AND b.user_id = u.id) AS branches, l.id AS teller, l.branch_id AS till_branch, l.cash_account_id, k.name AS till FROM users u LEFT JOIN tellers l ON l.tenant_id = u.tenant_id AND l.user_id = u.id AND l.status = 'active' LEFT JOIN cash_accounts k ON k.tenant_id = l.tenant_id AND k.id = l.cash_account_id WHERE u.tenant_id = ? AND u.id IN ($in) ORDER BY u.full_name", [$t, ...$ids]) as $u) {
+        $u['id'] = (int) $u['id']; $busy = isset($sums[$u['id']]); $near = $all || array_intersect($see, array_map('intval', explode(',', (string) $u['branches']))) !== []; if ($u['id'] !== (int) $me['id'] && (!$near || (!$busy && $u['status'] === 'disabled'))) { continue; } if ($u['id'] === (int) $me['id'] && !$busy && $u['teller'] === null) { continue; } $people[$u['id']] = $u;
+    }
+    uasort($people, static fn($a, $b) => [$a['id'] !== (int) $me['id'], $a['full_name']] <=> [$b['id'] !== (int) $me['id'], $b['full_name']]); return $people;
 }
-/** Whether this person receives bank slips in a branch: whoever moves cash, or approves it. */
-function receives_slips(int $branch): bool
+/** What the till can still hand over of an amount. Cash that was paid out of it, for a loan for example, is no longer there. */
+function till_gives(int $t, int $cash, string $sum): string { $has = (string) q('SELECT balance FROM cash_accounts WHERE tenant_id = ? AND id = ?', [$t, $cash])->fetchColumn(); return bcadd(bccomp($has, $sum, 4) < 0 ? $has : $sum, '0', 4); }
+/** The button with which the accountant confirms that the cash of a cashier was received, or nothing. */
+function confirm_figures_button(array $u, array $s, string $currency, bool $today): string
+{
+    $me = $GLOBALS['kudixAccount']; if (!$today || $me['tenant_status'] === 'read_only' || (int) $u['id'] === (int) $me['id'] || call_over_match($s, $currency)[2] !== 'open' || !receives_cash((int) $u['till_branch'])) { return ''; } [$gf, $loan] = call_over_due($s); $sum = bcadd($gf, $loan, 4); $give = till_gives((int) $me['tenant_id'], (int) $u['cash_account_id'], $sum); $out = bcsub($sum, $give, 4);
+    return post_form('confirm', '<input type="hidden" name="row" value="' . (int) $u['id'] . '"><input type="hidden" name="amount" value="' . e($sum . '/' . $give) . '">', 'Confirm cash', 'Did you count ' . money($give, $currency) . ' in cash from ' . $u['full_name'] . '? GF ' . money($gf) . ', loan repayments ' . money($loan) . '.' . (bccomp($out, '0', 4) > 0 ? ' ' . money($out, $currency) . ' of it was already paid out of the till.' : '') . ' It then goes into the vault.', 'btn-sm btn-primary');
+}
+/** The figures of every cashier side by side. */
+function figures_table(array $people, array $sums, string $date, string $currency, bool $today): void
+{
+    $all = array_fill(0, 4, '0'); $num = static fn(string $v, bool $strong = false): string => '<td class="k-num">' . ($strong ? '<strong>' : '') . (bccomp($v, '0', 4) < 0 ? '-' : '') . e(money(ltrim($v, '-'))) . ($strong ? '</strong>' : '') . '</td>'; $rows = ''; $idle = [];
+    foreach ($people as $id => $u) {
+        $s = $sums[$id] ?? NO_ENTRIES; $m = call_over_match($s, $currency); $v = [(string) $s['gf'], (string) $s['loan'], (string) $s['total'], (string) $s['got']['amount']]; foreach ($v as $i => $n) { $all[$i] = bcadd($all[$i], $n, 4); } $link = '<a class="k-pickname" href="call_over.php?cashier=' . $id . '&amp;date=' . e($date) . '">' . e($u['full_name']) . ($id === (int) $GLOBALS['kudixAccount']['id'] ? ' (you)' : '') . '</a>';
+        if (!isset($sums[$id])) { $idle[] = $link; continue; }
+        $rows .= '<tr><td>' . $link . '<br><small>' . e($u['areas'] ?? $u['till'] ?? 'No area') . '</small></td>' . $num($v[0]) . $num($v[1]) . $num($v[2], true) . '<td class="k-wrap-cell">' . ($m[0] === '' ? '<span class="k-held">' : '<span class="k-status is-' . $m[0] . '">') . e($m[1]) . '</span>' . (bccomp((string) $s['total'], (string) $s['cash'], 4) !== 0 ? '<br><small>' . e(money(bcsub((string) $s['total'], (string) $s['cash'], 4))) . ' was not paid in cash</small>' : '') . '</td><td class="k-noprint">' . confirm_figures_button($u, $s, $currency, $today) . '</td></tr>';
+    }
+    if ($rows !== '') { echo '<div class="table-responsive"><table class="table"><thead><tr><th>Cashier</th><th class="k-num">' . (gf_only() ? 'GF' : 'Deposits') . ' (' . e($currency) . ')</th><th class="k-num">Loan repayments (' . e($currency) . ')</th><th class="k-num">Total (' . e($currency) . ')</th><th>Cash</th><th class="k-noprint"></th></tr></thead><tbody>' . $rows . '</tbody><tfoot><tr><th>All cashiers</th>' . str_replace(['<td', '</td>'], ['<th', '</th>'], implode('', array_map($num, array_slice($all, 0, 3)))) . '<th>' . e(money($all[3])) . ' confirmed</th><th class="k-noprint"></th></tr></tfoot></table></div>'; }
+    if ($idle !== []) { echo '<p class="k-quiet mb-0' . ($rows === '' ? '' : ' mt-2') . '">No entries on this day: ' . implode(', ', $idle) . '</p>'; }
+}
+/** The cashiers whose cash of a day is not confirmed: [name, what is missing]. */
+function figures_open(int $t, string $date, string $currency, ?int $user = null): array
+{
+    $r = []; foreach (call_over_sums($t, 'tenant', $date) as $id => $s) { if (($user === null || $user === $id) && call_over_match($s, $currency)[2] === 'open') { $r[] = [(string) q('SELECT full_name FROM users WHERE tenant_id = ? AND id = ?', [$t, $id])->fetchColumn(), money(bcadd(...[...call_over_due($s), 4]), $currency) . ' in cash is not confirmed yet']; } } return $r;
+}
+/** Whether this person receives the cash of cashiers in a branch: whoever moves cash, or approves it. */
+function receives_cash(int $branch): bool
 {
     foreach (['cash.transfer', 'cash.approve'] as $k) { $s = $GLOBALS['kudixAccount']['permissions'][$k] ?? ''; if ($s === 'tenant' || ($s === 'branch' && in_array($branch, my_branches(), true))) { return true; } } return false;
 }
-/** A cashier took cash from their till to the bank. It stays in the till's records until the accountant has the slip. */
-function send_to_bank(int $t, array $day, string $date, int $bank, string $amount, string $slip, string $note, ?string $file): string
+/** The accountant counted the cash of a cashier. It must be what the cashier entered. The cash leaves the till and goes into the vault of the branch. $seen holds what stood on the screen of the accountant: the entries and the cash, with a stroke between them. */
+function confirm_figures(int $t, array $day, int $user, string $seen): string
 {
-    $me = $GLOBALS['kudixAccount']; $cur = $day['currency']; $till = my_till($t, $day); $cash = $till['cash']; $n = parse_money($amount, (int) $day['currency_decimals']); need($n !== null && bccomp($n, '0', 4) > 0, 'Enter the amount on the bank slip.'); need($slip !== '', 'Enter the number on the bank slip.'); need($date <= $day['business_date'], 'Choose a day that has begun.');
-    $b = one('SELECT * FROM bank_accounts WHERE tenant_id = ? AND id = ? AND is_active = 1', [$t, $bank]); need($b !== null, 'Choose the bank account.'); need($b['currency'] === $cur, 'That bank account is in another currency.');
-    $free = bcsub($cash['balance'], (string) q("SELECT (SELECT COALESCE(SUM(amount),0) FROM cashier_bankings WHERE tenant_id = ? AND cash_account_id = ? AND status = 'waiting') + (SELECT COALESCE(SUM(amount),0) FROM cash_transfers WHERE tenant_id = ? AND from_cash_account_id = ? AND status = 'initiated')", [$t, $cash['id'], $t, $cash['id']])->fetchColumn(), 4); need(bccomp($n, $free, 4) <= 0, 'Your till has only ' . money(bccomp($free, '0', 4) > 0 ? $free : '0', $cur) . ' left to send.');
-    need(one("SELECT id FROM cashier_bankings WHERE tenant_id = ? AND bank_account_id = ? AND bank_reference = ? AND status IN ('waiting','received') LIMIT 1", [$t, $bank, $slip]) === null, "Slip $slip has already been entered for this bank account."); $ref = tenant_number($t, 'cash_banking', 'BD-');
-    q('INSERT INTO cashier_bankings (tenant_id, branch_id, user_id, business_date, currency, amount, bank_reference, note, reference, cash_account_id, bank_account_id, slip_path, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', [$t, $cash['branch_id'], $me['id'], $date, $cur, $n, $slip, $note === '' ? null : $note, $ref, $cash['id'], $bank, $file, $me['id']]);
-    audit('cash.taken_to_bank', 'success', ['branch_id' => $cash['branch_id'], 'target_type' => 'cashier_banking', 'target_id' => $GLOBALS['db']->lastInsertId(), 'after' => ['reference' => $ref, 'amount' => $n, 'slip' => $slip, 'bank' => $b['bank_name'], 'day' => $date]]);
-    notify_holders($t, ['cash.transfer'], (int) $cash['branch_id'], 'A bank slip waits for you', $me['full_name'] . ' took ' . money($n, $cur) . ' to ' . $b['bank_name'] . ', slip ' . $slip . '. Check the slip and confirm it.', 'call_over.php?cashier=' . $me['id'] . '&date=' . $date, (int) $me['id']); return $ref;
-}
-/** The accountant has the slip, so the money leaves the till and goes into the bank account. Or the slip is refused, and the cash stays in the till. */
-function decide_banking(int $t, array $day, int $id, bool $received, string $why): array
-{
-    $me = $GLOBALS['kudixAccount']; $find = static fn(string $lock = ''): ?array => one("SELECT * FROM cashier_bankings WHERE tenant_id = ? AND id = ? AND status = 'waiting'$lock", [$t, $id]); $x = $find(); need($x !== null, 'That slip is no longer waiting.'); need(receives_slips((int) $x['branch_id']), 'You do not receive bank slips in that branch.');
-    $cash = lock_cash($t, (int) $x['cash_account_id']); $x = $find(' FOR UPDATE'); need($x !== null, 'That slip is no longer waiting.'); $own = second_person($day, (int) $x['user_id'], $x['amount'], 'Someone else must receive your bank slip.'); $j = null; $to = 'call_over.php?cashier=' . $x['user_id'] . '&date=' . $x['business_date'];
-    if ($received) {
-        $s = till_session($t, (int) $cash['id']); need($s !== null, $cash['name'] . ' is not open.'); $b = one('SELECT * FROM bank_accounts WHERE tenant_id = ? AND id = ?', [$t, $x['bank_account_id']]); $gl = static fn(int $g, string $n, ?string $sub = null, ?int $on = null): array => [(int) $cash['branch_id'], $g, $n, null, $sub, $on];
-        $j = post_journal($t, ['branch' => (int) $cash['branch_id'], 'date' => $day['business_date'], 'currency' => $x['currency'], 'source' => 'cash', 'reference' => $x['reference'], 'description' => $cash['name'] . ' to ' . $b['bank_name'] . ', slip ' . $x['bank_reference'], 'maker' => (int) $x['user_id']], [$gl((int) $b['gl_account_id'], $x['amount']), $gl((int) $cash['gl_account_id'], '-' . $x['amount'], 'cash_account', (int) $cash['id'])]);
-        move_cash($t, $cash, $s, 'out', $x['amount'], ['journal' => $j, 'date' => $day['business_date'], 'type' => 'bank_deposit', 'source' => 'cashier_banking', 'reference' => $x['reference'], 'notes' => 'Slip ' . $x['bank_reference'], 'maker' => (int) $x['user_id'], 'approver' => (int) $me['id']]);
-    } else { need(mb_strlen($why) >= 3, 'Say why you refuse the slip.'); }
-    q('UPDATE cashier_bankings SET status = ?, journal_entry_id = ?, decided_by = ?, decided_at = UTC_TIMESTAMP(), decision_note = ? WHERE tenant_id = ? AND id = ?', [$received ? 'received' : 'refused', $j, $me['id'], $why === '' ? null : $why, $t, $id]);
-    audit($received ? 'cash.bank_slip_received' : 'cash.bank_slip_refused', 'success', ['branch_id' => $x['branch_id'], 'target_type' => 'cashier_banking', 'target_id' => $id, 'reason' => $why === '' ? null : $why, 'after' => ['reference' => $x['reference'], 'amount' => $x['amount'], 'journal' => $j, 'own_entry' => $own]]);
-    notify_user($t, (int) $x['user_id'], $received ? 'Your bank slip was received' : 'Your bank slip was refused', $me['full_name'] . ($received ? ' received slip ' : ' refused slip ') . $x['bank_reference'] . ' of ' . money($x['amount'], $x['currency']) . ($received ? '. The money has left your till.' : ': ' . $why), $to); return $x;
+    $me = $GLOBALS['kudixAccount']; $date = $day['business_date']; $cur = $day['currency']; $l = one("SELECT * FROM tellers WHERE tenant_id = ? AND user_id = ?", [$t, $user]); need($l !== null, 'This person has no till.'); need(receives_cash((int) $l['branch_id']), 'You do not receive cash in that branch.');
+    $v = one("SELECT id FROM cash_accounts WHERE tenant_id = ? AND branch_id = ? AND cash_type = 'vault' AND is_active = 1 ORDER BY id LIMIT 1", [$t, $l['branch_id']]); need($v !== null, 'This branch has no vault to put the cash in. Add one under Tills and vaults.'); $ids = [(int) $l['cash_account_id'], (int) $v['id']]; sort($ids); $c = []; foreach ($ids as $i) { $c[$i] = lock_cash($t, $i); } $till = $c[(int) $l['cash_account_id']]; $vault = $c[(int) $v['id']];
+    $s = call_over_sums($t, 'tenant', $date)[$user] ?? NO_ENTRIES; need(call_over_match($s, $cur)[2] === 'open', 'There is no cash to confirm for this cashier.'); [$gf, $loan] = call_over_due($s); $sum = bcadd($gf, $loan, 4); $give = till_gives($t, (int) $till['id'], $sum); need($seen === "$sum/$give", 'The entries changed while you were looking. The cash is now ' . money($give, $cur) . '. Check again.');
+    $own = second_person($day, $user, $sum, 'Someone else must confirm your cash.'); $ref = tenant_number($t, 'cash_banking', 'HI-'); $j = null; $note = bccomp($give, $sum, 4) === 0 ? null : money(bcsub($sum, $give, 4), $cur) . ' of it was already paid out of the till';
+    if (bccomp($give, '0', 4) > 0) {
+        $x = till_session($t, (int) $till['id']); need($x !== null, $till['name'] . ' is not open. Ask the cashier to open it.');
+        $j = post_journal($t, ['branch' => (int) $till['branch_id'], 'date' => $date, 'currency' => $cur, 'source' => 'cash', 'reference' => $ref, 'description' => $till['name'] . ' to ' . $vault['name'], 'maker' => $user], [[(int) $vault['branch_id'], (int) $vault['gl_account_id'], $give, null, 'cash_account', (int) $vault['id']], [(int) $till['branch_id'], (int) $till['gl_account_id'], '-' . $give, null, 'cash_account', (int) $till['id']]]);
+        $o = ['journal' => $j, 'date' => $date, 'type' => 'transfer', 'source' => 'cashier_banking', 'reference' => $ref, 'maker' => $user, 'approver' => (int) $me['id']]; move_cash($t, $till, $x, 'out', $give, $o); move_cash($t, $vault, null, 'in', $give, $o);
+    }
+    q("INSERT INTO cashier_bankings (tenant_id, branch_id, user_id, business_date, currency, amount, gf_amount, loan_amount, note, reference, cash_account_id, status, journal_entry_id, decided_by, decided_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?, 'received', ?,?, UTC_TIMESTAMP(), ?)", [$t, $till['branch_id'], $user, $date, $cur, $sum, $gf, $loan, $note, $ref, $till['id'], $j, $me['id'], $me['id']]);
+    audit('cash.figures_confirmed', 'success', ['branch_id' => $till['branch_id'], 'target_type' => 'cashier_banking', 'target_id' => $GLOBALS['db']->lastInsertId(), 'after' => ['reference' => $ref, 'cashier' => $user, 'amount' => $sum, 'gf' => $gf, 'loan' => $loan, 'cash_moved' => $give, 'journal' => $j, 'own_entry' => $own]]);
+    notify_user($t, $user, 'Your cash was confirmed', $me['full_name'] . ' received ' . money($give, $cur) . ' in cash from you, for entries of ' . money($sum, $cur) . '.', "call_over.php?cashier=$user&date=$date"); return $give;
 }

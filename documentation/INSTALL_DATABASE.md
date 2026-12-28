@@ -19,7 +19,7 @@ Run these in the **SQL** tab:
 
 | Query | Expected |
 |---|---|
-| `SELECT version FROM schema_versions ORDER BY id DESC LIMIT 1;` | `1.3.2` |
+| `SELECT version FROM schema_versions ORDER BY id DESC LIMIT 1;` | `1.3.5` |
 | `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE();` | `138` |
 | `SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();` | `91` |
 | `SELECT COUNT(*) FROM permissions;` | `218` |
@@ -58,7 +58,7 @@ Permissions, role templates, a starter chart of accounts, accounting mapping key
 
 There are no logins. `tools\setup.php` creates the first Super Admin; see [SETUP_SECURITY.md](SETUP_SECURITY.md).
 
-## 6. Upgrade an existing database to 1.3.2
+## 6. Upgrade an existing database to 1.3.5
 
 Version 1.1.0 came with Phases 11 to 13. A database installed before them needs it for provider payments, messages, phone banking and online access. New installations have it already.
 
@@ -70,6 +70,12 @@ Version 1.3.1 (2026-12-28) adds one table, for the amounts that cashiers send to
 
 Version 1.3.2 (2026-12-28) lets cashiers send cash to the bank with a slip that the accountant receives. Upgrade the database before copying the new pages. Amounts noted under 1.3.1 moved no money; they stay as cancelled records.
 
+Version 1.3.3 (2026-12-28) splits bank slips into GF and loan repayments. Upgrade the database before copying the new pages.
+
+Version 1.3.4 (2026-12-28) adds a table for comparing customer balances with their cards, and gives the roles General Manager and Accountant more rights: both make loan applications and reverse wrong entries of the day, and the accountant adds customers and approves loans. Roles that an institution built itself stay as they are. Upgrade the database before copying the new pages.
+
+Version 1.3.5 (2026-12-28) adds the agent of an area, and lets cashiers and accountants approve KYC. Bank slips are no longer used; cash is handed in and confirmed. Finish slips that still wait before the upgrade. Upgrade the database before copying the new pages, and copy `.htaccess` too: it gives each account that is open in one browser its own address. On a server without Apache's rewrite rules, one account at a time can be open in a browser.
+
 Since 2026-12-27 new installations offer SMS to institutions from the start. In an older one, switch it on once in the platform area under **Providers**, **SMS gateway**. No table changed.
 
 1. Make a backup and check it.
@@ -78,4 +84,4 @@ Since 2026-12-27 new installations offer SMS to institutions from the start. In 
 4. Make the changes: `W:\xamp\php\php.exe tools\upgrade_database.php --admin-user=root`
 5. Start Apache and the jobs again.
 
-The same steps bring any older version to 1.3.2. The tool only adds; it removes no records. Running it twice does no harm.
+The same steps bring any older version to 1.3.5. The tool only adds; it removes no records. Running it twice does no harm.

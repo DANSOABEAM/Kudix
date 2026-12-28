@@ -1,7 +1,7 @@
 # KUDIX Progress Ledger
 
 - **Current phase:** 11 to 14 are finished and wait for the owner's approval. Phase 15 has not been started.
-- **Schema version:** 1.3.2 (changed on 2026-12-28 for cash sent to the bank; see `03_DATABASE_PLAN.md`). The practice copy on this computer is 1.3.2 too
+- **Schema version:** 1.3.5 (changed on 2026-12-28 for cash only, agents of areas and KYC; see `03_DATABASE_PLAN.md`). The practice copy on this computer is 1.3.5 too
 - **Last updated:** 2026-12-28
 
 ## Phases
@@ -367,6 +367,7 @@ The owner asked for data in every part of the system, in the practice institutio
 | `tests/everyday_test.php` | Finding work, approvals, General Manager, rules, branch limits, lowest balance, accounting overview |
 | `tests/assistant_test.php` | Answers by role, reach, plan and institution; hostile questions |
 | `tests/ai_test.php` | General questions: settings, what is sent and what is not, limits, failures; `fake/claude.php` stands in for the service |
+| `tests/guarantee_test.php`, `duties_test.php`, `simple_test.php` | The three roles: GF, areas and agents, cash handed in; shared duties; two accounts in one browser, KYC on one page, entries between two dates |
 | `tests/logo_test.php` | Logo and picture uploads, both logos on pages, receipts, reports and Excel; logo at creation, profile, sign-in by code |
 | `tests/sms_test.php` | SMS settings, every new message, reminders, staff notices, sending |
 | `tests/emails_test.php` | Emails to institutions: every event, announcements, mail server, sending, switches, a database not yet upgraded |
@@ -671,16 +672,35 @@ Upgraded to schema 1.2.0 on 2026-12-27 with the owner's approval. The backup fro
 - Tests: the new checks are in `tests/guarantee_test.php` (192 checks in all).
 
 
-## Cash to the bank with a slip for the accountant (2026-12-28)
+## Bank slip, receipts and the accountant's confirmation (2026-12-28)
 
-**Asked for by the owner:** the cashier sends the money to the bank and gives the accountant the bank slip.
+**Explained by the owner:** credit officers collect at their posts, send the money to the bank (GF and loan repayments), and then bring the receipts for the entries. The entries must be equal to the amount sent to the bank. The accountant considers the figures of every cashier before closing the business day. A first version took the slip only after the entries; it was replaced the same day.
 
-- **Call over report:** the cashier enters bank account, amount and slip number, with an optional picture or PDF. The printed page has places for the cashier and the accountant to sign. The accountant or the General Manager presses **Slip received** or **Refuse**.
-- Receiving posts one journal: debit bank account, credit till. Before that nothing moves. This replaces the amount that was only compared.
-- A waiting slip is shown on **My till**, **Tills and vaults** and **Day close**. The till and the day cannot close until it is received, refused or cancelled.
+- **Call over report:** the cashier enters the slip first, with GF and loan repayments. **Deposits** shows what is still to enter.
+- **Day close:** one table of every cashier, sent to the bank against entered. **Confirm** appears only when both are equal. It posts one journal for each slip: debit bank account, credit till.
+- With the three roles, tills and the day do not close before all figures are confirmed.
 - The vault stays available for branches that use one.
-- Rules: `02_FINANCIAL_POLICIES.md`, section 16. Schema 1.3.2. Tests: `tests/guarantee_test.php`.
-- Limit: a slip received by mistake cannot be undone on this page. The cash is brought back with **Tills and vaults**, from the bank to a vault, with approval.
+- Rules: `02_FINANCIAL_POLICIES.md`, section 16. Schema 1.3.3. Tests: `tests/guarantee_test.php`.
+- Limit: confirmed figures cannot be undone. Later corrections go through new entries.
+
+### Shared duties of the three roles (2026-12-28, asked for by the owner)
+
+- The General Manager, the accountant and the cashiers all add and edit customers, make loan applications, see the call over report of every cashier, reverse wrong entries of the day and reconcile customer balances.
+- The General Manager or the accountant approves loans. Waiting loans stand on the dashboard and at the top of **Approvals**, with a number in the menu, and both get a notice.
+- A new loan application finds the customer by name, phone number or account number. Deposits and repayments show picture, area and officer in charge.
+- The call over report draws itself again after every entry.
+- **Balance check** compares the GF and loan balance with the customer's card and lists the customers that do not match yet.
+- Rules: `02_FINANCIAL_POLICIES.md`, section 16. Schema 1.3.4. Tests: `tests/duties_test.php`.
+
+### Simple screens, cash only, and accounts that do not mix (2026-12-28, asked for by the owner)
+
+- **Simpler:** for the three roles the menu has the daily work first and the rest under **More**. A gold **Deposit** button is always at the top for cashiers. Pages show fewer figures and boxes; optional fields, histories and filters are folded. Every page is still listed under **Find a task**, **All pages**.
+- **Two accounts in one browser:** each account has its own address and cookie (`tenant/`, then `u2/` to `u5/`, through `.htaccess`). Signing in again no longer replaces the account that is open.
+- **KYC** is approved on the page where the documents are added, by any of the three roles, also by the person who added them.
+- **Reconcile** lists all GF and loan entries of a customer between two dates.
+- **Bank slips are removed.** GF and loan repayments are cash only, received by the cashier or the agent of the customer's area. The accountant confirms the cash of every cashier, and it goes into the vault. This replaces the section **Bank slip, receipts and the accountant's confirmation**.
+- Rules: `02_FINANCIAL_POLICIES.md`, section 16. Schema 1.3.5. Tests: `tests/simple_test.php` and `tests/guarantee_test.php`.
+- Open question to the owner: what happens when a cashier is really short of cash. Today the day stays open.
 
 ## Known issues and limits
 

@@ -1,6 +1,29 @@
 // Sign-in: rate limits, password check, optional second step, new session.
 
-if ($kudixAccount !== null) { redirect('dashboard.php'); }
+/** The places where a staff account is open in this browser: [place => number of the session]. The cookie holds only these numbers, and a session that has ended no longer counts. */
+function open_slots(): array
+{
+    $v = $_COOKIE['KUDIX_OPEN'] ?? ''; $r = []; if (!KUDIX_SLOTS || !is_string($v) || preg_match_all('/\b([1-5])\.(\d{1,18})\b/', substr($v, 0, 200), $m, PREG_SET_ORDER) === 0) { return []; } foreach ($m as [, $n, $id]) { $r[(int) $n] = (int) $id; }
+    $live = array_map('intval', q("SELECT id FROM auth_sessions WHERE account_type = 'tenant_user' AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP() AND last_seen_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 4 HOUR) AND id IN (" . implode(',', array_fill(0, count($r), '?')) . ')', array_values($r))->fetchAll(PDO::FETCH_COLUMN)); return array_intersect($r, $live);
+}
+function mark_slot(int $n, ?int $session): void
+{
+    if (!KUDIX_SLOTS) { return; } $was = open_slots(); $all = $was; unset($all[$n]); if ($session !== null) { $all[$n] = $session; } if ($all == $was && ($all !== [] || !isset($_COOKIE['KUDIX_OPEN']))) { return; } $_COOKIE['KUDIX_OPEN'] = implode(',', array_map(static fn($k, $v) => "$k.$v", array_keys($all), $all));
+    setcookie('KUDIX_OPEN', $_COOKIE['KUDIX_OPEN'], ['expires' => $all === [] ? 1 : 0, 'path' => dirname(slot_path(1)) === '\\' ? '/' : rtrim(dirname(slot_path(1)), '/') . '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
+}
+/** A place for one more account beside the one that is signed in here, or null. */
+function free_slot(): ?int { if (!KUDIX_SLOTS) { return null; } $open = open_slots(); foreach ([1, 2, 3, 4, 5] as $n) { if ($n !== KUDIX_SLOT && !isset($open[$n])) { return $n; } } return null; }
+
+mark_slot(KUDIX_SLOT, $kudixAccount === null ? null : (int) $kudixAccount['session_id']);
+if ($kudixAccount !== null && $_SERVER['REQUEST_METHOD'] !== 'POST' && !isset($_SESSION['pending'])) {
+    // Nobody is moved into an account by accident: the person chooses.
+    $free = free_slot(); if (isset($_GET['other']) && $free !== null) { redirect(slot_path($free) . 'login.php?i=' . rawurlencode((string) $kudixAccount['tenant_code'])); }
+    auth_start('You are signed in', 'as ' . $kudixAccount['full_name'] . (KUDIX_PORTAL === 'platform' ? '' : ', ' . $kudixAccount['tenant_name']) . '.'); ?>
+<a class="btn btn-primary btn-lg w-100" href="dashboard.php" autofocus>Continue as <?= e($kudixAccount['full_name']) ?></a>
+<?php if ($free !== null): ?><a class="btn btn-outline-primary btn-lg w-100 mt-2" href="login.php?other=1">Open another account</a><?php elseif (KUDIX_SLOTS): ?><p class="mt-3 mb-0 text-center">Five accounts are open in this browser. Sign out of one before you open another.</p><?php endif; ?>
+<form method="post" action="logout.php" class="mt-2"><?= csrf_field() ?><button class="btn btn-link w-100">Sign out</button></form>
+<?php auth_end(); exit;
+}
 const DUMMY_HASH = '$2y$10$zBXFZUF5NrZWfzqFxIZXvei36XbALycH4JJTi1ZbEowaoyh8DGzrm';
 $badLogin = 'Those details are not correct, or the account is temporarily locked. Check them and try again.';
 $problem = null; $code = ''; $username = '';
@@ -34,9 +57,13 @@ function count_failure(array $a): void
 }
 function finish_login(array $a, string $identifier): never
 {
-    global $db;
+    global $db; $now = $GLOBALS['kudixAccount']; $slot = KUDIX_SLOT;
+    // Another account is open here. It stays as it is, and this one opens beside it.
+    if ($now !== null && (int) $now['id'] !== (int) $a['id']) {
+        $free = free_slot(); if ($free === null) { $db->rollBack(); unset($_SESSION['pending']); flash('warning', $now['full_name'] . ' is signed in in this browser. Sign out there first, or use another browser.'); redirect('login.php'); } $slot = $free;
+    }
     $token = bin2hex(random_bytes(32));
-    q('INSERT INTO auth_sessions (session_hash, account_type, account_id, tenant_id, ip_address, user_agent, last_seen_at, expires_at) VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? HOUR))', [hash('sha256', $token), KUDIX_ACCOUNT_TYPE, $a['id'], $a['tenant_id'], client_ip(), client_agent(), (int) $a['session_absolute_hours']]);
+    q('INSERT INTO auth_sessions (session_hash, account_type, account_id, tenant_id, ip_address, user_agent, last_seen_at, expires_at) VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? HOUR))', [hash('sha256', $token), KUDIX_ACCOUNT_TYPE, $a['id'], $a['tenant_id'], client_ip(), client_agent(), (int) $a['session_absolute_hours']]); $session = (int) $db->lastInsertId();
     q('UPDATE ' . KUDIX_ACCOUNT_TABLE . ' SET failed_logins = 0, locked_until = NULL, last_login_at = UTC_TIMESTAMP() WHERE id = ?', [$a['id']]);
     // A device that this account never used before is worth a word to its owner.
     $used = one('SELECT COUNT(*) AS n, COALESCE(SUM(user_agent = ?), 0) AS same FROM login_attempts WHERE account_type = ? AND account_id = ? AND succeeded = 1', [client_agent(), KUDIX_ACCOUNT_TYPE, $a['id']]);
@@ -44,16 +71,19 @@ function finish_login(array $a, string $identifier): never
     record_attempt($identifier, $a, true, null);
     audit('login.succeeded', 'success', ['account' => $a]);
     $db->commit();
-    $_SESSION = ['auth_token' => $token, 'proved_at' => time()];
-    session_regenerate_id(true);
+    // "entry" lets a sign-in form that is still open in another tab be used once more.
+    $entry = $_SESSION['csrf'] ?? null;
+    if ($slot !== KUDIX_SLOT) { unset($_SESSION['pending']); session_write_close(); unset($_COOKIE[session_name()]); session_id(''); open_session($slot); $GLOBALS['kudixSlotNow'] = $slot; }
+    $_SESSION = ['auth_token' => $token, 'proved_at' => time(), 'entry' => $entry];
+    session_regenerate_id(true); mark_slot($slot, $session);
     // The sign-in page of this device shows the institution's own logo from now on.
     if (KUDIX_PORTAL !== 'platform') { remember_place((int) $a['tenant_id']); }
-    redirect('dashboard.php');
+    redirect($slot !== KUDIX_SLOT ? slot_path($slot) . 'dashboard.php' : 'dashboard.php');
 }
 
 if (($_SESSION['pending']['until'] ?? 0) < time()) { unset($_SESSION['pending']); }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    csrf_check();
+    if ($kudixAccount === null || !isset($_SESSION['entry']) || !hash_equals($_SESSION['entry'], input('csrf', 80))) { csrf_check(); }
     $step = input('step', 20);
     if ($step === 'cancel') { unset($_SESSION['pending']); redirect('login.php'); }
     $busy = (int) q('SELECT COUNT(*) FROM login_attempts WHERE ip_address = ? AND succeeded = 0 AND created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)', [client_ip()])->fetchColumn() >= 30;
@@ -102,6 +132,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $second = isset($_SESSION['pending']);
 $second ? auth_start('Enter your code', 'Open your authenticator app and enter the 6-digit code. You can also use a recovery code.')
         : auth_start('Sign in', KUDIX_IS_CUSTOMER ? 'See your savings, susu, deposits and loans.' : (KUDIX_IS_TENANT ? 'Use the institution code your administrator gave you.' : 'For authorised KUDIX staff only.'));
+if ($kudixAccount !== null) { echo '<p class="text-center">' . e($kudixAccount['full_name']) . ' stays signed in.</p>'; }
 if ($problem !== null) { echo '<div class="alert alert-danger" role="alert"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span>' . e($problem) . '</span></div>'; }
 ?>
 <?php if ($second): ?>

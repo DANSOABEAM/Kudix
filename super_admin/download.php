@@ -104,12 +104,20 @@ function live_request(): bool { return ($_SERVER['HTTP_X_KUDIX_LIVE'] ?? '') ===
 // Session. Each portal has its own cookie name, cookie path and storage folder.
 $sessionDir = KUDIX_PRIVATE_DIR . '/sessions/' . KUDIX_PORTAL;
 if (!is_dir($sessionDir) && !@mkdir($sessionDir, 0700, true) && !is_dir($sessionDir)) { throw new RuntimeException('Session folder is not writable'); }
-session_name('KUDIX_' . strtoupper(KUDIX_PORTAL));
-session_start([
-    'save_path' => $sessionDir, 'use_strict_mode' => true, 'use_only_cookies' => true, 'gc_maxlifetime' => 86400,
-    'cookie_lifetime' => 0, 'cookie_path' => rtrim(str_replace('\\', '/', dirname((string) $_SERVER['SCRIPT_NAME'])), '/') . '/',
-    'cookie_secure' => $isHttps, 'cookie_httponly' => true, 'cookie_samesite' => 'Lax',
-] + (live_request() ? ['read_and_close' => true] : []));
+// Several staff accounts can be open in one browser, each at its own address: tenant/ for the first, u2/ to u5/ for the others (see .htaccess).
+// Each address has its own session cookie, so what one account does never lands in another.
+$slot = static fn(string $k): int => (int) ($_SERVER[$k] ?? $_SERVER["REDIRECT_$k"] ?? 0);
+define('KUDIX_SLOTS', KUDIX_IS_TENANT && $slot('KUDIX_SLOTS') === 1); define('KUDIX_SLOT', KUDIX_SLOTS ? min(5, max(1, $slot('KUDIX_SLOT'))) : 1);
+/** The address of one of these places, for links and cookies. */
+function slot_path(int $n): string { $home = rtrim(str_replace('\\', '/', dirname((string) $_SERVER['SCRIPT_NAME'])), '/'); return $n === 1 ? "$home/" : substr($home, 0, (int) strrpos($home, '/')) . "/u$n/"; }
+function open_session(int $slot): void
+{
+    session_start([
+        'save_path' => $GLOBALS['sessionDir'], 'use_strict_mode' => true, 'use_only_cookies' => true, 'gc_maxlifetime' => 86400,
+        'cookie_lifetime' => 0, 'cookie_path' => slot_path($slot), 'cookie_secure' => $GLOBALS['isHttps'], 'cookie_httponly' => true, 'cookie_samesite' => 'Lax',
+    ] + (live_request() ? ['read_and_close' => true] : []));
+}
+session_name('KUDIX_' . strtoupper(KUDIX_PORTAL)); open_session(KUDIX_SLOT);
 
 function csrf_token(): string { return $_SESSION['csrf'] ??= bin2hex(random_bytes(32)); }
 function csrf_field(): string { return '<input type="hidden" name="csrf" value="' . csrf_token() . '">'; }

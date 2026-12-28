@@ -1,6 +1,12 @@
 Options -Indexes
 DirectoryIndex index.php
 ServerSignature Off
+# Several staff accounts can be open in one browser: the first at tenant/, the others at u2/ to u5/. Each address has its own sign-in.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^(tenant|u[2-5])/ - [E=KUDIX_SLOTS:1]
+  RewriteRule ^u([2-5])/([a-z0-9_]+\.php)?$ tenant/$2 [L,E=KUDIX_SLOT:$1]
+</IfModule>
 <FilesMatch "(^\.|~$|\.(sql|md|json|log|ini|bak|sh|bat|cnf|conf|key|pem|crt|enc|sig|gz|zip|tar|rar|7z|old|orig|save|swp|inc|dist|lock|yml|yaml|xlsx?|csv)$)">
   Require all denied
 </FilesMatch>

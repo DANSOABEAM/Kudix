@@ -4,11 +4,13 @@ For staff of an institution that uses KUDIX. Since version 1.3.0 a new instituti
 
 ## 0. The three roles: customers, guarantee fund and loans
 
+**All three** add and edit customers (their GF and loan repayment accounts open by themselves), make loan applications, see the call over report of every cashier, reverse wrong entries, approve KYC and reconcile customer accounts. Besides that:
+
 | Role | Does |
 |---|---|
-| **General Manager** | Creates cashier accounts, adds areas, sets the loan products, approves customers (KYC), loans and accounting requests |
-| **Cashier** | Registers and edits customers, takes GF deposits and loan repayments, prepares loan applications, checks balances, their own PAR, and reconciles deposits |
-| **Accountant** | Accounting, expenses, cash funding, loan payouts through the bank, reconciles deposits |
+| **General Manager** | Approves loans and accounting requests; creates cashier accounts, adds areas, sets the loan products |
+| **Accountant** | Approves loans; counts and confirms the cash of every cashier and closes the day; accounting, expenses, cash funding, loan payouts through the bank |
+| **Cashier** | Takes GF deposits and loan repayments in cash, hands the cash in, pays out loans in cash |
 
 ### Two accounts for every customer
 
@@ -22,54 +24,65 @@ KUDIX opens both when a customer is registered. The last digits are the same.
 ### Set up once (General Manager)
 
 1. **New**, then **Staff member**: choose the role **Cashier**. Enter the till limits and tick the areas. Give the person the link; they choose their own password.
-2. **Administration**, then **Areas**: add each area, with its branch and its cashier.
+2. **Administration**, then **Areas**: add each area, with its branch, its cashier and, if you have one, its agent. The agent is a second person with a cashier account. Only these two, and the officer in charge of a customer, receive money from customers of the area.
 3. **Loans**, then **Loan products**: set **GF needed, percent of the loan**. No loan can be sent for approval before this is set. Your rule is 10%.
 
 ### From customer to loan
 
-1. **Cashier: New, then Customer.** Choose the area; its cashier is chosen for you. Enter the guarantor with picture, ID, phone, work and address.
-2. **Cashier:** add the ID document under **KYC and documents** and submit it. **General Manager:** approve it.
-3. **Cashier: Deposits.** Type the GF account number and take the customer's GF.
-4. **Cashier: New, then Loan application.** Enter the date, amount, how often it is repaid (daily, weekly, every two weeks, monthly), the start date and the end date. Save it, then send it for approval. If the free GF is below 10% of the amount, KUDIX shows it in red, says how much is missing and refuses the application. At exactly 10% or more it can go on.
-5. **General Manager: Approvals or Applications.** Approve, return or refuse.
+The steps marked **Anyone** can be done by a cashier, the accountant or the General Manager.
+
+1. **Anyone: New, then Customer.** Choose the area; its cashier is chosen for you. Enter the guarantor with picture, ID, phone, work and address.
+2. **Anyone:** press **Finish KYC** on the customer. Add the ID document, choose the risk rating and press **Approve KYC**, all on the same page. The page lists what is still missing.
+3. **Cashier: Deposit.** Type the GF account number and take the customer's GF.
+4. **Anyone: New, then Loan application.** Find the customer by name, phone number or account number. Enter the date, amount, how often it is repaid (daily, weekly, every two weeks, monthly), the start date and the end date. Save it, then send it for approval. If the free GF is below 10% of the amount, KUDIX shows it in red, says how much is missing and refuses the application. At exactly 10% or more it can go on.
+5. **General Manager or accountant: Approvals.** Waiting loans are at the top. Approve, return or refuse. One approval is enough; nobody approves their own application.
 6. **Payout:** another cashier pays in cash, or the accountant pays through the bank. The person who approved cannot pay out. The cashier who applied cannot either, unless the General Manager allows it under **Rules and reminders**, **Loan payout**.
-7. **Any cashier: Deposits.** Type the loan repayment account number and enter the repayment. The new balance shows at once, for staff and in the customer's online access.
+7. **Cashier or agent of the area: Deposit.** Type the loan repayment account number and enter the repayment. The new balance shows at once, for staff and in the customer's online access.
 
 ### Taking money: one page for loan repayments and GF
 
-1. Open **Deposits** and type either account number of the customer. The customer opens as soon as the 12 digits are in. A name, phone number or loan number works too.
-2. Check the picture and the name. The loan balance, what is due and the GF balance are beside them.
-3. Enter the **loan repayment**, the **GF deposit**, or both. Compare **Total to receive** with the cash in your hand, then **Save**.
+1. Press **Deposit**, the gold button at the top. If your till is closed, count your cash and open it on the same page. Type either account number of the customer. The customer opens as soon as the 12 digits are in. A name, phone number or loan number works too.
+2. Check the picture and the name. The area, the officer in charge, the loan balance, what is due and the GF balance are beside them.
+3. Money is received in cash only. Enter the **loan repayment**, the **GF deposit**, or both. Compare **Total to receive** with the cash in your hand, then **Save**.
 4. Print the receipts and type the next number. **Your entries today** shows your totals so far.
 
 An amount above your till's limit goes for approval first. Finish it on the same page under **Your requests**.
 
-### Call over at the end of the day
+### From the field to the end of the day
 
-1. Open **Cash**, then **Call over report**. Every cashier is a link. Choose your name.
-2. Compare each entry with your slips. The top shows the total GF, the total loan repayments and both together.
-3. **A wrong entry:** press **Reverse** beside it, say what was wrong, then enter the right one under **Deposits**. No approval is needed for your own cash entries of the same business day while your till is open. The entry stays on the report, crossed out, and no longer counts. The General Manager and the accountant get a notice.
-4. Take the cash to the bank. Under **Sent to bank**, choose the bank account and enter the amount and the slip number. A picture of the slip is optional. KUDIX says **Matches**, **Short by** or **Over by**. For cash of an earlier day, choose that day first.
-5. **Print** gives a page with places to sign for the cashier and the accountant. Give it to the accountant with the bank slip.
-6. The accountant opens the same report. Waiting slips are at the top. After comparing the paper slip, they press **Slip received**, or **Refuse** and say why.
-7. When the slip is received, the money leaves the till and goes into the bank account. Then the cashier counts what is left and closes the till.
+1. **Collect** the cash from the customers of your area and enter every receipt under **Deposit**.
+2. **Check** your entries on **Call over**, under your name. For a wrong entry, press **Reverse** beside it and enter the right one. No approval is needed for your own entries of the same business day while your till is open. The General Manager and the accountant get a notice.
+3. **Hand the cash in** to the accountant, with the printed report if you want one.
+4. **The accountant** opens **Day close**. One table shows the cash of every cashier. Count the cash, and when it is the amount on the screen press **Confirm cash**. The cash is then in the vault.
+5. **The cashier** opens **My till** and presses **My till is empty. Close it**.
+6. When the cash of every cashier is confirmed and all tills are closed, the accountant closes the day.
 
-A till and the business day cannot close while a slip waits. A slip number can be used once for each bank account. A cashier can cancel a slip until it is received; afterwards it cannot be undone here.
+If cash is missing, it is not confirmed and the day stays open until it is there or the wrong entry is reversed. After the confirmation, enter a right entry first and reverse the wrong one afterwards, because the money has left the till.
 
-Reverse before you close your till. An entry of an earlier day, of another cashier, or paid through the bank still needs approval: open its receipt and ask for a reversal.
+The call over report shows every entry of every cashier, GF and loan repayments. An open report draws itself again after each new entry.
+
+The General Manager and the accountant can also press **Reverse** beside an entry of today on the report of any cashier. The cashier gets a notice, and the cashier's till must be open.
+
+An entry of an earlier day needs approval to reverse: open its receipt and ask.
+
+### Two accounts in one browser
+
+Choose your name at the top right, then **Open another account**. It opens in a new tab with an address of its own, so the two never mix. Up to five accounts can be open. Signing out closes only the one you are in.
 
 ### When the customer cannot pay
 
-Open **Loans**, then **Repay by bank or GF**, find the loan and choose **From the guarantee fund (GF)**. Write why. After the General Manager approves, the GF and the loan balance go down by the same amount.
+Open **More**, then **Pay a loan from the GF**, and find the loan. Write why. After the General Manager approves, the GF and the loan balance go down by the same amount.
 
 ### When the loan is repaid
 
-The GF is free again. A cashier enters it under **Guarantee fund**, then **Pay back GF**; the General Manager approves it before any cash is paid.
+The GF is free again. A cashier enters it under **More**, then **Pay back GF**; the General Manager approves it before any cash is paid.
 
-### Balance check, PAR and reconciliation
+### Reconcile, PAR and deposit reconciliation
 
-- **Balance check**: loan balance, what is due, GF and the latest payments of any customer. Under **New loan**, enter the amount wanted: KUDIX says **Allowed** or **Not allowed**, and how much GF is missing.
-- **The GF in red or green**, wherever you find a customer (the search at the top, Customers, Balance check, Deposits and New loan application): red means below 10%, so no loan. Green shows the largest loan the GF covers. Grey, "Held for a loan", means the GF is enough for the loan the customer has, but another loan needs its own 10%.
+- **Reconcile a customer account**: open **Reconcile** and find the customer. Choose **From** and **To**. Every GF deposit and loan repayment between the two dates is listed with its date, receipt, amount and who entered it, with totals. It can be printed.
+- **When the customer's card shows another balance**: on the same page, under **Compare with the customer's card**, enter the GF and the loan balance from the card. KUDIX says what is missing or entered too much, and shows the entry when one has exactly that amount. Enter the missing receipt or reverse the wrong entry, then compare again.
+- **Can this customer get a new loan?** is on the same page. Enter the amount wanted: KUDIX says **Allowed** or **Not allowed**, and how much GF is missing.
+- **The GF in red or green**, wherever you find a customer (the search at the top, Customers, Reconcile, Deposit and New loan application): red means below 10%, so no loan. Green shows the largest loan the GF covers. Grey, "Held for a loan", means the GF is enough for the loan the customer has, but another loan needs its own 10%.
 - **Loans, then Cashiers and PAR**: a cashier sees their own PAR and late customers. The General Manager and the accountant see all cashiers.
 - **Cash, then Deposit reconciliation**: every GF deposit and loan repayment of all areas. Compare with the receipt and the cash, tick, and **Mark ticked as checked**, or **Report a problem**. Open to every cashier, the accountant and the General Manager.
 

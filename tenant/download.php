@@ -3,7 +3,7 @@ declare(strict_types=1);
 /**
  * KUDIX MICRO BANKING: tenant/download.php
  * Serves private files after an authorization check.
- * Permission: any signed-in account (logo); kyc.view (customer_document); expenses.view (expense_receipt); deposit_checks.view (bank_slip)
+ * Permission: any signed-in account (logo); kyc.view (customer_document); expenses.view (expense_receipt)
  *
  * Complete page. Blocks marked KUDIX:BLOCK are identical in every page; edit them in
  * tools/blocks/ and run "php tools/sync_blocks.php --write".
@@ -104,12 +104,20 @@ function live_request(): bool { return ($_SERVER['HTTP_X_KUDIX_LIVE'] ?? '') ===
 // Session. Each portal has its own cookie name, cookie path and storage folder.
 $sessionDir = KUDIX_PRIVATE_DIR . '/sessions/' . KUDIX_PORTAL;
 if (!is_dir($sessionDir) && !@mkdir($sessionDir, 0700, true) && !is_dir($sessionDir)) { throw new RuntimeException('Session folder is not writable'); }
-session_name('KUDIX_' . strtoupper(KUDIX_PORTAL));
-session_start([
-    'save_path' => $sessionDir, 'use_strict_mode' => true, 'use_only_cookies' => true, 'gc_maxlifetime' => 86400,
-    'cookie_lifetime' => 0, 'cookie_path' => rtrim(str_replace('\\', '/', dirname((string) $_SERVER['SCRIPT_NAME'])), '/') . '/',
-    'cookie_secure' => $isHttps, 'cookie_httponly' => true, 'cookie_samesite' => 'Lax',
-] + (live_request() ? ['read_and_close' => true] : []));
+// Several staff accounts can be open in one browser, each at its own address: tenant/ for the first, u2/ to u5/ for the others (see .htaccess).
+// Each address has its own session cookie, so what one account does never lands in another.
+$slot = static fn(string $k): int => (int) ($_SERVER[$k] ?? $_SERVER["REDIRECT_$k"] ?? 0);
+define('KUDIX_SLOTS', KUDIX_IS_TENANT && $slot('KUDIX_SLOTS') === 1); define('KUDIX_SLOT', KUDIX_SLOTS ? min(5, max(1, $slot('KUDIX_SLOT'))) : 1);
+/** The address of one of these places, for links and cookies. */
+function slot_path(int $n): string { $home = rtrim(str_replace('\\', '/', dirname((string) $_SERVER['SCRIPT_NAME'])), '/'); return $n === 1 ? "$home/" : substr($home, 0, (int) strrpos($home, '/')) . "/u$n/"; }
+function open_session(int $slot): void
+{
+    session_start([
+        'save_path' => $GLOBALS['sessionDir'], 'use_strict_mode' => true, 'use_only_cookies' => true, 'gc_maxlifetime' => 86400,
+        'cookie_lifetime' => 0, 'cookie_path' => slot_path($slot), 'cookie_secure' => $GLOBALS['isHttps'], 'cookie_httponly' => true, 'cookie_samesite' => 'Lax',
+    ] + (live_request() ? ['read_and_close' => true] : []));
+}
+session_name('KUDIX_' . strtoupper(KUDIX_PORTAL)); open_session(KUDIX_SLOT);
 
 function csrf_token(): string { return $_SESSION['csrf'] ??= bin2hex(random_bytes(32)); }
 function csrf_field(): string { return '<input type="hidden" name="csrf" value="' . csrf_token() . '">'; }
@@ -329,10 +337,6 @@ if ($type === 'logo') {
     $file = one('SELECT receipt_path AS storage_path, reference AS original_name, branch_id, created_by FROM expenses WHERE tenant_id = ? AND id = ? AND receipt_path IS NOT NULL', [$me['tenant_id'], $id]);
     if ($file !== null && !($scope === 'tenant' || ($scope === 'branch' && in_array((int) $file['branch_id'], array_map('intval', $me['branch_ids']), true)) || ($scope === 'own' && (int) $file['created_by'] === (int) $me['id']))) { $file = null; }
     if ($file !== null) { $file['original_name'] .= '.' . pathinfo($file['storage_path'], PATHINFO_EXTENSION); }
-} elseif ($type === 'bank_slip') {
-    // The slip of cash that a cashier took to the bank: for that cashier and for whoever sees the call over report of the branch.
-    $scope = require_permission('deposit_checks.view'); $file = one('SELECT slip_path AS storage_path, reference AS original_name, branch_id, user_id FROM cashier_bankings WHERE tenant_id = ? AND id = ? AND slip_path IS NOT NULL', [$me['tenant_id'], $id]);
-    if ($file !== null && !($scope === 'tenant' || (int) $file['user_id'] === (int) $me['id'] || in_array((int) $file['branch_id'], array_map('intval', $me['branch_ids']), true))) { $file = null; } if ($file !== null) { $file['original_name'] .= '.' . pathinfo($file['storage_path'], PATHINFO_EXTENSION); }
 } elseif ($type === 'guarantor') {
     // Guarantors are seen by the people who may see the customer they stand for.
     $c = one('SELECT g.photo_path, c.branch_id, c.assigned_officer_id, c.created_by FROM customer_guarantors g JOIN customers c ON c.tenant_id = g.tenant_id AND c.id = g.customer_id WHERE g.tenant_id = ? AND g.id = ? AND g.photo_path IS NOT NULL', [$me['tenant_id'], $id]); $scope = $me['permissions']['customers.view'] ?? '';

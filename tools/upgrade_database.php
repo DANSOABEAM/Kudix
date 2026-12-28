@@ -307,6 +307,94 @@ END
 SQL];
 $steps[] = ['Record schema version 1.3.2', !$has('1.3.2'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.2', 'Cash that cashiers take to the bank, with the slip for the accountant')"];
 
+// Version 1.3.3: the bank slip comes first and shows GF and loan repayments, to compare with the entries. Older slips keep only their total.
+$steps[] = ['Add GF and loan repayments to the bank slips', !$column('cashier_bankings', 'gf_amount'), <<<'SQL'
+ALTER TABLE `cashier_bankings`
+  ADD COLUMN `gf_amount` DECIMAL(19,4) NULL DEFAULT NULL AFTER `amount`,
+  ADD COLUMN `loan_amount` DECIMAL(19,4) NULL DEFAULT NULL AFTER `gf_amount`,
+  ADD CONSTRAINT `ck_cashier_bankings_parts` CHECK (gf_amount IS NULL OR (gf_amount >= 0 AND loan_amount >= 0 AND amount = gf_amount + loan_amount)),
+  COMMENT='Collections a cashier took to the bank, from the bank slip: GF and loan repayments. The accountant confirms it when the entries of the day are equal'
+SQL];
+$steps[] = ['Protect the new amounts too, part 1', !$has('1.3.3'), 'DROP TRIGGER IF EXISTS trg_cashier_bankings_bu'];
+$steps[] = ['Protect the new amounts too, part 2', !$has('1.3.3'), <<<'SQL'
+CREATE TRIGGER trg_cashier_bankings_bu BEFORE UPDATE ON `cashier_bankings` FOR EACH ROW
+BEGIN
+  IF OLD.status <> 'waiting' OR NEW.status NOT IN ('received','refused','cancelled') OR NOT (OLD.`id` <=> NEW.`id`
+      AND OLD.`tenant_id` <=> NEW.`tenant_id`
+      AND OLD.`branch_id` <=> NEW.`branch_id`
+      AND OLD.`user_id` <=> NEW.`user_id`
+      AND OLD.`business_date` <=> NEW.`business_date`
+      AND OLD.`currency` <=> NEW.`currency`
+      AND OLD.`amount` <=> NEW.`amount`
+      AND OLD.`gf_amount` <=> NEW.`gf_amount`
+      AND OLD.`loan_amount` <=> NEW.`loan_amount`
+      AND OLD.`bank_reference` <=> NEW.`bank_reference`
+      AND OLD.`note` <=> NEW.`note`
+      AND OLD.`created_by` <=> NEW.`created_by`
+      AND OLD.`created_at` <=> NEW.`created_at`
+      AND OLD.`reference` <=> NEW.`reference`
+      AND OLD.`cash_account_id` <=> NEW.`cash_account_id`
+      AND OLD.`bank_account_id` <=> NEW.`bank_account_id`
+      AND OLD.`slip_path` <=> NEW.`slip_path`) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a bank deposit can only be received, refused or cancelled once';
+  END IF;
+  IF NEW.status = 'received' AND NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a received bank deposit needs a posted journal';
+  END IF;
+END
+SQL];
+$steps[] = ['Record schema version 1.3.3', !$has('1.3.3'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.3', 'Bank slips show GF and loan repayments, to compare with the entries of the day')"];
+
+// Version 1.3.4: customers' balances are compared with their cards. All three roles add customers and apply for loans; the accountant approves loans too.
+$steps[] = ['Add the checks of customer balances', !$column('balance_checks', 'id'), <<<'SQL'
+CREATE TABLE `balance_checks` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `customer_id` BIGINT UNSIGNED NOT NULL,
+  `business_date` DATE NOT NULL,
+  `currency` CHAR(3) NOT NULL,
+  `gf_system` DECIMAL(19,4) NOT NULL,
+  `gf_card` DECIMAL(19,4) NULL DEFAULT NULL,
+  `loan_system` DECIMAL(19,4) NOT NULL,
+  `loan_card` DECIMAL(19,4) NULL DEFAULT NULL,
+  `result` ENUM('equal','differs') NOT NULL,
+  `note` VARCHAR(500) NULL DEFAULT NULL,
+  `checked_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_balance_checks_tenant_row` (`tenant_id`,`id`),
+  KEY `ix_balance_checks_customer_id` (`tenant_id`,`customer_id`,`id`),
+  CONSTRAINT `fk_balance_checks_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_balance_checks_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_balance_checks_customer_id` FOREIGN KEY (`tenant_id`,`customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_balance_checks_checked_by` FOREIGN KEY (`tenant_id`,`checked_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_balance_checks_card` CHECK ((gf_card IS NOT NULL OR loan_card IS NOT NULL) AND COALESCE(gf_card, 0) >= 0 AND COALESCE(loan_card, 0) >= 0),
+  CONSTRAINT `ck_balance_checks_result` CHECK ((COALESCE(gf_card, gf_system) = gf_system AND COALESCE(loan_card, loan_system) = loan_system) = (result = 'equal'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Balances of a customer compared with the card of the customer. The latest row counts'
+SQL];
+foreach (['bu' => 'UPDATE', 'bd' => 'DELETE'] as $k => $on) { $steps[] = ["Protect the checks of customer balances: $on", (int) $one("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND trigger_name = 'trg_balance_checks_$k'") === 0, "CREATE TRIGGER trg_balance_checks_$k BEFORE $on ON `balance_checks` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: balance_checks is append-only';
+END"]; }
+foreach (['general_manager' => ['loan_applications.create', 'loan_applications.assess', 'savings_transactions.reverse', 'loans.reverse'], 'accountant' => ['customers.create', 'customers.edit', 'kyc.view', 'kyc.upload', 'customer_notes.view', 'customer_notes.create', 'loan_products.view', 'loan_applications.create', 'loan_applications.edit', 'loan_applications.assess', 'loan_applications.approve', 'loans.approve', 'approvals.approve', 'loan_collateral.view', 'loan_collateral.create', 'loan_collateral.edit', 'loan_recovery.view', 'loan_recovery.create']] as $role => $codes) {
+    $in = "'" . implode("','", $codes) . "'"; $list = implode(', ', $codes);
+    $steps[] = ["New institutions: $role may also use $list", !$has('1.3.4'), "INSERT IGNORE INTO role_template_permissions (role_template_id, permission_id) SELECT r.id, p.id FROM role_templates r JOIN permissions p ON p.code IN ($in) WHERE r.code = '$role'"];
+    $steps[] = ["Roles that exist: $role may also use $list", !$has('1.3.4'), "INSERT IGNORE INTO role_permissions (tenant_id, role_id, permission_id) SELECT r.tenant_id, r.id, p.id FROM roles r JOIN permissions p ON p.code IN ($in) WHERE r.code = '$role'"];
+}
+$steps[] = ['Loans that the General Manager approves can be approved by the accountant too', !$has('1.3.4'), "UPDATE loan_product_stages s JOIN roles r ON r.tenant_id = s.tenant_id AND r.id = s.role_id AND r.code = 'general_manager' SET s.role_id = NULL, s.name = IF(s.name = 'General Manager approval', 'Loan approval', s.name)"];
+$steps[] = ['Record schema version 1.3.4', !$has('1.3.4'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.4', 'Customer balances reconciled with their cards; the accountant approves loans too')"];
+
+// Version 1.3.5: collections come in cash only, from the cashier or the agent of the area. All three roles approve KYC.
+$steps[] = ['Areas may have an agent beside the cashier', !$column('areas', 'agent_user_id'), 'ALTER TABLE `areas` ADD COLUMN `agent_user_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `cashier_user_id`, ADD CONSTRAINT `fk_areas_agent_user_id` FOREIGN KEY (`tenant_id`,`agent_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT'];
+$steps[] = ['Describe the areas', !$has('1.3.5'), "ALTER TABLE `areas` COMMENT = 'Areas where the institution works, each with its cashier and agent'"];
+$steps[] = ['Describe the collections that cashiers hand in', !$has('1.3.5'), "ALTER TABLE `cashier_bankings` COMMENT = 'Collections a cashier handed in: GF and loan repayments. The accountant confirmed them against the entries of the day. Older rows may be bank slips'"];
+foreach (['accountant', 'cashier'] as $role) {
+    $steps[] = ["New institutions: $role may also approve KYC", !$has('1.3.5'), "INSERT IGNORE INTO role_template_permissions (role_template_id, permission_id) SELECT r.id, p.id FROM role_templates r JOIN permissions p ON p.code = 'kyc.review' WHERE r.code = '$role'"];
+    $steps[] = ["Roles that exist: $role may also approve KYC", !$has('1.3.5'), "INSERT IGNORE INTO role_permissions (tenant_id, role_id, permission_id) SELECT r.tenant_id, r.id, p.id FROM roles r JOIN permissions p ON p.code = 'kyc.review' WHERE r.code = '$role'"];
+}
+$steps[] = ['Record schema version 1.3.5', !$has('1.3.5'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.5', 'Collections in cash only, by the cashier or agent of the area; everyone approves KYC')"];
+
 $n = 0;
 foreach ($steps as [$what, $needed, $sql]) {
     if (!$needed) { continue; } $n++; echo ($check ? 'Would do: ' : 'Doing: ') . "$what\n";
