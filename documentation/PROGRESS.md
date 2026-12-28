@@ -1,8 +1,8 @@
 # KUDIX Progress Ledger
 
 - **Current phase:** 11 to 14 are finished and wait for the owner's approval. Phase 15 has not been started.
-- **Schema version:** 1.2.0 (changed on 2026-12-27 for messages; see `03_DATABASE_PLAN.md`). The practice copy on this computer is 1.2.0 too
-- **Last updated:** 2026-12-27
+- **Schema version:** 1.3.2 (changed on 2026-12-28 for cash sent to the bank; see `03_DATABASE_PLAN.md`). The practice copy on this computer is 1.3.2 too
+- **Last updated:** 2026-12-28
 
 ## Phases
 
@@ -642,7 +642,53 @@ Upgraded on 2026-12-27 with the owner's approval: schema 1.1.0; institution ONE 
 
 Upgraded to schema 1.2.0 on 2026-12-27 with the owner's approval. The backup from just before is `W:\xamp\kudix_private\backups\kudix-before-1.2.0-20261227-083232.sql`; it was restored on a separate server and compared before the upgrade. No existing record changed. All five jobs are scheduled in Windows: **KUDIX messages** every minute, and since the same day **KUDIX subscriptions** daily at 00:15 Ghana time, which is 16:15 (17:15 in summer) on this computer's clock. **KUDIX backup** runs daily at 23:30 Ghana time (15:30 here, 16:30 in summer) into `C:\kudix_backups`, encrypted, kept 30 days, with the read-only account `kudix_backup`. The first backup was restored on a separate server on 2026-12-27 in 13 seconds and all 17 checks were OK. C: and W: are on one physical disk, so copies elsewhere are still needed. **KUDIX payments** runs every minute and **KUDIX cleanup** daily at 01:00 Ghana time (17:00 here, 18:00 in summer).
 
+## Guarantee fund, areas and three roles (2026-12-28, on the owner's order)
+
+- Three roles: General Manager, Accountant, Cashier. Institutions registered from now on start with these.
+- Every customer has a loan repayment account (from 100000001000) and a GF account (from 200000001000).
+- A loan application cannot be sent before the GF holds the percentage set on the loan product. The General Manager approves every loan.
+- New pages: `areas.php`, `balance.php`, `deposit_reconcile.php`. Cashiers with till, limits and areas are created on `staff_member.php`.
+- Guarantors with picture belong to the customer and are copied to each application.
+- Rules: `02_FINANCIAL_POLICIES.md` section 16. How to work: `DAILY_BANKING_GUIDE.md` section 0.
+- Tests: new suite `tests/guarantee_test.php` (101 checks). The older suites run with `tests/roles.php`, the wider set of roles. All suites pass. Two timed out or differed by a time stamp when many ran together, and passed alone.
+
+**Day close (2026-12-28).** The Close day button always shows, and is switched off until the list above it is empty. The General Manager and the accountant can close a till left open and cancel an old collector handover on the same page. Before this, nobody with the three roles could clear a collector handover, so the day could not close. 17 new checks in `tests/guarantee_test.php` (118).
+
+**GF in red or green (2026-12-28, asked by the owner).** The GF must be at least 10% of the loan. New block `GFCHECK` works out what a customer's free GF covers; the top search, Customers, the customer page, Balance check, GF deposits and New loan application show it in red (below 10%, no loan), green (largest loan covered) or grey (held for the running loan). New loan application does not open for a customer in red or grey, and the server refuses an amount above what the GF covers. Balance check has a box to try an amount. `guarantee_test.php` covers one pesewa below 10% and exactly 10%.
+
+**Practice copy.** Backup from just before: `W:\xamp\kudix_private\backups\kudix-before-1.3.0-20261227-221815` (`.sql`, `-uploads`, `-code.zip`). Its database was restored on a separate server, where the whole change was rehearsed. In Success MME 12 staff accounts and in institution TWO one account were suspended, not deleted; 8 open requests were cancelled; applications under review went back to draft; six areas were made up for the trial; running loans got GF deposits of the example 10%. Loan LA-000001 has none, because its customer is suspended.
+
+**Practice copy cleaned (2026-12-28, on the owner's order).** Backup: `W:\xamp\kudix_private\backups\kudix-before-cleaning-20261228-000435` (`.sql`, `-uploads`). Removed from Success MME: savings, susu, fixed deposits, agents, collectors, their entries in the books, 5 first example customers with 2 loans, 12 suspended staff accounts and 10 switched-off roles. Kept unchanged: 28 customers, 16 loans, 28 GF accounts (GHS 8,050.00), 7 areas, expenses and budgets. 25 old loan payouts and repayments that went through savings accounts are now cash at the till of that day; till days and vaults were worked out again; a GHS 35,000.00 bank deposit of savings money was removed. The append-only guards were lifted for this one change and are all back (91). Rehearsed twice on a copy with the same result.
+
+## One page for deposits, and the call over report (2026-12-28)
+
+**Asked for by the owner:** one page for loan repayments and GF deposits that finds the customer by account number, and a call over report for cashiers with totals and reversal of wrong entries without a manager's approval.
+
+- New pages `tenant/take_deposit.php` (menu **Deposits**) and `tenant/call_over.php` (**Cash**, then **Call over report**). Shared block `CALLOVER`. Links, menus, task list, dashboard and assistant lead to them.
+- `counter.php` stays for paying back GF, and `loan_repay.php` for payments by bank, from the GF and early settlement.
+- The rules are in `02_FINANCIAL_POLICIES.md`, section 16. New table `cashier_bankings` (schema 1.3.1).
+- Also corrected: the table on **Deposit reconciliation** was laid out wrongly because of a style meant for tick boxes.
+- Tests: the new checks are in `tests/guarantee_test.php` (192 checks in all).
+
+
+## Cash to the bank with a slip for the accountant (2026-12-28)
+
+**Asked for by the owner:** the cashier sends the money to the bank and gives the accountant the bank slip.
+
+- **Call over report:** the cashier enters bank account, amount and slip number, with an optional picture or PDF. The printed page has places for the cashier and the accountant to sign. The accountant or the General Manager presses **Slip received** or **Refuse**.
+- Receiving posts one journal: debit bank account, credit till. Before that nothing moves. This replaces the amount that was only compared.
+- A waiting slip is shown on **My till**, **Tills and vaults** and **Day close**. The till and the day cannot close until it is received, refused or cancelled.
+- The vault stays available for branches that use one.
+- Rules: `02_FINANCIAL_POLICIES.md`, section 16. Schema 1.3.2. Tests: `tests/guarantee_test.php`.
+- Limit: a slip received by mistake cannot be undone on this page. The cash is brought back with **Tills and vaults**, from the bank to a vault, with approval.
+
 ## Known issues and limits
+
+- Cashiers can reverse their own entries of the day without approval, as the owner asked. Someone could take cash, print a receipt and then reverse the entry. The notice, the message to the customer, the audit log and the crossed-out line on the report are what reveals it, so the General Manager should look at reversed entries every day.
+
+- GF: the percentage in the practice copy (10%) is an example, not a policy. The owner has to set it (Q18).
+- Report lists, message settings and account lists still name susu, fixed deposits, agents and collectors, though the practice copy has no such records.
+- The video course shows the menus and roles from before version 1.3.0.
 
 - Plan limits block a move to a smaller plan. Branch, staff and customer limits are enforced.
 - Subscription payments are entered by hand; there is no online collection.

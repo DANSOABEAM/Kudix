@@ -16,7 +16,7 @@ $db = new PDO("mysql:host={$c['host']};port={$c['port']};dbname={$c['name']};cha
 $db->exec("SET time_zone = '+00:00'");
 if ((int) $db->query('SELECT (SELECT COUNT(*) FROM platform_admins) + (SELECT COUNT(*) FROM tenants)')->fetchColumn() > 0) { fwrite(STDERR, "Refusing to run: import database.sql into a new, empty test database first.\n"); exit(2); }
 
-require __DIR__ . '/support.php';
+require __DIR__ . '/support.php'; require __DIR__ . '/roles.php';
 
 $root = dirname(__DIR__); $dir = sys_get_temp_dir() . '/kudix_auth_test_' . bin2hex(random_bytes(4)); mkdir($dir); $server = null;
 try {
@@ -59,7 +59,7 @@ try {
     check('Sign-out by link does nothing', $sa->get('/super_admin/logout.php')->place === 'dashboard.php' && $sa->get('/super_admin/dashboard.php')->status === 200);
 
     // ------------------------------------------------------------ Two tenants
-    $hash = password_hash($strong, PASSWORD_DEFAULT); $t = [];
+    $hash = password_hash($strong, PASSWORD_DEFAULT); $t = []; wide_roles();
     foreach (['A' => '<b>Alpha</b> Savings', 'B' => 'Beta Finance'] as $x => $name) {
         $id = add('tenants', ['code' => "TST$x", 'name' => $name, 'email' => 'x@example.invalid', 'phone' => '0', 'country_code' => 'GH', 'status' => 'active']); $f = ['tenant_id' => $id];
         add('tenant_settings', $f + ['currency' => 'GHS', 'timezone' => 'Africa/Accra', 'locale' => 'en-GH', 'date_format' => 'd/m/Y', 'business_date' => '2026-01-01']);

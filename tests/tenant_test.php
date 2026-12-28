@@ -14,7 +14,7 @@ $db = new PDO("mysql:host={$c['host']};port={$c['port']};dbname={$c['name']};cha
 $db->exec("SET time_zone = '+00:00'");
 if ((int) $db->query('SELECT (SELECT COUNT(*) FROM platform_admins) + (SELECT COUNT(*) FROM tenants)')->fetchColumn() > 0) { fwrite(STDERR, "Refusing to run: import database.sql into a new, empty test database first.\n"); exit(2); }
 if (!extension_loaded('gd')) { fwrite(STDERR, "Run with -d extension=gd, so that the logo can be tested.\n"); exit(2); }
-require __DIR__ . '/support.php';
+require __DIR__ . '/support.php'; require __DIR__ . '/roles.php';
 
 $root = dirname(__DIR__); $dir = sys_get_temp_dir() . '/kudix_tenant_test_' . bin2hex(random_bytes(4)); $server = null; $strong = 'Copper-river-lantern-58';
 foreach (['', '/logs', '/outbox', '/sessions', '/uploads'] as $x) { mkdir($dir . $x); }
@@ -30,7 +30,7 @@ try {
     run("INSERT INTO platform_admins (platform_role_id, full_name, email, password_hash, status, must_change_password) SELECT id, 'Super', 'sa@example.invalid', ?, 'active', 0 FROM platform_roles WHERE code = 'super_admin'", [$hash]);
     $sa = new Browser($url); $sa->post('/super_admin/login.php', ['step' => 'password', 'username' => 'sa@example.invalid', 'password' => $strong]); $plan = value("SELECT id FROM subscription_plans WHERE code = 'starter'");
     $sa->post("/super_admin/plans.php?edit=$plan", ['id' => $plan, 'name' => 'Starter', 'currency' => 'GHS', 'monthly_price' => '100', 'annual_price' => '1000', 'trial_days' => '30', 'grace_days' => '5', 'limit_branches' => '3', 'limit_users' => '6', 'limit_customers' => '500', 'limit_storage_mb' => '100', 'modules' => ['savings'], 'is_active' => '1']);
-    foreach (['ONE', 'TWO'] as $code) { $sa->post('/super_admin/add_tenant.php', ['name' => "Institution $code", 'code' => $code, 'email' => 'i@example.invalid', 'phone' => '0244123456', 'admin_name' => "Admin $code", 'admin_username' => 'admin', 'admin_email' => 'admin@example.invalid', 'plan_id' => $plan, 'billing_cycle' => 'monthly']); }
+    wide_roles(); foreach (['ONE', 'TWO'] as $code) { $sa->post('/super_admin/add_tenant.php', ['name' => "Institution $code", 'code' => $code, 'email' => 'i@example.invalid', 'phone' => '0244123456', 'admin_name' => "Admin $code", 'admin_username' => 'admin', 'admin_email' => 'admin@example.invalid', 'plan_id' => $plan, 'billing_cycle' => 'monthly']); } plain_admins();
     [$a, $b] = [(int) value("SELECT id FROM tenants WHERE code = 'ONE'"), (int) value("SELECT id FROM tenants WHERE code = 'TWO'")]; run("UPDATE users SET password_hash = ?, status = 'active', must_change_password = 0", [$hash]);
     $enter = static function (string $user, string $code = 'ONE') use ($url, $strong): Browser { $x = new Browser($url); $x->post('/tenant/login.php', ['step' => 'password', 'code' => $code, 'username' => $user, 'password' => $strong]); return $x; };
     $role = static fn(string $code, ?int $t = null): int => (int) value('SELECT id FROM roles WHERE tenant_id = ? AND code = ?', [$t ?? $a, $code]); $uid = static fn(string $u, ?int $t = null): int => (int) value('SELECT id FROM users WHERE tenant_id = ? AND username = ?', [$t ?? $a, $u]);

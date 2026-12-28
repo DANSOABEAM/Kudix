@@ -1,8 +1,8 @@
 -- ====================================================================
 -- KUDIX MICRO BANKING - complete database script
--- Schema version : 1.2.0
+-- Schema version : 1.3.0
 -- Works on       : MySQL 8.0.16+ and MariaDB 10.4+
--- Contents       : 134 tables, 497 foreign keys, 89 triggers, baseline data
+-- Contents       : 137 tables, 511 foreign keys, 91 triggers, baseline data
 --
 -- BEFORE IMPORT: create an EMPTY database (utf8mb4_unicode_ci), select it
 -- in phpMyAdmin, then import this file. See documentation/INSTALL_DATABASE.md.
@@ -795,11 +795,29 @@ CREATE TABLE `job_runs` (
 -- CUSTOMERS AND KYC
 -- --------------------------------------------------------------------
 
+CREATE TABLE `areas` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `name` VARCHAR(100) NOT NULL,
+  `cashier_user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_areas_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_areas_name` (`tenant_id`,`name`),
+  CONSTRAINT `fk_areas_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_areas_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_areas_cashier_user_id` FOREIGN KEY (`tenant_id`,`cashier_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Areas where the institution works, each with its cashier';
+
 CREATE TABLE `customers` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `tenant_id` BIGINT UNSIGNED NOT NULL,
   `branch_id` BIGINT UNSIGNED NOT NULL,
   `customer_number` VARCHAR(40) NOT NULL,
+  `loan_account_number` VARCHAR(40) NULL DEFAULT NULL,
   `customer_type` ENUM('individual','joint','group','corporate') NOT NULL DEFAULT 'individual',
   `display_name` VARCHAR(190) NOT NULL,
   `phone` VARCHAR(20) NULL DEFAULT NULL,
@@ -810,6 +828,7 @@ CREATE TABLE `customers` (
   `status` ENUM('pending','active','inactive','suspended','closed') NOT NULL DEFAULT 'pending',
   `kyc_status` ENUM('incomplete','submitted','approved','rejected','expired') NOT NULL DEFAULT 'incomplete',
   `photo_path` VARCHAR(255) NULL DEFAULT NULL,
+  `area_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `assigned_officer_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `joined_on` DATE NOT NULL,
   `created_by` BIGINT UNSIGNED NULL DEFAULT NULL,
@@ -819,12 +838,14 @@ CREATE TABLE `customers` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_customers_tenant_row` (`tenant_id`,`id`),
   UNIQUE KEY `uq_customers_customer_number` (`tenant_id`,`customer_number`),
+  UNIQUE KEY `uq_customers_loan_account_number` (`tenant_id`,`loan_account_number`),
   KEY `ix_customers_display_name` (`tenant_id`,`display_name`),
   KEY `ix_customers_phone` (`tenant_id`,`phone`),
   KEY `ix_customers_branch_id_status` (`tenant_id`,`branch_id`,`status`),
   KEY `ix_customers_kyc_status` (`tenant_id`,`kyc_status`),
   CONSTRAINT `fk_customers_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_customers_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_customers_area_id` FOREIGN KEY (`tenant_id`,`area_id`) REFERENCES `areas` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_customers_assigned_officer_id` FOREIGN KEY (`tenant_id`,`assigned_officer_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_customers_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Common details for every customer type';
@@ -983,6 +1004,32 @@ CREATE TABLE `customer_kyc_reviews` (
   CONSTRAINT `fk_customer_kyc_reviews_customer_id` FOREIGN KEY (`tenant_id`,`customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_customer_kyc_reviews_reviewed_by` FOREIGN KEY (`tenant_id`,`reviewed_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='KYC decisions';
+
+CREATE TABLE `customer_guarantors` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `customer_id` BIGINT UNSIGNED NOT NULL,
+  `full_name` VARCHAR(150) NOT NULL,
+  `phone` VARCHAR(20) NOT NULL,
+  `alt_phone` VARCHAR(20) NULL DEFAULT NULL,
+  `id_type` VARCHAR(40) NULL DEFAULT NULL,
+  `id_number` VARCHAR(60) NULL DEFAULT NULL,
+  `relationship` VARCHAR(60) NULL DEFAULT NULL,
+  `occupation` VARCHAR(100) NULL DEFAULT NULL,
+  `workplace` VARCHAR(150) NULL DEFAULT NULL,
+  `address` VARCHAR(255) NULL DEFAULT NULL,
+  `photo_path` VARCHAR(255) NULL DEFAULT NULL,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `created_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_customer_guarantors_tenant_row` (`tenant_id`,`id`),
+  KEY `ix_customer_guarantors_customer_id` (`tenant_id`,`customer_id`),
+  CONSTRAINT `fk_customer_guarantors_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_customer_guarantors_customer_id` FOREIGN KEY (`tenant_id`,`customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_customer_guarantors_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='People who stand for a customer, recorded at registration';
 
 CREATE TABLE `customer_consents` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -1193,6 +1240,7 @@ CREATE TABLE `savings_products` (
   `code` VARCHAR(30) NOT NULL,
   `name` VARCHAR(150) NOT NULL,
   `category` ENUM('ordinary','daily','weekly','monthly','group','children','target','special','susu_linked') NOT NULL DEFAULT 'ordinary',
+  `is_guarantee_fund` TINYINT(1) NOT NULL DEFAULT 0,
   `currency` CHAR(3) NOT NULL,
   `min_opening_balance` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `min_balance` DECIMAL(19,4) NOT NULL DEFAULT 0,
@@ -1274,6 +1322,7 @@ CREATE TABLE `loan_products` (
   `penalty_cap_percent` DECIMAL(9,6) NULL DEFAULT NULL,
   `early_settlement_rule` ENUM('interest_to_date','full_interest','rebate') NOT NULL DEFAULT 'interest_to_date',
   `rebate_percent` DECIMAL(9,6) NULL DEFAULT NULL,
+  `gf_percent` DECIMAL(9,6) NULL DEFAULT NULL,
   `min_guarantors` INT UNSIGNED NOT NULL DEFAULT 0,
   `collateral_required` TINYINT(1) NOT NULL DEFAULT 0,
   `eligibility_rules` JSON NULL,
@@ -1289,6 +1338,7 @@ CREATE TABLE `loan_products` (
   CONSTRAINT `ck_loan_products_amount` CHECK (min_amount > 0 AND max_amount >= min_amount),
   CONSTRAINT `ck_loan_products_term` CHECK (min_term > 0 AND max_term >= min_term),
   CONSTRAINT `ck_loan_products_rate` CHECK (interest_rate >= 0),
+  CONSTRAINT `ck_loan_products_gf` CHECK (gf_percent IS NULL OR (gf_percent >= 0 AND gf_percent <= 100)),
   CONSTRAINT `ck_loan_products_days` CHECK (day_count IN (360,365,366))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Loan calculation, penalty and allocation rules';
 
@@ -2115,10 +2165,20 @@ CREATE TABLE `loan_applications` (
   `loan_product_id` BIGINT UNSIGNED NOT NULL,
   `requested_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `requested_term` INT UNSIGNED NOT NULL DEFAULT 1,
+  `applied_on` DATE NULL DEFAULT NULL,
+  `repayment_frequency` ENUM('monthly','daily','weekly','biweekly','quarterly','bullet') NULL DEFAULT NULL,
+  `first_repayment_on` DATE NULL DEFAULT NULL,
+  `last_repayment_on` DATE NULL DEFAULT NULL,
+  `gf_percent` DECIMAL(9,6) NULL DEFAULT NULL,
+  `gf_required` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `purpose` VARCHAR(255) NOT NULL,
   `monthly_income` DECIMAL(19,4) NULL DEFAULT NULL,
   `existing_debt` DECIMAL(19,4) NULL DEFAULT NULL,
+  `monthly_expenses` DECIMAL(19,4) NULL DEFAULT NULL,
+  `other_repayments` DECIMAL(19,4) NULL DEFAULT NULL,
+  `officer_comment` VARCHAR(1000) NULL DEFAULT NULL,
   `employment_details` VARCHAR(255) NULL DEFAULT NULL,
+  `area_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `assigned_officer_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `current_stage_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `approved_amount` DECIMAL(19,4) NULL DEFAULT NULL,
@@ -2138,6 +2198,7 @@ CREATE TABLE `loan_applications` (
   CONSTRAINT `fk_loan_applications_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_applications_customer_id` FOREIGN KEY (`tenant_id`,`customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_applications_loan_product_id` FOREIGN KEY (`tenant_id`,`loan_product_id`) REFERENCES `loan_products` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_applications_area_id` FOREIGN KEY (`tenant_id`,`area_id`) REFERENCES `areas` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_applications_assigned_officer_id` FOREIGN KEY (`tenant_id`,`assigned_officer_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_applications_current_stage_id` FOREIGN KEY (`tenant_id`,`current_stage_id`) REFERENCES `loan_product_stages` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_applications_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
@@ -2294,6 +2355,10 @@ CREATE TABLE `loan_guarantors` (
   `id_number` VARCHAR(60) NULL DEFAULT NULL,
   `address` VARCHAR(255) NULL DEFAULT NULL,
   `relationship` VARCHAR(60) NULL DEFAULT NULL,
+  `occupation` VARCHAR(100) NULL DEFAULT NULL,
+  `workplace` VARCHAR(150) NULL DEFAULT NULL,
+  `photo_path` VARCHAR(255) NULL DEFAULT NULL,
+  `customer_guarantor_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `guaranteed_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `status` ENUM('pending','verified','rejected','released') NOT NULL DEFAULT 'pending',
   `released_at` DATETIME NULL DEFAULT NULL,
@@ -2304,6 +2369,7 @@ CREATE TABLE `loan_guarantors` (
   CONSTRAINT `fk_loan_guarantors_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_guarantors_loan_application_id` FOREIGN KEY (`tenant_id`,`loan_application_id`) REFERENCES `loan_applications` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_guarantors_customer_id` FOREIGN KEY (`tenant_id`,`customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_guarantors_customer_guarantor_id` FOREIGN KEY (`tenant_id`,`customer_guarantor_id`) REFERENCES `customer_guarantors` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `ck_loan_guarantors_amount` CHECK (guaranteed_amount >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Guarantors and commitments';
 
@@ -2469,7 +2535,7 @@ CREATE TABLE `loan_repayments` (
   `notes` VARCHAR(500) NULL DEFAULT NULL,
   `loan_id` BIGINT UNSIGNED NOT NULL,
   `repayment_type` ENUM('regular','partial','advance','early_settlement','recovery') NOT NULL DEFAULT 'regular',
-  `method` ENUM('cash','savings','bank','mobile_money') NOT NULL,
+  `method` ENUM('cash','savings','bank','mobile_money','gf') NOT NULL,
   `principal_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `interest_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `fees_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
@@ -2517,6 +2583,29 @@ CREATE TABLE `loan_repayment_allocations` (
   CONSTRAINT `fk_loan_repayment_allocations_loan_schedule_item_id` FOREIGN KEY (`tenant_id`,`loan_schedule_item_id`) REFERENCES `loan_schedule_items` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `ck_loan_repayment_allocations_amount` CHECK (amount > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Repayment split by instalment and component';
+
+CREATE TABLE `deposit_reconciliations` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `savings_transaction_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `loan_repayment_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `result` ENUM('matched','problem') NOT NULL,
+  `note` VARCHAR(500) NULL DEFAULT NULL,
+  `checked_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_deposit_reconciliations_tenant_row` (`tenant_id`,`id`),
+  KEY `ix_deposit_reconciliations_savings_transaction_id` (`tenant_id`,`savings_transaction_id`),
+  KEY `ix_deposit_reconciliations_loan_repayment_id` (`tenant_id`,`loan_repayment_id`),
+  CONSTRAINT `fk_deposit_reconciliations_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_deposit_reconciliations_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_deposit_reconciliations_savings_transaction_id` FOREIGN KEY (`tenant_id`,`savings_transaction_id`) REFERENCES `savings_transactions` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_deposit_reconciliations_loan_repayment_id` FOREIGN KEY (`tenant_id`,`loan_repayment_id`) REFERENCES `loan_repayments` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_deposit_reconciliations_checked_by` FOREIGN KEY (`tenant_id`,`checked_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_deposit_reconciliations_item` CHECK ((savings_transaction_id IS NULL) <> (loan_repayment_id IS NULL)),
+  CONSTRAINT `ck_deposit_reconciliations_note` CHECK (result <> 'problem' OR note IS NOT NULL)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Checks of customer deposits against receipts and cash. The latest row counts';
 
 CREATE TABLE `loan_charges` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -2942,6 +3031,42 @@ CREATE TABLE `bank_accounts` (
   CONSTRAINT `fk_bank_accounts_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_bank_accounts_gl_account_id` FOREIGN KEY (`tenant_id`,`gl_account_id`) REFERENCES `gl_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Institution bank accounts';
+
+CREATE TABLE `cashier_bankings` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `user_id` BIGINT UNSIGNED NOT NULL,
+  `business_date` DATE NOT NULL,
+  `currency` CHAR(3) NOT NULL,
+  `amount` DECIMAL(19,4) NOT NULL,
+  `bank_reference` VARCHAR(80) NULL DEFAULT NULL,
+  `note` VARCHAR(300) NULL DEFAULT NULL,
+  `reference` VARCHAR(40) NULL DEFAULT NULL,
+  `cash_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `bank_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `slip_path` VARCHAR(255) NULL DEFAULT NULL,
+  `status` ENUM('waiting','received','refused','cancelled') NOT NULL DEFAULT 'waiting',
+  `journal_entry_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `decided_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `decided_at` DATETIME NULL DEFAULT NULL,
+  `decision_note` VARCHAR(500) NULL DEFAULT NULL,
+  `created_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cashier_bankings_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_cashier_bankings_reference` (`tenant_id`,`reference`),
+  KEY `ix_cashier_bankings_day` (`tenant_id`,`business_date`,`user_id`),
+  CONSTRAINT `fk_cashier_bankings_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cashier_bankings_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cashier_bankings_user_id` FOREIGN KEY (`tenant_id`,`user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cashier_bankings_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cashier_bankings_cash_account_id` FOREIGN KEY (`tenant_id`,`cash_account_id`) REFERENCES `cash_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cashier_bankings_bank_account_id` FOREIGN KEY (`tenant_id`,`bank_account_id`) REFERENCES `bank_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cashier_bankings_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cashier_bankings_decided_by` FOREIGN KEY (`tenant_id`,`decided_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_cashier_bankings_amount` CHECK (amount >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Cash a cashier took to the bank, for the day it was entered. The accountant receives the slip; then it leaves the till';
 
 CREATE TABLE `bank_statement_lines` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -3582,6 +3707,45 @@ END$$
 CREATE TRIGGER trg_audit_logs_bd BEFORE DELETE ON `audit_logs` FOR EACH ROW
 BEGIN
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: audit_logs is append-only';
+END$$
+
+CREATE TRIGGER trg_deposit_reconciliations_bu BEFORE UPDATE ON `deposit_reconciliations` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: deposit_reconciliations is append-only';
+END$$
+
+CREATE TRIGGER trg_deposit_reconciliations_bd BEFORE DELETE ON `deposit_reconciliations` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: deposit_reconciliations is append-only';
+END$$
+
+CREATE TRIGGER trg_cashier_bankings_bu BEFORE UPDATE ON `cashier_bankings` FOR EACH ROW
+BEGIN
+  IF OLD.status <> 'waiting' OR NEW.status NOT IN ('received','refused','cancelled') OR NOT (OLD.`id` <=> NEW.`id`
+      AND OLD.`tenant_id` <=> NEW.`tenant_id`
+      AND OLD.`branch_id` <=> NEW.`branch_id`
+      AND OLD.`user_id` <=> NEW.`user_id`
+      AND OLD.`business_date` <=> NEW.`business_date`
+      AND OLD.`currency` <=> NEW.`currency`
+      AND OLD.`amount` <=> NEW.`amount`
+      AND OLD.`bank_reference` <=> NEW.`bank_reference`
+      AND OLD.`note` <=> NEW.`note`
+      AND OLD.`created_by` <=> NEW.`created_by`
+      AND OLD.`created_at` <=> NEW.`created_at`
+      AND OLD.`reference` <=> NEW.`reference`
+      AND OLD.`cash_account_id` <=> NEW.`cash_account_id`
+      AND OLD.`bank_account_id` <=> NEW.`bank_account_id`
+      AND OLD.`slip_path` <=> NEW.`slip_path`) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a bank deposit can only be received, refused or cancelled once';
+  END IF;
+  IF NEW.status = 'received' AND NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a received bank deposit needs a posted journal';
+  END IF;
+END$$
+
+CREATE TRIGGER trg_cashier_bankings_bd BEFORE DELETE ON `cashier_bankings` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cashier_bankings is append-only';
 END$$
 
 CREATE TRIGGER trg_customer_kyc_reviews_bu BEFORE UPDATE ON `customer_kyc_reviews` FOR EACH ROW
@@ -5042,6 +5206,10 @@ INSERT INTO `permissions` (`code`,`module`,`action`,`scope`,`description`) VALUE
 ('kyc.review','kyc','review','tenant','Review: kyc'),
 ('customer_notes.view','customer_notes','view','tenant','View: customer notes'),
 ('customer_notes.create','customer_notes','create','tenant','Create: customer notes'),
+('areas.view','areas','view','tenant','View: areas'),
+('areas.edit','areas','edit','tenant','Edit: areas'),
+('deposit_checks.view','deposit_checks','view','tenant','View: deposit reconciliation'),
+('deposit_checks.create','deposit_checks','create','tenant','Create: deposit reconciliation'),
 ('savings_products.view','savings_products','view','tenant','View: savings products'),
 ('savings_products.create','savings_products','create','tenant','Create: savings products'),
 ('savings_products.edit','savings_products','edit','tenant','Edit: savings products'),
@@ -5212,71 +5380,22 @@ SELECT r.id, p.id FROM `platform_roles` r JOIN `permissions` p ON p.code IN ('pl
 WHERE r.code = 'platform_billing';
 
 INSERT INTO `role_templates` (`code`,`name`,`description`,`default_scope`) VALUES
-('tenant_admin','Tenant Administrator','Configuration, staff and roles; no posting rights','tenant'),
-('operations_manager','Operations Manager','Operational approvals and oversight','tenant'),
-('branch_manager','Branch Manager','Branch approvals and performance','branch'),
-('accountant','Accountant','Chart of accounts, journals, periods and statements','tenant'),
-('cashier','Cashier','Vault and till funding','branch'),
-('teller','Teller','Deposits, withdrawals and repayments within limits','own'),
-('loan_officer','Loan Officer','Applications, assessment and follow-up','own'),
-('credit_manager','Credit Manager','Loan approval, restructuring and recovery','tenant'),
-('field_officer','Field Officer','Susu collections and remittance','own'),
-('customer_service','Customer Service','Registration and enquiries','branch'),
-('agent','Agent','Permitted agency services','own'),
-('auditor','Auditor','Read-only access including audit events','tenant'),
-('general_manager','General Manager','Every page and action, for an owner or manager; a second person still approves their requests','tenant');
+('general_manager','General Manager','Approves loans, customers and accounting requests; manages areas, staff and settings','tenant'),
+('accountant','Accountant','Accounts, journals, periods, statements, cash funding and deposit reconciliation','tenant'),
+('cashier','Cashier','Customers, loan applications, GF deposits, loan repayments, own PAR and deposit reconciliation','tenant');
 
 INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','settings.view','settings.edit','branches.view','branches.create','branches.edit','staff.view','staff.create','staff.edit','staff.suspend','roles.view','roles.create','roles.edit','roles.assign','audit.view','audit.export','support.view','support.create','support_access.view','support_access.approve','customers.view','savings_products.view','savings_products.create','savings_products.edit','susu_products.view','susu_products.create','susu_products.edit','routes.view','routes.create','routes.edit','loan_products.view','loan_products.create','loan_products.edit','tellers.view','tellers.create','tellers.edit','agents.view','accounts.view','gl_mappings.view','integrations.view','integrations.edit','integrations.test','messages.view','messages.create','messages.edit','messages.send','reports_customers.view','reports_savings.view','reports_loans.view','reports_cash.view','reports_financial.view','fixed_deposits.view','fixed_deposits.edit')
-WHERE r.code = 'tenant_admin';
+SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.scope = 'tenant' AND p.module NOT IN ('savings_products','savings_interest','susu_products','susu_accounts','susu_collections','susu_payouts','routes','remittances','fixed_deposits','agents','agent_services','agent_settlements')
+ AND p.code NOT IN ('savings_accounts.create','savings_accounts.close','savings_transactions.deposit','savings_transactions.withdraw','savings_transactions.transfer','savings_transactions.charge','loan_applications.create','loan_applications.assess','loans.repay','loans.disburse','teller_sessions.open','teller_sessions.close','savings_transactions.reverse','loans.charge','loans.restructure','loans.write_off','loans.reverse','cash.transfer','cash.reverse','expenses.create','expenses.post','expenses.reverse','other_income.create','other_income.post','other_income.reverse','budgets.create','budgets.edit','payments.create','journals.create','journals.post','journals.reverse')
+WHERE r.code = 'general_manager';
 
 INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','branches.view','staff.view','approvals.view','approvals.approve','support.view','customers.view','customers.approve','kyc.view','customer_notes.view','savings_products.view','savings_accounts.view','savings_accounts.approve','savings_transactions.view','savings_transactions.approve','savings_transactions.reverse','savings_interest.view','susu_products.view','susu_accounts.view','susu_collections.view','susu_collections.approve','susu_collections.reverse','susu_payouts.view','susu_payouts.approve','susu_payouts.reverse','routes.view','routes.create','routes.edit','remittances.view','remittances.approve','remittances.reverse','loan_products.view','loan_applications.view','loans.view','loans.approve','loans.reverse','loan_collateral.view','loan_recovery.view','tellers.view','teller_sessions.view','teller_sessions.approve','cash.view','cash.approve','cash.reverse','agents.view','agents.approve','agent_services.view','agent_settlements.view','agent_settlements.approve','agent_settlements.reverse','accounts.view','gl_mappings.view','journals.view','periods.view','bank_accounts.view','reconciliations.view','reconciliations.approve','fixed_deposits.view','fixed_deposits.approve','fixed_deposits.reverse','expenses.view','expenses.approve','expenses.reverse','other_income.view','other_income.approve','other_income.reverse','budgets.view','integrations.view','payments.view','payments.approve','payments.reconcile','messages.view','reports_customers.view','reports_customers.export','reports_savings.view','reports_savings.export','reports_loans.view','reports_loans.export','reports_cash.view','reports_cash.export','reports_financial.view','reports_financial.export','fixed_deposits.break','budgets.approve','payments.create','payments.export')
-WHERE r.code = 'operations_manager';
-
-INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','branches.view','staff.view','approvals.view','approvals.approve','support.view','customers.view','customers.approve','kyc.view','kyc.review','customer_notes.view','savings_products.view','savings_accounts.view','savings_accounts.approve','savings_transactions.view','savings_transactions.approve','savings_interest.view','susu_products.view','susu_accounts.view','susu_collections.view','susu_collections.approve','susu_payouts.view','susu_payouts.approve','routes.view','routes.create','routes.edit','remittances.view','remittances.approve','loan_products.view','loan_applications.view','loan_applications.approve','loans.view','loan_collateral.view','loan_recovery.view','tellers.view','teller_sessions.view','teller_sessions.approve','cash.view','cash.approve','agents.view','agent_services.view','agent_settlements.view','accounts.view','bank_accounts.view','reconciliations.view','fixed_deposits.view','fixed_deposits.approve','expenses.view','expenses.approve','other_income.view','budgets.view','payments.view','messages.view','reports_customers.view','reports_customers.export','reports_savings.view','reports_savings.export','reports_loans.view','reports_loans.export','reports_cash.view','reports_cash.export','fixed_deposits.break','payments.create','payments.approve')
-WHERE r.code = 'branch_manager';
-
-INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','approvals.view','savings_transactions.view','savings_interest.view','savings_interest.post','loans.view','accounts.view','accounts.create','accounts.edit','gl_mappings.view','gl_mappings.edit','journals.view','journals.create','journals.approve','journals.post','journals.reverse','journals.export','periods.view','periods.create','periods.close','bank_accounts.view','bank_accounts.create','bank_accounts.edit','reconciliations.view','reconciliations.create','reconciliations.approve','expenses.view','expenses.create','expenses.post','expenses.reverse','expenses.export','other_income.view','other_income.create','other_income.post','other_income.reverse','budgets.view','budgets.create','budgets.edit','payments.view','payments.reconcile','reports_customers.view','reports_customers.export','reports_savings.view','reports_savings.export','reports_loans.view','reports_loans.export','reports_cash.view','reports_cash.export','reports_financial.view','reports_financial.export','payments.create','payments.export')
+SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','approvals.view','customers.view','savings_accounts.view','savings_transactions.view','loan_applications.view','loans.view','loans.disburse','loans.charge','loans.restructure','loans.write_off','loans.reverse','savings_transactions.reverse','tellers.view','teller_sessions.view','teller_sessions.approve','cash.view','cash.transfer','accounts.view','accounts.create','accounts.edit','gl_mappings.view','gl_mappings.edit','journals.view','journals.create','journals.approve','journals.post','journals.reverse','journals.export','periods.view','periods.create','periods.close','bank_accounts.view','bank_accounts.create','bank_accounts.edit','reconciliations.view','reconciliations.create','reconciliations.approve','expenses.view','expenses.create','expenses.post','expenses.reverse','expenses.export','other_income.view','other_income.create','other_income.post','other_income.reverse','budgets.view','budgets.create','budgets.edit','payments.view','payments.create','payments.reconcile','payments.export','deposit_checks.view','deposit_checks.create','reports_customers.view','reports_customers.export','reports_savings.view','reports_savings.export','reports_loans.view','reports_loans.export','reports_cash.view','reports_cash.export','reports_financial.view','reports_financial.export','support.view')
 WHERE r.code = 'accountant';
 
 INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','remittances.view','tellers.view','teller_sessions.view','teller_sessions.approve','cash.view','cash.transfer','reports_cash.view','payments.view','payments.create')
+SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','customers.view','customers.create','customers.edit','kyc.view','kyc.upload','customer_notes.view','customer_notes.create','loan_products.view','loan_applications.view','loan_applications.create','loan_applications.edit','loan_applications.assess','loans.view','loans.repay','loans.disburse','loan_collateral.view','loan_collateral.create','loan_collateral.edit','loan_recovery.view','loan_recovery.create','savings_accounts.view','savings_transactions.view','savings_transactions.deposit','savings_transactions.withdraw','savings_transactions.reverse','loans.reverse','teller_sessions.view','teller_sessions.open','teller_sessions.close','cash.view','payments.view','payments.create','deposit_checks.view','deposit_checks.create','reports_loans.view','reports_loans.export','support.view')
 WHERE r.code = 'cashier';
-
-INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','customers.view','savings_accounts.view','savings_transactions.view','savings_transactions.deposit','savings_transactions.withdraw','savings_transactions.transfer','susu_accounts.view','susu_payouts.view','susu_payouts.create','remittances.view','remittances.create','loans.view','loans.repay','teller_sessions.view','teller_sessions.open','teller_sessions.close','cash.view','fixed_deposits.view','payments.view','payments.create')
-WHERE r.code = 'teller';
-
-INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','customers.view','customers.create','kyc.view','kyc.upload','customer_notes.view','customer_notes.create','loan_products.view','loan_applications.view','loan_applications.create','loan_applications.edit','loan_applications.assess','loans.view','loan_collateral.view','loan_collateral.create','loan_collateral.edit','loan_recovery.view','loan_recovery.create','reports_loans.view')
-WHERE r.code = 'loan_officer';
-
-INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','approvals.view','approvals.approve','customers.view','kyc.view','customer_notes.view','loan_products.view','loan_applications.view','loan_applications.edit','loan_applications.assess','loan_applications.approve','loan_applications.export','loans.view','loans.charge','loans.restructure','loans.write_off','loans.approve','loans.export','loan_collateral.view','loan_collateral.create','loan_collateral.edit','loan_collateral.release','loan_recovery.view','loan_recovery.create','reports_loans.view','reports_loans.export')
-WHERE r.code = 'credit_manager';
-
-INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','customers.view','customers.create','susu_accounts.view','susu_accounts.create','susu_collections.view','susu_collections.create','routes.view','remittances.view','remittances.create')
-WHERE r.code = 'field_officer';
-
-INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','customers.view','customers.create','customers.edit','kyc.view','kyc.upload','customer_notes.view','customer_notes.create','savings_products.view','savings_accounts.view','savings_accounts.create','savings_transactions.view','susu_accounts.view','susu_accounts.create','loan_applications.view','loans.view','fixed_deposits.view','fixed_deposits.create','payments.view','payments.create')
-WHERE r.code = 'customer_service';
-
-INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','agent_services.view','agent_services.create','agent_settlements.view')
-WHERE r.code = 'agent';
-
-INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','settings.view','branches.view','staff.view','roles.view','audit.view','audit.export','approvals.view','support.view','support_access.view','customers.view','kyc.view','customer_notes.view','savings_products.view','savings_accounts.view','savings_transactions.view','savings_interest.view','susu_products.view','susu_accounts.view','susu_collections.view','susu_payouts.view','routes.view','remittances.view','loan_products.view','loan_applications.view','loans.view','loan_collateral.view','loan_recovery.view','tellers.view','teller_sessions.view','cash.view','agents.view','agent_services.view','agent_settlements.view','accounts.view','gl_mappings.view','journals.view','periods.view','bank_accounts.view','reconciliations.view','fixed_deposits.view','expenses.view','other_income.view','budgets.view','integrations.view','payments.view','messages.view','reports_customers.view','reports_savings.view','reports_loans.view','reports_cash.view','reports_financial.view')
-WHERE r.code = 'auditor';
-
-INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.scope = 'tenant'
-WHERE r.code = 'general_manager';
 
 -- Starter chart of accounts: an editable template that needs accountant review.
 
@@ -5307,6 +5426,7 @@ INSERT INTO `gl_account_templates` (`code`,`name`,`account_type`,`normal_side`,`
 ('2000','Liabilities','liability','credit',NULL,1,0,'none'),
 ('2100','Customer deposits','liability','credit','2000',1,0,'none'),
 ('2110','Customer savings','liability','credit','2100',0,1,'operating'),
+('2115','Customer guarantee fund (GF)','liability','credit','2100',0,1,'operating'),
 ('2120','Susu deposits','liability','credit','2100',0,1,'operating'),
 ('2130','Fixed deposits','liability','credit','2100',0,1,'operating'),
 ('2140','Savings interest payable','liability','credit','2100',0,1,'operating'),
@@ -5428,4 +5548,7 @@ INSERT INTO `platform_settings` (`setting_key`,`setting_value`,`description`) VA
 INSERT INTO `schema_versions` (`version`,`description`) VALUES
 ('1.0.0','Initial complete schema'),
 ('1.1.0','PIN for phone banking'),
-('1.2.0','Emails to institutions and staff birthdays');
+('1.2.0','Emails to institutions and staff birthdays'),
+('1.3.0','Guarantee fund, areas, guarantors and deposit reconciliation'),
+('1.3.1','Call over report: what each cashier sent to the bank'),
+('1.3.2','Cash that cashiers take to the bank, with the slip for the accountant');

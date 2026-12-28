@@ -3,7 +3,7 @@ declare(strict_types=1);
 /**
  * KUDIX MICRO BANKING: tenant/download.php
  * Serves private files after an authorization check.
- * Permission: any signed-in account (logo); kyc.view (customer_document); expenses.view (expense_receipt)
+ * Permission: any signed-in account (logo); kyc.view (customer_document); expenses.view (expense_receipt); deposit_checks.view (bank_slip)
  *
  * Complete page. Blocks marked KUDIX:BLOCK are identical in every page; edit them in
  * tools/blocks/ and run "php tools/sync_blocks.php --write".
@@ -329,6 +329,17 @@ if ($type === 'logo') {
     $file = one('SELECT receipt_path AS storage_path, reference AS original_name, branch_id, created_by FROM expenses WHERE tenant_id = ? AND id = ? AND receipt_path IS NOT NULL', [$me['tenant_id'], $id]);
     if ($file !== null && !($scope === 'tenant' || ($scope === 'branch' && in_array((int) $file['branch_id'], array_map('intval', $me['branch_ids']), true)) || ($scope === 'own' && (int) $file['created_by'] === (int) $me['id']))) { $file = null; }
     if ($file !== null) { $file['original_name'] .= '.' . pathinfo($file['storage_path'], PATHINFO_EXTENSION); }
+} elseif ($type === 'bank_slip') {
+    // The slip of cash that a cashier took to the bank: for that cashier and for whoever sees the call over report of the branch.
+    $scope = require_permission('deposit_checks.view'); $file = one('SELECT slip_path AS storage_path, reference AS original_name, branch_id, user_id FROM cashier_bankings WHERE tenant_id = ? AND id = ? AND slip_path IS NOT NULL', [$me['tenant_id'], $id]);
+    if ($file !== null && !($scope === 'tenant' || (int) $file['user_id'] === (int) $me['id'] || in_array((int) $file['branch_id'], array_map('intval', $me['branch_ids']), true))) { $file = null; } if ($file !== null) { $file['original_name'] .= '.' . pathinfo($file['storage_path'], PATHINFO_EXTENSION); }
+} elseif ($type === 'guarantor') {
+    // Guarantors are seen by the people who may see the customer they stand for.
+    $c = one('SELECT g.photo_path, c.branch_id, c.assigned_officer_id, c.created_by FROM customer_guarantors g JOIN customers c ON c.tenant_id = g.tenant_id AND c.id = g.customer_id WHERE g.tenant_id = ? AND g.id = ? AND g.photo_path IS NOT NULL', [$me['tenant_id'], $id]); $scope = $me['permissions']['customers.view'] ?? '';
+    if ($c !== null && ($scope === 'tenant' || ($scope === 'branch' && in_array((int) $c['branch_id'], array_map('intval', $me['branch_ids']), true)) || ($scope === 'own' && in_array((int) $me['id'], [(int) $c['assigned_officer_id'], (int) $c['created_by']], true)))) { $file = ['storage_path' => $c['photo_path'], 'original_name' => 'guarantor']; }
+} elseif ($type === 'loan_guarantor') {
+    $c = one('SELECT g.photo_path, a.branch_id, a.assigned_officer_id, a.created_by FROM loan_guarantors g JOIN loan_applications a ON a.tenant_id = g.tenant_id AND a.id = g.loan_application_id WHERE g.tenant_id = ? AND g.id = ? AND g.photo_path IS NOT NULL', [$me['tenant_id'], $id]); $scope = $me['permissions']['loan_applications.view'] ?? '';
+    if ($c !== null && ($scope === 'tenant' || ($scope === 'branch' && in_array((int) $c['branch_id'], array_map('intval', $me['branch_ids']), true)) || ($scope === 'own' && in_array((int) $me['id'], [(int) $c['assigned_officer_id'], (int) $c['created_by']], true)))) { $file = ['storage_path' => $c['photo_path'], 'original_name' => 'guarantor']; }
 } elseif ($type === 'customer_photo') {
     $c = one('SELECT id, photo_path, branch_id, assigned_officer_id, created_by FROM customers WHERE tenant_id = ? AND id = ? AND photo_path IS NOT NULL', [$me['tenant_id'], $id]);
     if ($c !== null && photo_visible($c)) { $file = ['storage_path' => $c['photo_path'], 'original_name' => 'photo']; }
@@ -341,7 +352,7 @@ if (isset($file['sha256']) && !hash_equals($file['sha256'], hash_file('sha256', 
 $mime = (string) (new finfo(FILEINFO_MIME_TYPE))->file($path);
 if (!in_array($mime, ['image/jpeg', 'image/png', 'application/pdf'], true)) { throw new RuntimeException('Unexpected stored file type'); }
 session_write_close();
-if ($type === 'customer_photo' && input('size', 1, $_GET) === 's') {
+if (in_array($type, ['customer_photo', 'guarantor', 'loan_guarantor'], true) && input('size', 1, $_GET) === 's') {
     // A small square copy, made once and kept beside the photo, for the round pictures in lists.
     $small = $path . '.small';
     if (!is_file($small) && function_exists('imagecreatefromstring') && ($img = @imagecreatefromstring($bytes = (string) file_get_contents($path))) !== false) {

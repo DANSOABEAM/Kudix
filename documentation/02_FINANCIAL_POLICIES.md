@@ -372,7 +372,28 @@ With limited self-approval switched on, a person may approve their own request u
 - Phone banking needs the number the customer registered and a PIN of 4 to 6 digits, which the customer sets online. Three wrong PINs block it.
 - The provider's report of the caller's number is trusted. For that reason the address given to the provider is secret, and nothing is shown before the PIN is right.
 
-## 16. Decisions needed from the owner
+## 16. Guarantee fund (GF), areas and three roles (2026-12-28)
+
+- Every customer has a loan repayment account and a GF account. Numbers rise by one for each customer, from 100000001000 and 200000001000. The last four digits stay different for the first 9,000 customers of an institution; the whole number is always different.
+- The loan repayment account is the customer's number for paying the loan. The amount owed is the loan itself in the ledger, so nothing is counted twice.
+- The GF account is the customer's money: a liability of the institution, without interest. Deposits debit cash and credit customer deposits.
+- Each loan product has a GF percentage, set by the General Manager. There is no built-in value; without it no application can be sent. The amount needed is rounded up to the pesewa. The owner set the rule at 10% on 2026-12-28.
+- An application is refused when it is saved, and again when it is sent, if the free GF is below that percentage of the amount. Exactly the percentage is enough. Money held for one loan does not count for another.
+- When an application is sent, that amount is held in the GF. It is let go when the application is refused or withdrawn, or when the loan is repaid. Held GF cannot be withdrawn.
+- Paying a loan from the GF, and paying GF back to a customer, always need approval.
+- A loan application needs a guarantor with a picture and an ID, when the product asks for guarantors.
+- Loans are approved by the General Manager after the cashier's application. Nobody approves an application they made, and the approver never pays out the loan.
+- An area has one cashier. Choosing the area of a customer chooses the cashier; it can be changed by hand.
+- A deposit check is a record on its own. It changes no posted entry and cannot be edited; a later check adds a new record.
+- Set by the owner on 2026-12-28: a cashier may reverse their own cash GF deposits and loan repayments **without approval**, on the business day they were entered and while their till is open. A reason is required. The reversal is an opposite entry through the same till; nothing is deleted. It is written to the audit log, the customer is told, and the General Manager and the accountant get a notice.
+- Every other reversal needs approval as before: an earlier day, another person's entry, a closed till, money paid through the bank or from the GF. A GF deposit cannot be reversed while it is held as guarantee for a loan, and a later repayment of a loan is reversed before an earlier one.
+- An entry reversed on a later day still counts on its own day in the call over report, and is taken off on the day of the reversal.
+- Set by the owner on 2026-12-28: the cashier takes the cash to the bank and gives the slip to the accountant. Entering the slip posts nothing. When the accountant receives it, KUDIX debits the bank account and credits the till, on the business date of that moment. Until then the cash counts as in the till, and neither the till nor the day can close.
+- Whoever may move or approve cash receives slips, but nobody their own, except within the institution's limit for approving own work. A refused or cancelled slip posts nothing. A record cannot be edited or deleted.
+- The report compares the slips of a day, waiting and received, with the cash entered on that day. Refused and cancelled ones do not count.
+- An institution can still switch on or build other roles; then the wider menus for savings, susu and fixed deposits return.
+
+## 17. Decisions needed from the owner
 
 "Before" shows the latest phase by which the answer is needed.
 
@@ -394,4 +415,5 @@ With limited self-approval switched on, a person may approve their own request u
 | Q14 | What are the loan classification and provisioning percentages? | **Answered 2026-12-26: left blank.** Each institution enters its own; nothing is posted before that | Phase 10 |
 | Q15 | What is the penalty for breaking a fixed deposit early? | **Default used:** reduced interest rate set per product; principal is never reduced | Phase 11 |
 | Q16 | Which regulatory reports and tax rules apply? | To be supplied for the licence category; tax rates are configurable with effective dates | Phase 13 |
+| Q18 | What percentage of a loan must the GF be? | Answered 2026-12-28: 10%. Each institution still enters it on its loan products | Done |
 | Q17 | What are the plan prices and limits? | Plans are seeded inactive, without prices | Phase 4 |

@@ -98,7 +98,7 @@ a{text-underline-offset:.18em;text-decoration-color:color-mix(in srgb,currentCol
 @media print{.k-banner,.k-noprint,.alert{display:none!important}.k-app{background:#fff}.k-panel{border:0;padding:0;box-shadow:none}.k-figures>div{box-shadow:none;border:1px solid var(--k-line);padding:.4rem .6rem}.k-fig-icon,.k-range,.k-content details:not([open]){display:none!important}.k-content{padding:0}}
 /* Institution administration */
 .k-brand-logo{display:block;max-width:130px;max-height:56px;width:auto;height:auto}.form-control[type=color]{width:4rem;height:1.8rem}
-.k-checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.1rem 1rem}.k-perms{display:grid;grid-template-columns:repeat(auto-fill,minmax(11.5rem,1fr));gap:.8rem 1.25rem}.k-perms fieldset{min-width:0}.k-field>legend{font-size:1rem;font-weight:550;margin-bottom:.35rem}.k-perms legend{font-size:.95rem;font-weight:600;margin-bottom:.35rem}
+div.k-checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.1rem 1rem}.k-perms{display:grid;grid-template-columns:repeat(auto-fill,minmax(11.5rem,1fr));gap:.8rem 1.25rem}.k-perms fieldset{min-width:0}.k-field>legend{font-size:1rem;font-weight:550;margin-bottom:.35rem}.k-perms legend{font-size:.95rem;font-weight:600;margin-bottom:.35rem}
 .k-receipt{max-width:20rem;border:1px solid var(--k-line);border-radius:6px;padding:1.2rem;display:flex;flex-direction:column;align-items:center;text-align:center;gap:.2rem;overflow-wrap:anywhere}.k-receipt hr{width:100%;margin:.6rem 0}
 .k-narrow{max-width:20rem}
 /* Banking */
@@ -272,3 +272,11 @@ a{text-underline-offset:.18em;text-decoration-color:color-mix(in srgb,currentCol
 @keyframes k-away-drift{to{transform:translate(var(--x),var(--y)) scale(1.18)}}@keyframes k-away-lines{from{transform:rotate(-2deg)}to{transform:rotate(3deg) scale(1.08) translateX(-2%)}}@keyframes k-away-rise{0%{opacity:0}12%{opacity:.75}70%{opacity:.4}100%{opacity:0;transform:translate(2.5rem,-92vh)}}
 @keyframes k-away-in{from{opacity:0;transform:translateY(16px) scale(.97)}}@keyframes k-away-pop{from{opacity:0;transform:scale(.72)}}@keyframes k-away-ring{0%{opacity:.7;transform:scale(1)}60%,100%{opacity:0;transform:scale(1.85)}}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.k-glass{background:rgba(24,20,48,.78)}}@media(prefers-reduced-transparency:reduce){.k-glass{background:var(--k-night)}}@media print{.k-away-sky{display:none}}
+/* Loan application: what the loan costs and whether the GF is enough */
+.k-loan-sum{margin:.6rem 0 0;padding:.6rem .8rem;border:1px solid var(--k-line);border-radius:.5rem;background:#faf9fc}.k-loan-sum strong{font-weight:700}.k-good{color:#1b7a43}.k-bad{color:#b3261e}.k-held{color:#57515f}.k-figures>div:has(.k-gfig.is-bad)>dd{color:#b3261e}.k-figures>div:has(.k-gfig.is-good)>dd{color:#1b7a43}.k-gf{display:inline-flex;flex-direction:column;line-height:1.3}.k-gf strong{font-weight:600;font-variant-numeric:tabular-nums}.k-gf small{color:inherit}.k-gf-line{display:block;margin:.1rem 0 0 2.6rem;font-size:.82rem;font-weight:500}
+/* The reconciliation list keeps its columns readable on a phone and scrolls sideways. */
+@media screen { .k-checks { min-width: 68rem; } .k-checks td:last-child { min-width: 10rem; } .k-checks summary { white-space: nowrap; } }
+/* Day close: what is unfinished, each with its own way to finish it */
+.k-todo{list-style:none;padding:0;margin:0}.k-todo li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.35rem 1rem;padding:.5rem 0;border-top:1px solid var(--k-line)}.k-todo li:first-child{border-top:0}.k-todo li>span{flex:1 1 18rem}.k-todo details[open]{flex-basis:100%}
+/* Deposits page and call over report */
+.k-undone td{color:var(--k-muted)}.k-undone .k-num strong,.k-undone td:nth-child(2) a{text-decoration:line-through;font-weight:400}.k-pickname{font-weight:600}#find .k-field{flex:0 1 24rem}#day .k-field{flex:0 1 14rem}#take .k-grid{max-width:44rem}#take .k-field:has([name=note]){max-width:44rem}#sum{max-width:44rem}

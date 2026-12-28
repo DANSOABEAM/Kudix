@@ -1,6 +1,81 @@
 # Daily Banking Guide
 
-For staff of an institution that uses KUDIX: tellers, cashiers, customer service, collectors, loan officers, managers and accountants. It covers customers, savings, tills, closing the day, susu, loans, agents and accounting. Administrators should read `INSTITUTION_GUIDE.md` first.
+For staff of an institution that uses KUDIX. Since version 1.3.0 a new institution starts with three roles: General Manager, Accountant and Cashier. **Section 0 is their whole working day.** The later sections explain each subject further, and also cover institutions that build more roles for themselves: tellers, cashiers, customer service, collectors, loan officers, managers and accountants. It covers customers, savings, tills, closing the day, susu, loans, agents and accounting. Administrators should read `INSTITUTION_GUIDE.md` first.
+
+## 0. The three roles: customers, guarantee fund and loans
+
+| Role | Does |
+|---|---|
+| **General Manager** | Creates cashier accounts, adds areas, sets the loan products, approves customers (KYC), loans and accounting requests |
+| **Cashier** | Registers and edits customers, takes GF deposits and loan repayments, prepares loan applications, checks balances, their own PAR, and reconciles deposits |
+| **Accountant** | Accounting, expenses, cash funding, loan payouts through the bank, reconciles deposits |
+
+### Two accounts for every customer
+
+KUDIX opens both when a customer is registered. The last digits are the same.
+
+| Account | Starts at | Used for |
+|---|---|---|
+| Loan repayment account | 100000001000 | Paying the loan. Every payment lowers the loan balance |
+| Guarantee fund (GF) | 200000001000 | The customer's security for the loan |
+
+### Set up once (General Manager)
+
+1. **New**, then **Staff member**: choose the role **Cashier**. Enter the till limits and tick the areas. Give the person the link; they choose their own password.
+2. **Administration**, then **Areas**: add each area, with its branch and its cashier.
+3. **Loans**, then **Loan products**: set **GF needed, percent of the loan**. No loan can be sent for approval before this is set. Your rule is 10%.
+
+### From customer to loan
+
+1. **Cashier: New, then Customer.** Choose the area; its cashier is chosen for you. Enter the guarantor with picture, ID, phone, work and address.
+2. **Cashier:** add the ID document under **KYC and documents** and submit it. **General Manager:** approve it.
+3. **Cashier: Deposits.** Type the GF account number and take the customer's GF.
+4. **Cashier: New, then Loan application.** Enter the date, amount, how often it is repaid (daily, weekly, every two weeks, monthly), the start date and the end date. Save it, then send it for approval. If the free GF is below 10% of the amount, KUDIX shows it in red, says how much is missing and refuses the application. At exactly 10% or more it can go on.
+5. **General Manager: Approvals or Applications.** Approve, return or refuse.
+6. **Payout:** another cashier pays in cash, or the accountant pays through the bank. The person who approved cannot pay out. The cashier who applied cannot either, unless the General Manager allows it under **Rules and reminders**, **Loan payout**.
+7. **Any cashier: Deposits.** Type the loan repayment account number and enter the repayment. The new balance shows at once, for staff and in the customer's online access.
+
+### Taking money: one page for loan repayments and GF
+
+1. Open **Deposits** and type either account number of the customer. The customer opens as soon as the 12 digits are in. A name, phone number or loan number works too.
+2. Check the picture and the name. The loan balance, what is due and the GF balance are beside them.
+3. Enter the **loan repayment**, the **GF deposit**, or both. Compare **Total to receive** with the cash in your hand, then **Save**.
+4. Print the receipts and type the next number. **Your entries today** shows your totals so far.
+
+An amount above your till's limit goes for approval first. Finish it on the same page under **Your requests**.
+
+### Call over at the end of the day
+
+1. Open **Cash**, then **Call over report**. Every cashier is a link. Choose your name.
+2. Compare each entry with your slips. The top shows the total GF, the total loan repayments and both together.
+3. **A wrong entry:** press **Reverse** beside it, say what was wrong, then enter the right one under **Deposits**. No approval is needed for your own cash entries of the same business day while your till is open. The entry stays on the report, crossed out, and no longer counts. The General Manager and the accountant get a notice.
+4. Take the cash to the bank. Under **Sent to bank**, choose the bank account and enter the amount and the slip number. A picture of the slip is optional. KUDIX says **Matches**, **Short by** or **Over by**. For cash of an earlier day, choose that day first.
+5. **Print** gives a page with places to sign for the cashier and the accountant. Give it to the accountant with the bank slip.
+6. The accountant opens the same report. Waiting slips are at the top. After comparing the paper slip, they press **Slip received**, or **Refuse** and say why.
+7. When the slip is received, the money leaves the till and goes into the bank account. Then the cashier counts what is left and closes the till.
+
+A till and the business day cannot close while a slip waits. A slip number can be used once for each bank account. A cashier can cancel a slip until it is received; afterwards it cannot be undone here.
+
+Reverse before you close your till. An entry of an earlier day, of another cashier, or paid through the bank still needs approval: open its receipt and ask for a reversal.
+
+### When the customer cannot pay
+
+Open **Loans**, then **Repay by bank or GF**, find the loan and choose **From the guarantee fund (GF)**. Write why. After the General Manager approves, the GF and the loan balance go down by the same amount.
+
+### When the loan is repaid
+
+The GF is free again. A cashier enters it under **Guarantee fund**, then **Pay back GF**; the General Manager approves it before any cash is paid.
+
+### Balance check, PAR and reconciliation
+
+- **Balance check**: loan balance, what is due, GF and the latest payments of any customer. Under **New loan**, enter the amount wanted: KUDIX says **Allowed** or **Not allowed**, and how much GF is missing.
+- **The GF in red or green**, wherever you find a customer (the search at the top, Customers, Balance check, Deposits and New loan application): red means below 10%, so no loan. Green shows the largest loan the GF covers. Grey, "Held for a loan", means the GF is enough for the loan the customer has, but another loan needs its own 10%.
+- **Loans, then Cashiers and PAR**: a cashier sees their own PAR and late customers. The General Manager and the accountant see all cashiers.
+- **Cash, then Deposit reconciliation**: every GF deposit and loan repayment of all areas. Compare with the receipt and the cash, tick, and **Mark ticked as checked**, or **Report a problem**. Open to every cashier, the accountant and the General Manager.
+
+### Handing an area to another cashier
+
+Open **Areas**, choose **Edit**, choose the new cashier and keep the box ticked that moves the customers and loans.
 
 ## 1. Set up once
 
@@ -125,7 +200,11 @@ The teller's count goes to a supervisor, never back to the teller alone. The sup
 
 ## 7. Closing the day
 
-Every till must be closed, and all cash on the way received, including collectors' handovers. Choose the next working date and close. KUDIX then:
+The General Manager or the accountant does this under **Cash**, **Day close**. A cashier cannot.
+
+Every till must be closed, and all cash on the way received, including collectors' handovers. **Finish these first** lists what is left. If a cashier has gone, choose **Close this till**, count the cash, enter the total and say why. A count that differs waits for another person to review it. An old collector handover that nobody received can be cancelled there; the cash stays recorded with the collector. **Close day** can be pressed when the list is empty.
+
+Choose the next working date and close. KUDIX then:
 
 - works out interest for each calendar day up to the next date;
 - pays interest and takes monthly fees when a period ends;

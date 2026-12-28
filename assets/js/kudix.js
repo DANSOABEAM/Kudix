@@ -111,6 +111,42 @@
     doc.addEventListener('keydown', ev => { if (ev.key === '/' && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.target.closest('input,textarea,select,[contenteditable]') && seek.offsetParent) { ev.preventDefault(); seek.focus(); seek.select(); } });
   }
 
+  /* ---------- An area brings its cashier and branch ---------- */
+  doc.querySelectorAll('[data-areas]').forEach(box => {
+    const map = JSON.parse(box.dataset.areas), area = box.querySelector('[name=area_id]'), who = box.querySelector('[name=officer]'), branch = box.closest('form').querySelector('select[name=branch_id]');
+    const set = (list, v) => { if ([...list.options].some(o => o.value === String(v))) { list.value = String(v); } };
+    area.addEventListener('change', () => { const a = map[area.value]; if (!a) { return; } set(who, a[0] || ''); if (branch) { set(branch, a[1]); } });
+  });
+
+  /* ---------- Loan application: dates, instalments and the guarantee fund follow each other. The server checks everything again. ---------- */
+  doc.querySelectorAll('form[data-loan]').forEach(form => {
+    const rules = JSON.parse(form.dataset.loan), f = n => form.elements[n], sum = form.querySelector('[data-loan-sum]'), save = form.querySelector('[data-loan-save]'), fund = form.querySelector('[data-gf-line]'), show = n => n.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const day = s => { const d = new Date(s + 'T00:00:00Z'); return isNaN(d) ? null : d; }, text = d => d.toISOString().slice(0, 10);
+    const add = (d, often, n) => {
+      const x = new Date(d), gap = { daily: 1, weekly: 7, biweekly: 14 }[often]; if (gap) { x.setUTCDate(x.getUTCDate() + gap * n); return x; }
+      const at = x.getUTCDate(); x.setUTCDate(1); x.setUTCMonth(x.getUTCMonth() + n * (often === 'quarterly' ? 3 : 1)); x.setUTCDate(Math.min(at, new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate())); return x;
+    };
+    let own = f('first_repayment_on').value !== '';
+    const rule = () => rules[f('product_id').value], often = () => f('repayment_frequency').value, paid = () => Math.max(1, (+f('term').value || 0) - rule().quiet);
+    const first = () => { if (own || !rule()) { return; } const n = often() === 'bullet' ? (+f('term').value || 1) : 1 + rule().quiet; f('first_repayment_on').value = text(add(day(form.dataset.today), often(), n)); };
+    const end = () => { const a = day(f('first_repayment_on').value); if (a && +f('term').value > 0) { f('last_repayment_on').value = text(often() === 'bullet' ? a : add(a, often(), paid() - 1)); } };
+    const gf = () => {
+      const r = rule(), n = parseFloat(f('amount').value.replace(/,/g, '')) || 0; if (!r) { return; } sum.replaceChildren(); save.disabled = false; fund.classList.remove('k-good', 'k-bad'); if (!n) { return; }
+      if (r.gf === null) { sum.append(make('p', 'k-bad', 'The General Manager has not set the GF of this product yet.')); return; }
+      const need = Math.ceil(Math.round(n * r.gf * 1e4) / 1e6 * 100 - 1e-6) / 100, short = need - +form.dataset.gf, money = form.dataset.money;
+      const low = short > 0.004; save.disabled = low; fund.classList.add(low ? 'k-bad' : 'k-good');
+      sum.append(make('p', low ? 'k-bad' : 'k-good', (low ? 'Not allowed. ' : 'Allowed. ') + 'This loan needs ' + money + ' ' + show(need) + ' in the GF (' + r.gf + '%). ' + (low ? 'It is short by ' + money + ' ' + show(short) + '. Take a GF deposit first.' : 'The customer has enough.')));
+    };
+    const product = () => {
+      const r = rule(); if (!r) { return; } [...f('repayment_frequency').options].forEach(o => { o.hidden = o.disabled = !r.often[o.value]; });
+      if (!r.often[often()]) { f('repayment_frequency').value = r.usual; } const span = r.often[often()]; if (span) { f('term').min = span[0]; f('term').max = span[1]; } f('last_repayment_on').disabled = often() === 'bullet'; first(); end(); gf();
+    };
+    f('product_id').addEventListener('change', () => { f('repayment_frequency').value = rule().usual; product(); }); f('repayment_frequency').addEventListener('change', product); f('amount').addEventListener('input', gf);
+    f('term').addEventListener('input', () => { if (often() === 'bullet') { first(); } end(); }); f('first_repayment_on').addEventListener('change', () => { own = f('first_repayment_on').value !== ''; first(); end(); });
+    f('last_repayment_on').addEventListener('change', () => { const a = day(f('first_repayment_on').value), z = day(f('last_repayment_on').value); if (!a || !z || z < a) { end(); return; } let n = 1; while (n < 800 && add(a, often(), n) <= z) { n++; } f('term').value = n + rule().quiet; end(); });
+    product();
+  });
+
   /* ---------- Search inside a list ---------- */
   doc.querySelectorAll('[data-find]').forEach(box => {
     const pick = box.dataset.findItems || 'tbody tr', items = () => box.querySelectorAll(pick); if (items().length < 4) { return; }

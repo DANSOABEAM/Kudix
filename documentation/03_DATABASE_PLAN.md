@@ -1,6 +1,6 @@
 # KUDIX: Database Design Plan
 
-Status: **implemented** in `database/database.sql`, now at schema version 1.2.0. The SQL file is the authority if the two differ.
+Status: **implemented** in `database/database.sql`, now at schema version 1.3.2. The SQL file is the authority if the two differ.
 
 ## 1. Conventions
 
@@ -237,6 +237,27 @@ All other tables these phases use were designed in Phase 2. `tools/upgrade_datab
 | New rows in `message_templates` when an institution already uses SMS | Switches on the new messages, except those about frozen accounts and held amounts |
 
 The mail server and the switches for institution emails are rows in `platform_settings`; the server's password is stored encrypted.
+
+### Changed in version 1.3.0 (guarantee fund, areas, reconciliation)
+| Change | Reason |
+|---|---|
+| Table `areas` | The areas of an institution, each with a branch and a cashier |
+| Table `customer_guarantors` | The guarantor of a customer with picture, ID, phone, work and address |
+| Table `deposit_reconciliations` | Who checked a GF deposit or a loan repayment, with the result. Rows cannot be changed or removed |
+| `customers.loan_account_number`, `customers.area_id` | The loan repayment account number and the area |
+| `savings_products.is_guarantee_fund` | Marks the one GF product of an institution |
+| `loan_products.gf_percent`; GF share, dates, area and repayment frequency on `loan_applications` | The GF rule, and what was agreed when the application was sent |
+| Three standard roles in place of thirteen | For institutions registered from then on |
+
+### Changed in version 1.3.1 (call over report)
+| Change | Reason |
+|---|---|
+| Table `cashier_bankings` | What each cashier sent to the bank for a day |
+
+### Changed in version 1.3.2 (cash sent to the bank)
+| Change | Reason |
+|---|---|
+| `cashier_bankings`: number, till, bank account, slip file, status, journal, who decided and when | The accountant receives the slip; then the cash leaves the till. A row can go once from waiting to received, refused or cancelled; nothing else changes and no row is removed |
 
 ## 4. Key constraints
 

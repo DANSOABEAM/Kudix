@@ -19,9 +19,9 @@ Run these in the **SQL** tab:
 
 | Query | Expected |
 |---|---|
-| `SELECT version FROM schema_versions ORDER BY id DESC LIMIT 1;` | `1.2.0` |
-| `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE();` | `134` |
-| `SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();` | `89` |
+| `SELECT version FROM schema_versions ORDER BY id DESC LIMIT 1;` | `1.3.2` |
+| `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE();` | `138` |
+| `SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();` | `91` |
 | `SELECT COUNT(*) FROM permissions;` | `218` |
 | `SELECT COUNT(*) FROM tenants;` | `0` |
 
@@ -58,11 +58,17 @@ Permissions, role templates, a starter chart of accounts, accounting mapping key
 
 There are no logins. `tools\setup.php` creates the first Super Admin; see [SETUP_SECURITY.md](SETUP_SECURITY.md).
 
-## 6. Upgrade an existing database to 1.2.0
+## 6. Upgrade an existing database to 1.3.2
 
 Version 1.1.0 came with Phases 11 to 13. A database installed before them needs it for provider payments, messages, phone banking and online access. New installations have it already.
 
 Version 1.2.0 (2026-12-27) adds the table for emails to institutions and the date of birth of staff. In institutions that already use SMS it also switches on the new messages, except those about frozen accounts and held amounts. Until the upgrade, KUDIX goes on working, but it writes no emails to institutions and no birthday wishes to staff.
+
+Version 1.3.0 (2026-12-28) adds the guarantee fund (GF), areas with their cashiers, guarantors of customers and deposit reconciliation. Every existing customer gets the two account numbers and an empty GF account. Existing staff keep their roles; the General Manager's role is added to the standard ones. The upgrade sets no GF percentage: enter it on each loan product before the next application.
+
+Version 1.3.1 (2026-12-28) adds one table, for the amounts that cashiers send to the bank. Upgrade the database before copying the new pages; the call over report needs the table.
+
+Version 1.3.2 (2026-12-28) lets cashiers send cash to the bank with a slip that the accountant receives. Upgrade the database before copying the new pages. Amounts noted under 1.3.1 moved no money; they stay as cancelled records.
 
 Since 2026-12-27 new installations offer SMS to institutions from the start. In an older one, switch it on once in the platform area under **Providers**, **SMS gateway**. No table changed.
 
@@ -72,4 +78,4 @@ Since 2026-12-27 new installations offer SMS to institutions from the start. In 
 4. Make the changes: `W:\xamp\php\php.exe tools\upgrade_database.php --admin-user=root`
 5. Start Apache and the jobs again.
 
-The same steps bring a 1.0.0 or a 1.1.0 database to 1.2.0. The tool only adds; it removes no records. Running it twice does no harm.
+The same steps bring any older version to 1.3.2. The tool only adds; it removes no records. Running it twice does no harm.
