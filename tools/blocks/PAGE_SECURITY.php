@@ -25,7 +25,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $problem = password_problem($new, is_string($_POST['repeat'] ?? null) ? $_POST['repeat'] : '', (int) $me['password_min_length'], [$me['username'], $me['email'], $me['full_name']])
             ?? ($new === $_POST['current'] ? 'Choose a password you are not already using.' : null);
         if ($problem !== null) { flash('danger', $problem); }
-        else { $db->beginTransaction(); save_password($me, $new, $me['session_id']); audit('password.changed'); tell_owner($me, 'Your password was changed', 'From ' . device_name(client_agent()) . ', address ' . client_ip() . '. If this was not you, tell ' . (KUDIX_IS_CUSTOMER ? 'your branch' : 'your administrator') . ' at once.'); $db->commit(); session_regenerate_id(true); flash('success', 'Password changed. Your other sessions were signed out.'); }
+        else { $db->beginTransaction(); save_password($me, $new, $me['session_id']); audit('password.changed'); tell_owner($me, 'Your password was changed', 'From ' . device_name(client_agent()) . ', address ' . client_ip() . '. If this was not you, tell ' . 'your administrator' . ' at once.'); $db->commit(); session_regenerate_id(true); flash('success', 'Password changed. Your other sessions were signed out.'); }
     } elseif ($action === '2fa_start' && !$me['two_factor'] && confirm_password($me)) {
         $_SESSION['new_2fa'] = encrypt_secret(random_bytes(20), $context);
     } elseif ($action === '2fa_cancel') {

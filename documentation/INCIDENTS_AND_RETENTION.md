@@ -31,7 +31,6 @@ Print this page. It is no use on a server that is down.
    | What happened | Step in KUDIX |
    |---|---|
    | A staff account is misused | **Staff**, open the person, **Suspend**. They are signed out at their next click |
-   | A customer's online access is misused | **Customer**, **Online access**, **Stop access** |
    | A savings account is at risk | Open the account and freeze it |
    | An agent is misused | **Agents**, open the agent, **Suspend** |
    | A provider connection is misused | **Administration**, **Connections**, switch it off. Then cancel the keys **on the provider's own site** |

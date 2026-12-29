@@ -702,6 +702,54 @@ Upgraded to schema 1.2.0 on 2026-12-27 with the owner's approval. The backup fro
 - Rules: `02_FINANCIAL_POLICIES.md`, section 16. Schema 1.3.5. Tests: `tests/simple_test.php` and `tests/guarantee_test.php`.
 - Open question to the owner: what happens when a cashier is really short of cash. Today the day stays open.
 
+### Tills opened by managers, call over of the day, and the colours of the logo (2026-12-28, asked for by the owner)
+
+- [x] With the three roles only the General Manager and the accountant open tills, one by one or all together, on the dashboard or under **Tills**; the server refuses a cashier.
+- [x] **Reconcile** has no comparison with the customer's card and no list of open differences.
+- [x] The dashboard of a cashier shows the money received today, the till, the customers, what is to be collected and from whom, the last 14 days and the latest entries.
+- [x] **Call over** lists all GF and loan repayment entries of the current business day in a table with customer, account and cashier, and a **Reverse** button. It has no date to choose and starts empty after every day close.
+- [x] Every page uses the violet and indigo of the KUDIX logo; green, amber and red keep their meaning. The public page has new pictures from a practice institution with invented customers.
+- [x] No change to the database; the schema stays 1.3.5.
+
+#
+
+The large purple banner on the cashier's dashboard was replaced, at the owner's request, by one slim white line (`.k-today`): received today, GF deposits, loan repayments, cash in my till, cash confirmed, and whether the till is open.
+
+## Shortages, one rule for all cashiers, and a quieter top (2026-12-28)
+
+- The General Manager can accept missing cash of a cashier with a written reason (**Cash is short** in the call over and the day close). Schema 1.3.6 adds `cashier_bankings.shortage`. Rules: `02_FINANCIAL_POLICIES.md`, section 16.
+- Every cashier receives cash from customers of every area.
+- The top bar has no standing colour. The item under the pointer turns white. The dashboard no longer repeats what is on the top bar.
+- Every page shows the live light with the institution's time, and under it the name and area of the signed-in person.
+- The customer profile shows the loan to be paid in red and the GF in green, or in red when it is too low for a loan. The customer's name in the page title is smaller.
+- System health compared the tables with version 1.2.0 and so reported them as wrong. It now knows the present version.
+
+#
+
+## Credit history on the customer profile (2026-12-29)
+
+A new tab lists every loan a customer received, running and past, with what was borrowed, repaid and is still owed, and how it was repaid: instalments on time, longest delay, penalties, payments from the GF, new repayment plans and write-offs. It counts facts from the repayment schedules; there is no score, because the owner has set no rule for one. An instalment is on time when it is paid on or before its due date.
+
+## Repayments and GF without approval (2026-12-29)
+
+The owner decided that loan repayments and GF deposits need no approval. With the three roles:
+
+- Cash of any amount is posted when it is saved. The deposit limit of a till is no longer asked for or used; the limit for paying out loans stays.
+- Paying a loan from the GF is posted at once, with a reason, and approvers of loans get a notice.
+- Such a payment now stands in the call over and among the latest entries as paid from the GF, without cash. It can be reversed there on the same day.
+- Fault fixed: the receipt of a loan paid from the GF ended with "Something went wrong".
+- Paying GF back to a customer still needs approval. Institutions with wider roles keep their limits and approvals.
+
+## No online access for customers, SMS on birthdays only (2026-12-29)
+
+Ordered by the owner. It replaces the customer portal and phone banking of Phase 13 and the customer messages of Phase 11; the entries about them above are history.
+
+- Removed: the folder `customer_portal`, `webhooks/ussd.php`, `tenant/portal_access.php`, their test suite, and every link, menu entry, help text and plan module for them.
+- Customers get an SMS on their birthday and at no other time. `tell_customer()` ends at once for any other event, so no page can send one. **Send SMS**, **SMS reminder**, announcements and the reminder rules are gone. Birthday wishes and bell notices to staff stay, and so do emails to institutions.
+- Schema 1.3.7 closes old sign-ins and switches the old texts off. Nothing is deleted.
+- The front page shows two sign-ins (institution staff and KUDIX staff) and the three real roles.
+- Because of this, a customer also gets no warning when their phone number is changed or a receipt is cancelled. The audit log, the notices to managers and the call over show these.
+
 ## Known issues and limits
 
 - Cashiers can reverse their own entries of the day without approval, as the owner asked. Someone could take cash, print a receipt and then reverse the entry. The notice, the message to the customer, the audit log and the crossed-out line on the report are what reveals it, so the General Manager should look at reversed entries every day.
@@ -718,7 +766,6 @@ Upgraded to schema 1.2.0 on 2026-12-27 with the owner's approval. The backup fro
 - Birthday wishes need the messages job. Staff get one only after their date of birth is entered. Joint, group and business customers have none.
 - **No provider has been tried for real.** MTN, Paystack, Telecel Cash, AT Money, SMS, email and USSD were tested against stand-ins on this computer. Each needs the owner's agreement, keys and a test in the provider's own test environment. For Telecel Cash and AT Money no public technical documents were found, so their connection is filled in from the merchant's contract.
 - Payments: a customer cannot start a payment from the portal; staff start it. Card payments on a Paystack page are not offered.
-- Online access shows information only. It depends on the server being reachable from the internet with HTTPS.
 - Reports open on screen, as Excel, as CSV and in print. A PDF is made with the browser's **Save as PDF**, not by the server.
 - Financial statements add up the whole ledger each time: about 1.5 seconds for 200,000 ledger lines on this computer, and longer in step with the ledger. Before an institution reaches about a million lines, closed months should get stored totals. That needs a new table and the owner's approval.
 - Closing a day takes longer in step with the number of running loans and accounts. The web server must allow a page to run for several minutes.
@@ -738,7 +785,6 @@ Upgraded to schema 1.2.0 on 2026-12-27 with the owner's approval. The backup fro
 - Without the AI key the assistant matches words; it does not understand every sentence, and it answers in English only. When unsure it offers the nearest questions or says that it does not know.
 - General questions depend on the internet connection, on the owner's Claude account and its credit, and have not been tried against the real service. An AI answer can be wrong; the window says so. Names that are not customers, short names and private facts typed in other words are not taken out of a question.
 - The AI does not see records, so it cannot answer a question that mixes both, such as "write a reminder with the exact amount Ama owes". The figure and the letter are two questions.
-- Reminders reach a customer only when a message provider is switched on, or as a notice in their online access.
 - Agents: services are switched on for all agents together, not one by one. Withdrawals need approval until customers have a PIN or code. There is no work without internet.
 - Loans: a write-off cannot be reversed. The loan agreement prints the figures; its legal wording must come from the institution.
 - Approvals other than loan applications have one level.

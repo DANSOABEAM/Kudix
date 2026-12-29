@@ -31,14 +31,11 @@ $problem = null; $code = ''; $username = '';
 /** Finds the account and locks only its own row, so other people can sign in at the same time. */
 function find_login(string $code, string $username): ?array
 {
-    $about = KUDIX_IS_CUSTOMER
-        // The institution must offer online access, and the customer must still be served.
-        ? one("SELECT p.id, IF(EXISTS (SELECT 1 FROM plan_limits l WHERE l.limit_type = 'module' AND l.limit_key = 'customer_portal' AND l.is_enabled = 1 AND l.plan_id = (SELECT s.plan_id FROM subscriptions s WHERE s.tenant_id = t.id AND s.status <> 'superseded' ORDER BY s.id DESC LIMIT 1)) AND k.status IN ('active','inactive'), t.status, 'archived') AS tenant_status, c.max_failed_logins, c.lockout_minutes, LEAST(c.session_absolute_hours, 8) AS session_absolute_hours FROM customer_portal_users p JOIN customers k ON k.tenant_id = p.tenant_id AND k.id = p.customer_id JOIN tenants t ON t.id = p.tenant_id JOIN tenant_settings c ON c.tenant_id = t.id WHERE t.code = ? AND p.username = ?", [$code, $username])
-        : (KUDIX_IS_TENANT
+    $about = KUDIX_IS_TENANT
         ? one('SELECT u.id, t.status AS tenant_status, c.max_failed_logins, c.lockout_minutes, c.session_absolute_hours FROM users u JOIN tenants t ON t.id = u.tenant_id JOIN tenant_settings c ON c.tenant_id = t.id WHERE t.code = ? AND u.username = ?', [$code, $username])
-        : one("SELECT id, 'active' AS tenant_status, 5 AS max_failed_logins, 15 AS lockout_minutes, 8 AS session_absolute_hours FROM platform_admins WHERE email = ?", [$username]));
+        : one("SELECT id, 'active' AS tenant_status, 5 AS max_failed_logins, 15 AS lockout_minutes, 8 AS session_absolute_hours FROM platform_admins WHERE email = ?", [$username]);
     if ($about === null) { return null; }
-    $row = one('SELECT id, ' . (KUDIX_PORTAL === 'platform' ? 'NULL AS tenant_id' : 'tenant_id') . ', ' . (KUDIX_IS_CUSTOMER ? '(SELECT k.display_name FROM customers k WHERE k.tenant_id = a.tenant_id AND k.id = a.customer_id) AS full_name' : 'full_name') . ', password_hash, status, failed_logins, COALESCE(locked_until > UTC_TIMESTAMP(), 0) AS is_locked FROM ' . KUDIX_ACCOUNT_TABLE . ' a WHERE id = ? FOR UPDATE', [$about['id']]);
+    $row = one('SELECT id, ' . (KUDIX_PORTAL === 'platform' ? 'NULL AS tenant_id' : 'tenant_id') . ', full_name, password_hash, status, failed_logins, COALESCE(locked_until > UTC_TIMESTAMP(), 0) AS is_locked FROM ' . KUDIX_ACCOUNT_TABLE . ' a WHERE id = ? FOR UPDATE', [$about['id']]);
     return $row === null ? null : $row + $about;
 }
 function record_attempt(string $identifier, ?array $a, bool $ok, ?string $why): void
@@ -53,7 +50,7 @@ function count_failure(array $a): void
     else { q('UPDATE ' . KUDIX_ACCOUNT_TABLE . ' SET failed_logins = ? WHERE id = ?', [$n, $a['id']]); }
     audit($lock ? 'login.locked' : 'login.failed', 'denied', ['account' => $a]);
     // At the bell only, and once a day, so that nobody can flood a person with messages by guessing.
-    if ($lock && KUDIX_PORTAL !== 'platform') { $who = KUDIX_IS_TENANT ? 'user_id' : 'customer_portal_user_id'; $say = 'Your account was locked for a while'; if (one("SELECT id FROM notifications WHERE tenant_id = ? AND $who = ? AND title = ? AND created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) LIMIT 1", [$a['tenant_id'], $a['id'], $say]) === null) { q("INSERT INTO notifications (tenant_id, $who, title, body, link) VALUES (?,?,?,?, 'security.php')", [$a['tenant_id'], $a['id'], $say, 'Someone entered a wrong password too often, last from address ' . client_ip() . '. If this was not you, change your password.']); } }
+    if ($lock && KUDIX_IS_TENANT) { $say = 'Your account was locked for a while'; if (one("SELECT id FROM notifications WHERE tenant_id = ? AND user_id = ? AND title = ? AND created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) LIMIT 1", [$a['tenant_id'], $a['id'], $say]) === null) { q("INSERT INTO notifications (tenant_id, user_id, title, body, link) VALUES (?,?,?,?, 'security.php')", [$a['tenant_id'], $a['id'], $say, 'Someone entered a wrong password too often, last from address ' . client_ip() . '. If this was not you, change your password.']); } }
 }
 function finish_login(array $a, string $identifier): never
 {
@@ -67,7 +64,7 @@ function finish_login(array $a, string $identifier): never
     q('UPDATE ' . KUDIX_ACCOUNT_TABLE . ' SET failed_logins = 0, locked_until = NULL, last_login_at = UTC_TIMESTAMP() WHERE id = ?', [$a['id']]);
     // A device that this account never used before is worth a word to its owner.
     $used = one('SELECT COUNT(*) AS n, COALESCE(SUM(user_agent = ?), 0) AS same FROM login_attempts WHERE account_type = ? AND account_id = ? AND succeeded = 1', [client_agent(), KUDIX_ACCOUNT_TYPE, $a['id']]);
-    if ((int) $used['n'] > 0 && (int) $used['same'] === 0) { audit('login.new_device', 'success', ['account' => $a]); tell_owner($a, KUDIX_IS_CUSTOMER ? 'Your online access was opened from a new device' : 'Sign-in from a new device', device_name(client_agent()) . ', address ' . client_ip() . '. If this was not you, change your password and sign out the other devices.'); }
+    if ((int) $used['n'] > 0 && (int) $used['same'] === 0) { audit('login.new_device', 'success', ['account' => $a]); tell_owner($a, 'Sign-in from a new device', device_name(client_agent()) . ', address ' . client_ip() . '. If this was not you, change your password and sign out the other devices.'); }
     record_attempt($identifier, $a, true, null);
     audit('login.succeeded', 'success', ['account' => $a]);
     $db->commit();
@@ -111,7 +108,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($right && !$a['is_locked'] && $a['status'] === 'active') {
             if (!in_array($a['tenant_status'], ['trial', 'active', 'grace', 'read_only'], true)) {
                 record_attempt($identifier, $a, false, 'tenant_unavailable'); $db->commit();
-                $problem = KUDIX_IS_CUSTOMER ? 'Online access is not available at the moment. Please contact your institution.' : 'Your institution\'s access is not active. Ask your administrator to contact KUDIX.';
+                $problem = 'Your institution\'s access is not active. Ask your administrator to contact KUDIX.';
             } else {
                 if (password_needs_rehash($a['password_hash'], PASSWORD_DEFAULT)) { $a['password_hash'] = password_hash($password, PASSWORD_DEFAULT); q('UPDATE ' . KUDIX_ACCOUNT_TABLE . ' SET password_hash = ? WHERE id = ?', [$a['password_hash'], $a['id']]); }
                 if (one('SELECT id FROM auth_two_factor WHERE account_type = ? AND account_id = ? AND enabled_at IS NOT NULL', [KUDIX_ACCOUNT_TYPE, $a['id']]) === null) { finish_login($a, $identifier); }
@@ -131,7 +128,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $second = isset($_SESSION['pending']);
 $second ? auth_start('Enter your code', 'Open your authenticator app and enter the 6-digit code. You can also use a recovery code.')
-        : auth_start('Sign in', KUDIX_IS_CUSTOMER ? 'See your savings, susu, deposits and loans.' : (KUDIX_IS_TENANT ? 'Use the institution code your administrator gave you.' : 'For authorised KUDIX staff only.'));
+        : auth_start('Sign in', KUDIX_IS_TENANT ? 'Use the institution code your administrator gave you.' : 'For authorised KUDIX staff only.');
 if ($kudixAccount !== null) { echo '<p class="text-center">' . e($kudixAccount['full_name']) . ' stays signed in.</p>'; }
 if ($problem !== null) { echo '<div class="alert alert-danger" role="alert"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span>' . e($problem) . '</span></div>'; }
 ?>
@@ -156,7 +153,6 @@ if ($problem !== null) { echo '<div class="alert alert-danger" role="alert"><i c
   <button class="btn btn-primary btn-lg w-100">Sign in</button>
   <p class="mt-3 text-center"><a href="forgot_password.php">Forgot your password?</a></p>
   <?php if (KUDIX_IS_TENANT): ?><p class="text-center mb-0">Managing all institutions? <a href="../super_admin/login.php">Platform sign-in</a></p><?php endif; ?>
-  <?php if (KUDIX_IS_CUSTOMER): ?><p class="text-center mb-0">First time here? <a href="activate.php">Use your starting code</a></p><?php endif; ?>
 </form>
 <script nonce="<?= KUDIX_NONCE ?>">
 document.getElementById('showPassword').addEventListener('click', function () {

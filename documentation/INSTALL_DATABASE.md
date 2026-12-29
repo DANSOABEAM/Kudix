@@ -58,7 +58,7 @@ Permissions, role templates, a starter chart of accounts, accounting mapping key
 
 There are no logins. `tools\setup.php` creates the first Super Admin; see [SETUP_SECURITY.md](SETUP_SECURITY.md).
 
-## 6. Upgrade an existing database to 1.3.5
+## 6. Upgrade an existing database to 1.3.7
 
 Version 1.1.0 came with Phases 11 to 13. A database installed before them needs it for provider payments, messages, phone banking and online access. New installations have it already.
 
@@ -75,6 +75,10 @@ Version 1.3.3 (2026-12-28) splits bank slips into GF and loan repayments. Upgrad
 Version 1.3.4 (2026-12-28) adds a table for comparing customer balances with their cards, and gives the roles General Manager and Accountant more rights: both make loan applications and reverse wrong entries of the day, and the accountant adds customers and approves loans. Roles that an institution built itself stay as they are. Upgrade the database before copying the new pages.
 
 Version 1.3.5 (2026-12-28) adds the agent of an area, and lets cashiers and accountants approve KYC. Bank slips are no longer used; cash is handed in and confirmed. Finish slips that still wait before the upgrade. Upgrade the database before copying the new pages, and copy `.htaccess` too: it gives each account that is open in one browser its own address. On a server without Apache's rewrite rules, one account at a time can be open in a browser.
+
+Version 1.3.6 (2026-12-28) records missing cash that the General Manager accepted. Upgrade the database before copying the new pages.
+
+Version 1.3.7 (2026-12-29) closes the online sign-ins of customers, takes online access and phone banking out of the plans, and switches off every customer message except the birthday wish. Waiting messages of other kinds are held back. Nothing is deleted and no table changes. After copying the new pages, delete the folder `customer_portal` and the files `webhooks/ussd.php`, `tenant/portal_access.php` and `tools/blocks/PORTAL.php` from the server.
 
 Since 2026-12-27 new installations offer SMS to institutions from the start. In an older one, switch it on once in the platform area under **Providers**, **SMS gateway**. No table changed.
 

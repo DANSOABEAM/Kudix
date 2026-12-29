@@ -9,7 +9,7 @@
 //  * A manual suspension is never lifted by a payment.
 
 const PLAN_QUANTITIES = ['branches' => 'Branches', 'users' => 'Staff accounts', 'customers' => 'Customers', 'storage_mb' => 'Document storage (MB)'];
-const PLAN_MODULES = ['savings' => 'Savings', 'susu' => 'Susu collection', 'loans' => 'Loans', 'tellers' => 'Teller and cash', 'agents' => 'Agency banking', 'accounting' => 'Accounting', 'fixed_deposits' => 'Fixed deposits', 'expenses' => 'Expenses', 'payments' => 'Payment integrations', 'messaging' => 'SMS and email', 'ussd' => 'USSD', 'customer_portal' => 'Customer portal'];
+const PLAN_MODULES = ['savings' => 'Savings', 'susu' => 'Susu collection', 'loans' => 'Loans', 'tellers' => 'Teller and cash', 'agents' => 'Agency banking', 'accounting' => 'Accounting', 'fixed_deposits' => 'Fixed deposits', 'expenses' => 'Expenses', 'payments' => 'Payment integrations', 'messaging' => 'SMS and email'];
 
 function setting(string $key, string $default = ''): string
 {

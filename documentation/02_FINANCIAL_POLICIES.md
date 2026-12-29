@@ -188,7 +188,7 @@ With limited self-approval switched on, a person may approve their own request u
 - A rate for another period is converted through a year of 12 months, 52 weeks or the product's 365 or 360 days.
 - A loan repaid once at the end counts its term in months.
 - Grace periods count as part of the term. When nothing is paid at first, that interest is due with the first instalment; it does not earn interest itself.
-- Weekend due dates can stay, move to Monday or move to Friday. Public holidays entered under **Rules and reminders** are avoided the same way. They affect new schedules only, not those already made.
+- Weekend due dates can stay, move to Monday or move to Friday. Public holidays entered under **Rules** are avoided the same way. They affect new schedules only, not those already made.
 - Staff may move the first due date by up to 15 days. The interest does not change.
 
 **Interest**
@@ -338,12 +338,11 @@ With limited self-approval switched on, a person may approve their own request u
 - A paid bill is reversed in two steps: first the payment, then the bill. Cash goes back to where it came from.
 - A budget is written by account, branch and month. Someone other than its author approves it, and it is then fixed until reopened. Actual figures always come from the ledger, without the year-end closing entry.
 
-## 13. Messages to customers (Phase 11)
+## 13. Messages to customers
 
-- A message goes out only when three things are true: the institution switched that message on, a provider for the channel works, and the customer's latest recorded answer allows the channel.
-- It is written together with the transaction, so a failed transaction sends nothing. A repeated request sends it once.
-- Overdue loan reminders go out on day 1 and then every 7 days, up to day 90.
-- Announcements also need the customer's consent. Password messages do not, because the person asks for them.
+- Set by the owner on 2026-12-29: a customer gets an SMS **on their birthday and at no other time**. Transactions, loans, reminders and changed details send nothing.
+- The wish goes out only when the institution left it on, an SMS provider works, and the customer's latest recorded answer allows SMS. It goes out once a year.
+- Password messages go to staff only, because the person asks for them.
 
 ## 14. Payments through providers (Phase 12)
 
@@ -364,14 +363,9 @@ With limited self-approval switched on, a person may approve their own request u
 | Savings withdrawal or loan payout sent | Savings or loan accounts | Provider or bank account |
 | Provider fee | Provider charges | Provider or bank account |
 
-## 15. Online access and phone banking (Phases 12 and 13)
+## 15. No online access for customers
 
-- Staff open online access for one customer at a time, after checking who they are. The customer receives a starting code that works once, for 72 hours.
-- Online access and phone banking **only show** information. They cannot move money.
-- Customers change only their second phone number, email, postal address, message choices, password and PIN. Name, main phone and ID are changed at the branch.
-- Each customer sees only the accounts held in their own customer record. A signatory on someone else's account does not see it.
-- Phone banking needs the number the customer registered and a PIN of 4 to 6 digits, which the customer sets online. Three wrong PINs block it.
-- The provider's report of the caller's number is trusted. For that reason the address given to the provider is secret, and nothing is shown before the PIN is right.
+Set by the owner on 2026-12-29: customers cannot sign in, and there is no phone banking. Only staff see records. Earlier sign-ins are closed; their history is kept.
 
 ## 16. Guarantee fund (GF), areas and three roles (2026-12-28)
 
@@ -381,22 +375,26 @@ With limited self-approval switched on, a person may approve their own request u
 - Each loan product has a GF percentage, set by the General Manager. There is no built-in value; without it no application can be sent. The amount needed is rounded up to the pesewa. The owner set the rule at 10% on 2026-12-28.
 - An application is refused when it is saved, and again when it is sent, if the free GF is below that percentage of the amount. Exactly the percentage is enough. Money held for one loan does not count for another.
 - When an application is sent, that amount is held in the GF. It is let go when the application is refused or withdrawn, or when the loan is repaid. Held GF cannot be withdrawn.
-- Paying a loan from the GF, and paying GF back to a customer, always need approval.
+- Set by the owner on 2026-12-29: **loan repayments and GF deposits need no approval.** With the three roles they are posted as soon as they are saved, whatever the amount; the limit of a till counts only for loans paid out in cash. Paying a loan from the customer's GF is posted at once as well. A reason is required, the GF never pays more than it can, and the General Manager and the accountant get a notice.
+- Paying GF back to a customer is money that leaves the institution. It still needs the approval of the General Manager.
 - A loan application needs a guarantor with a picture and an ID, when the product asks for guarantors.
 - Set by the owner on 2026-12-28: the General Manager, the accountant and the cashiers all add and edit customers and make loan applications. The General Manager **or** the accountant approves a loan; one approval is enough. Nobody approves an application they made or assessed, and the approver never pays out the loan.
-- The accountant also decides requests about loans, such as a large repayment or the reversal of a payout, but never their own request. Requests about GF stay with the General Manager.
+- The accountant also decides requests about loans, such as the reversal of a payout, but never their own request. Requests about GF stay with the General Manager.
 - An area has one cashier. Choosing the area of a customer chooses the cashier; it can be changed by hand.
 - A deposit check is a record on its own. It changes no posted entry and cannot be edited; a later check adds a new record.
-- Set by the owner on 2026-12-28: a cashier may reverse their own cash GF deposits and loan repayments **without approval**, on the business day they were entered and while their till is open. A reason is required. The reversal is an opposite entry through the same till; nothing is deleted. It is written to the audit log, the customer is told, and the General Manager and the accountant get a notice.
+- Set by the owner on 2026-12-28: a cashier may reverse their own cash GF deposits and loan repayments **without approval**, on the business day they were entered and while their till is open. A reason is required. The reversal is an opposite entry through the same till; nothing is deleted. It is written to the audit log, and the General Manager and the accountant get a notice.
 - Set by the owner on 2026-12-28: the General Manager and the accountant may reverse the GF deposits and loan repayments of any cashier, on the business day they were entered, without a second approval. A cash entry goes back through the cashier's own till, which must be open. The cashier and the other approvers get a notice, and the audit log names who did it.
-- Every other reversal needs approval as before: an earlier day, a cashier reversing another cashier's entry, or money paid from the GF. A GF deposit cannot be reversed while it is held as guarantee for a loan, and a later repayment of a loan is reversed before an earlier one.
-- An entry reversed on a later day still counts on its own day in the call over report, and is taken off on the day of the reversal.
-- A customer's balance is compared with the customer's card on **Balance check**. The comparison is a record on its own and changes no balance. A difference is corrected by entering the missing receipt or reversing the wrong entry. There is no entry that simply sets a balance; the owner would have to decide who may do that and which ledger account carries the difference.
-- Set by the owner on 2026-12-28, in place of the bank slips of the same day: **loan repayments and GF deposits are received in cash only**. The server refuses every other method. Paying a loan from the customer's own GF stays, because no money is received; it always needs approval.
-- The cash is received by the **cashier of the customer's area**, by the **agent of that area**, or by the officer in charge of the customer. The agent is a second person with a cashier account, chosen by the General Manager for each area. If nobody is set for a customer, any cashier may receive it. This holds in institutions with the three roles.
+- Every other reversal needs approval as before: an earlier day, a cashier reversing another cashier's entry, or GF paid back to a customer. A loan paid from the GF is reversed like a cash entry of the same day, without a till, because no cash moved. A GF deposit cannot be reversed while it is held as guarantee for a loan, and a later repayment of a loan is reversed before an earlier one.
+- Set by the owner on 2026-12-28: with the three roles, **only the General Manager and the accountant open a till**. It opens with the balance that the ledger shows for it; the cashier counts at closing. If that balance changed after the page was opened, the opening is refused and the new amount is shown. Institutions that build wider roles keep cashiers who open their own till with a count.
+- Set by the owner on 2026-12-28: the call over shows the **current business day only** and starts empty after every day close. Nothing is deleted; earlier entries stay in the ledger, on receipts, under Reconcile and in the reports.
+- An entry reversed on a later day still counts on its own day, and is taken off in the call over of the day of the reversal.
+- A customer is reconciled under **Reconcile** from the list of entries between two dates. The comparison with the customer's card was taken out by the owner on 2026-12-28; earlier comparisons stay in the database as records. A difference is corrected by entering the missing receipt or reversing the wrong entry. There is no entry that simply sets a balance; the owner would have to decide who may do that and which ledger account carries the difference.
+- Set by the owner on 2026-12-28, in place of the bank slips of the same day: **loan repayments and GF deposits are received in cash only**. The server refuses every other method. Paying a loan from the customer's own GF stays, because no money is received.
+- Set by the owner on 2026-12-28, in place of the rule of the same day that kept cash to one area: **any cashier may receive cash from any customer**, whatever the area. The entry counts in the call over of the cashier who took the money. The area still says which cashier looks after a customer. Taking money for a customer of another branch follows the setting for transactions between branches.
 - At the end of the day the cashier hands the cash in. The accountant or the General Manager counts it and confirms it against the entries, GF and loan repayments together. KUDIX then moves the cash from the till into the vault of the branch: one journal, nothing at a bank. If entries changed after the page was opened, the confirmation is refused and the new amount is shown.
 - Cash that was already paid out of the till, for a loan or GF given back, is stated and not asked for a second time.
-- With the three roles, neither the till nor the day closes before the cash is confirmed. There is no exception for missing cash; the owner has not decided on one.
+- With the three roles, neither the till nor the day closes before the cash is confirmed. Missing cash is the one exception, below.
+- Set by the owner on 2026-12-28: **the General Manager may accept that cash of a cashier is short, with a written reason.** The accountant and the cashiers cannot. The General Manager enters what was counted; that goes into the vault. The missing part leaves the till into the ledger account for shortages (mapping `cash.shortage`), with the name, the reason and the time kept for good. The cashier and the accountant are told. The customers' balances do not change, because they did pay. Who bears the shortage is decided afterwards under **Shortages and overages**, which needs a second approval. The same holds for a till that is counted short at closing.
 - Nobody confirms their own cash, except within the institution's limit for approving own work. A confirmation cannot be edited or deleted.
 - Moving money from the vault to a bank account is separate accounting work and is not part of a repayment.
 - Set by the owner on 2026-12-28: **KYC may be approved by a cashier, the accountant or the General Manager, also by the person who added the documents.** All required documents and facts must be there, and a risk rating must be chosen. Staff cannot approve their own customer record. The audit log names who approved.

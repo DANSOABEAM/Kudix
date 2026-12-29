@@ -47,18 +47,17 @@ The hosting account must therefore allow `CREATE TRIGGER`. Some cheap shared hos
 flowchart LR
   SA[Platform staff] --> P1[super_admin/]
   ST[Tenant staff, collectors, agents] --> P2[tenant/]
-  CU[Customers] --> P3[customer_portal/]
-  PR[Payment, SMS and USSD providers] --> P4[webhooks/]
+  PR[Payment and SMS providers] --> P4[webhooks/]
   CR[Task scheduler] --> P5[jobs/ - command line only]
-  P1 & P2 & P3 & P4 & P5 --> DB[(MySQL / MariaDB)]
-  P1 & P2 & P3 --> FS[Private uploads, outside web root]
-  CFG[Private configuration, outside web root] -.-> P1 & P2 & P3 & P4 & P5
+  P1 & P2 & P4 & P5 --> DB[(MySQL / MariaDB)]
+  P1 & P2 --> FS[Private uploads, outside web root]
+  CFG[Private configuration, outside web root] -.-> P1 & P2 & P4 & P5
 ```
 
 Folders added to the specification's suggested structure:
 
 - `webhooks/`: one file per provider callback.
-- `jobs/`: scheduled end-of-day, reminder and subscription tasks; refuses web requests.
+- `jobs/`: scheduled end-of-day, message and subscription tasks; refuses web requests.
 - `download.php` in each portal: serves private files after an authorization check.
 
 ## 4. Tenant isolation
@@ -101,7 +100,7 @@ Each page looks beside `htdocs`, unless the `KUDIX_PRIVATE` server variable name
 | Overspending by simultaneous requests | Row locks taken in a fixed order, including susu accounts, collectors' cash, agent wallets and loans (see 02, section 2). |
 | Insider fraud | Maker-checker, approval limits, immutable postings, append-only audit events. |
 
-The three portals use separate user tables and session cookies. A session in one is never valid in another.
+Customers have no access (the owner's decision of 2026-12-29). The two portals use separate user tables and session cookies. A session in one is never valid in another.
 
 ## 6. Roles
 
@@ -122,7 +121,6 @@ System roles are templates copied to each tenant, which can edit them or add its
 | Customer Service | Registration, enquiries | Branch |
 | Agent | Permitted agency services | Own wallet |
 | Auditor | Read-only access, including audit events | Institution |
-| Customer (portal) | Own accounts and loans | Own records |
 
 **Separation of duties**, enforced regardless of role:
 
@@ -160,7 +158,7 @@ Small institutions may have too few staff for full separation; the limited self-
 | Accounting screens, closing, statements | All posting modules | 10 |
 | Fixed deposits, expenses, notifications | Accounting | 11 |
 | Provider integrations | Payments, notifications | 12 |
-| Reports, exports, customer portal | All operational modules | 13 |
+| Reports, exports (the customer portal was removed on 2026-12-29) | All operational modules | 13 |
 | Quality and security testing | Everything | 14 |
 | Production readiness | Approved Phase 14 | 15 |
 
@@ -186,4 +184,4 @@ Small institutions may have too few staff for full separation; the limited self-
 
 ## 10. Limits of this software
 
-KUDIX will provide configurable controls and reports. It does not make an institution licensed or compliant. Legal, accounting, security and Bank of Ghana reviews are required before live funds are handled. Mobile money, bank, SMS and USSD services need provider contracts and credentials.
+KUDIX will provide configurable controls and reports. It does not make an institution licensed or compliant. Legal, accounting, security and Bank of Ghana reviews are required before live funds are handled. Mobile money, bank and SMS services need provider contracts and credentials.

@@ -15,7 +15,7 @@ For KUDIX's own staff. Complete [SETUP_SECURITY.md](SETUP_SECURITY.md) first.
 |---|---|---|
 | `jobs\subscriptions.php` | Daily, shortly after midnight, Ghana time | Issues renewal invoices, marks overdue ones, moves expired institutions through grace to read-only, and writes the emails about it |
 | `jobs\payments.php` | Every minute | Asks providers for the result of waiting payments and posts the paid ones |
-| `jobs\messages.php` | Every minute | Sends emails to institutions and waiting SMS and email to customers and staff; tries again up to five times. Writes birthday wishes once an hour, between 8 in the morning and 8 in the evening |
+| `jobs\messages.php` | Every minute | Sends emails to institutions and birthday wishes to customers, and waiting SMS and email to staff; tries again up to five times. Writes birthday wishes once an hour, between 8 in the morning and 8 in the evening |
 | `jobs\cleanup.php` | Daily | Removes old technical records; see [INCIDENTS_AND_RETENTION.md](INCIDENTS_AND_RETENTION.md) section 8 |
 | `tools\backup.php` | Daily | [BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md) |
 
@@ -118,7 +118,7 @@ Below it, **Security** decides whether KUDIX staff must use two-factor sign-in, 
 
 ## 10. Provider catalogue
 
-**Providers** lists the payment, message and USSD services that institutions may connect. All are off at first. Switch one on only after the business agreement for it exists. Each institution then enters its **own** keys under **Administration**, **Connections**. KUDIX staff never see them.
+**Providers** lists the payment and message services that institutions may connect. All are off at first. Switch one on only after the business agreement for it exists. Each institution then enters its **own** keys under **Administration**, **Connections**. KUDIX staff never see them.
 
 What an institution needs before it can use a provider:
 
@@ -129,7 +129,6 @@ What an institution needs before it can use a provider:
 | Telecel Cash, AT Money | A merchant contract with API documents. The connection is filled in from those documents: addresses, field names and the words that mean paid or failed |
 | SMS gateway | An account with credit, an approved sender ID, the API key and the address for sending. Each institution enters them under **SMS settings**. KUDIX prepares the call for Arkesel, mNotify and Hubtel from the address, for links that contain the phone and message, and otherwise sends JSON with the key as a bearer token; other details can be corrected under **Connections**. None of these has been tried with a real account |
 | Email server | Server name, port, username and password |
-| USSD gateway | A short code approved for the institution, and a provider that sends requests by HTTPS |
 
 Start with the provider's **test** environment. Send one small payment each way, and compare it under **Provider reconciliation**, before customers use it.
 

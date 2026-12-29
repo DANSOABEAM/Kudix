@@ -5,11 +5,9 @@ $problem = null;
 function find_link(string $token, bool $lock): ?array
 {
     if (!preg_match('/^[a-f0-9]{64}$/', $token)) { return null; }
-    $sql = KUDIX_IS_CUSTOMER
-        ? "SELECT k.id AS token_id, k.purpose, a.id, a.tenant_id, n.display_name AS full_name, a.username, a.email, GREATEST(c.password_min_length, 8) AS password_min_length FROM auth_tokens k JOIN customer_portal_users a ON a.id = k.account_id AND a.tenant_id = k.tenant_id JOIN customers n ON n.tenant_id = a.tenant_id AND n.id = a.customer_id AND n.status IN ('active','inactive') JOIN tenant_settings c ON c.tenant_id = a.tenant_id"
-        : (KUDIX_IS_TENANT
+    $sql = KUDIX_IS_TENANT
         ? "SELECT k.id AS token_id, k.purpose, a.id, a.tenant_id, a.full_name, a.username, a.email, c.password_min_length FROM auth_tokens k JOIN users a ON a.id = k.account_id AND a.tenant_id = k.tenant_id JOIN tenant_settings c ON c.tenant_id = a.tenant_id"
-        : "SELECT k.id AS token_id, k.purpose, a.id, NULL AS tenant_id, a.full_name, a.email AS username, a.email, 12 AS password_min_length FROM auth_tokens k JOIN platform_admins a ON a.id = k.account_id");
+        : "SELECT k.id AS token_id, k.purpose, a.id, NULL AS tenant_id, a.full_name, a.email AS username, a.email, 12 AS password_min_length FROM auth_tokens k JOIN platform_admins a ON a.id = k.account_id";
     return one($sql . " WHERE k.token_hash = ? AND k.account_type = ? AND k.used_at IS NULL AND k.expires_at > UTC_TIMESTAMP() AND k.purpose IN ('invitation','password_reset') AND a.status IN ('invited','active')" . ($lock ? ' FOR UPDATE' : ''), [hash('sha256', $token), KUDIX_ACCOUNT_TYPE]);
 }
 $link = null;
@@ -22,7 +20,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $problem = password_problem($new, $repeat, (int) $link['password_min_length'], [$link['username'], $link['email'], $link['full_name']]);
         if ($problem === null) {
             save_password($link, $new, null);
-            audit($link['purpose'] === 'invitation' ? 'account.activated' : 'password.reset', 'success', ['account' => $link]); if ($link['purpose'] !== 'invitation') { tell_owner($link, 'Your password was changed', 'It was set with a reset link, from address ' . client_ip() . '. If this was not you, tell ' . (KUDIX_IS_CUSTOMER ? 'your branch' : 'your administrator') . ' at once.'); }
+            audit($link['purpose'] === 'invitation' ? 'account.activated' : 'password.reset', 'success', ['account' => $link]); if ($link['purpose'] !== 'invitation') { tell_owner($link, 'Your password was changed', 'It was set with a reset link, from address ' . client_ip() . '. If this was not you, tell ' . 'your administrator' . ' at once.'); }
             $db->commit(); if (KUDIX_PORTAL !== 'platform') { remember_place((int) $link['tenant_id']); }
             flash('success', 'Your password is set. Sign in to continue.');
             redirect('login.php');

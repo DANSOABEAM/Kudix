@@ -7,7 +7,7 @@
 
 // Model => [name, description, whether the service may pass a declined question to another Claude model].
 const AI_MODELS = ['claude-opus-5-6' => ['Claude Opus 5.6', 'the best answers', true], 'claude-sonnet-5-6' => ['Claude Sonnet 5.6', 'good answers for about half the price', true], 'claude-haiku-5-5' => ['Claude Haiku 5.5', 'short, simple answers for the lowest price', false]];
-const AI_AREAS = ['platform' => 'The platform team', 'tenant' => 'Staff of institutions', 'customer' => 'Customers, in online access'];
+const AI_AREAS = ['platform' => 'The platform team', 'tenant' => 'Staff of institutions'];
 const AI_START = ['assistant_on' => '0', 'assistant_key' => '', 'assistant_model' => 'claude-opus-5-6', 'assistant_web' => '1', 'assistant_areas' => 'platform,tenant', 'assistant_person_limit' => '30', 'assistant_day_limit' => '500'];
 
 /** The saved settings. The key stays encrypted here. */
@@ -53,7 +53,7 @@ function ai_words(array $content): array
 /** What the model is told about its work and about KUDIX. It is the same for everyone with the same rights, so the service can keep it ready. */
 function ai_brief(array $topics): string
 {
-    $who = ['platform' => 'someone of the KUDIX platform team, which runs the system for many institutions', 'tenant' => 'a member of staff of a savings, susu or microfinance institution', 'customer' => 'a customer of a savings, susu or microfinance institution'][KUDIX_PORTAL]; $help = '';
+    $who = ['platform' => 'someone of the KUDIX platform team, which runs the system for many institutions', 'tenant' => 'a member of staff of a savings, susu or microfinance institution'][KUDIX_PORTAL]; $help = '';
     foreach ($topics as $t) { $a = $t['say'] ?? $t['answer']; $help .= 'Q: ' . $t['ask'] . "\n" . (is_string($a) ? "A: $a" : (is_array($a) ? 'A: ' . ($a['text'] ?? '') . implode('', array_map(static fn($x) => ' ' . $x . ';', $a['list'] ?? [])) . (($a['links'] ?? []) !== [] ? ' Page: ' . implode(', ', array_column($a['links'], 0)) . '.' : '') : 'A: KUDIX works this out from its records when exactly this is asked.')) . "\n"; }
     return "You are the KUDIX assistant, in a small chat window inside KUDIX Micro Banking, a system that microfinance, savings and susu institutions in Ghana work with. You are talking with $who.\n\n"
         . "Answer any question they ask, on any subject: how KUDIX works, banking and accounting, calculations, letters and messages, languages, general knowledge, or everyday matters. A question does not have to be about KUDIX.\n\n"

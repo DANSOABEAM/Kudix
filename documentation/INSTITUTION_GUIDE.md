@@ -74,10 +74,10 @@ An administrator can appoint a teller without being able to handle money. For th
 - **Sign-in security** applies to all your staff.
 - **Approving your own entries** is off. Normally one person enters and another approves. If you are too small for that, you can allow one person to do both up to an amount you choose. The page counts how often it has been used.
 - **Customers and transactions** decides whether customers need approved KYC before opening an account, and whether they may use any branch.
-- **SMS settings**, its own page under **Administration** and under your name, takes the API key, URL and sender ID of your SMS provider, and the list of messages that go out. Most are ticked from the start. Messages about frozen accounts and held amounts are not, because a customer under investigation should not be warned
+- **SMS settings**, its own page under **Administration** and under your name, takes the API key, URL and sender ID of your SMS provider. Customers get an SMS on their birthday and at no other time
 - **Birthday wishes** go by SMS to customers who agreed to SMS and to staff. Enter the date of birth and phone number of your staff under **Staff**. Untick the wishes under **SMS settings** if you do not want them
 - **Emails from KUDIX** about your plan, invoices, support, staff changes and announcements go to the email address in your **Institution profile**. Use an address that someone reads every day
-- **Rules and reminders**, its own page under **Administration**, sets when customers are reminded of repayments, deposits about to mature, missed contributions and a low balance; your public holidays; and the wording of loan agreements. Messages go out only for the kinds switched on under **Messages**.
+- **Rules**, its own page under **Administration**, holds your public holidays, who may pay out a loan, and the wording of loan agreements
 - **Business date** is shown on the dashboard. It moves forward when someone with permission uses **Day close**.
 
 ## 7. If your subscription ends

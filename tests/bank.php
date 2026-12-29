@@ -37,6 +37,8 @@ $send = static function (Browser $who, string $page, array $data): string {
     $who->raw("/tenant/$page", $data + $keep + ['once' => bin2hex(random_bytes(16))]); $place = $who->place; if ($place !== '') { $who->get("/tenant/$place"); } $who->place = $place;
     preg_match_all('~<div class="alert[^>]*>.*?<span>(.*?)</span></div>~s', $who->body, $m); return trim(html_entity_decode(strip_tags(implode(' | ', $m[1])), ENT_QUOTES)) ?: 'status ' . $who->status;
 };
+/** The General Manager or the accountant opens the till of a cashier, with the amount that stands on the page. */
+$openTill = static function (Browser $who, string $user, ?string $seen = null) use ($send): string { $l = $GLOBALS['db']->query("SELECT l.id, c.balance FROM tellers l JOIN cash_accounts c ON c.id = l.cash_account_id WHERE l.user_id = " . $GLOBALS['uid']($user))->fetch(); return $send($who, 'cash.php', ['do' => 'open_till', 'row' => $l['id'], 'seen' => $seen ?? $l['balance']]); };
 /** An active customer with approved KYC, without going through the pages. */
 $customer = static function (string $name, int $branch, array $more = []) use ($a): int { static $n = 9000; $n++; [$first, $last] = explode(' ', $name, 2); $id = add('customers', $more + ['tenant_id' => $a, 'branch_id' => $branch, 'customer_number' => "C$n", 'display_name' => $name, 'phone' => '+23320000' . $n, 'status' => 'active', 'kyc_status' => 'approved', 'joined_on' => '2026-01-01']); if (($more['customer_type'] ?? 'individual') === 'individual') { add('customer_individuals', ['tenant_id' => $a, 'customer_id' => $id, 'first_name' => $first, 'last_name' => $last]); } return $id; };
 /** Compares every balance with its entries and with the ledger. Returns a description of the first difference, or ''. */

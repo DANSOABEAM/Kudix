@@ -93,7 +93,7 @@ foreach ([
     'staff.birthday' => 'Dear {name}, happy birthday! Thank you for your work. We wish you good health and joy in the year ahead. {institution}',
 ] as $event => $text) {
     $who = "FROM (SELECT DISTINCT m.tenant_id FROM message_templates m WHERE m.channel = 'sms' AND NOT EXISTS (SELECT 1 FROM message_templates x WHERE x.tenant_id = m.tenant_id AND x.channel = 'sms' AND x.event_code = '$event')) t";
-    $steps[] = ["Switch on the SMS $event where SMS is already set up", (int) $one("SELECT COUNT(*) $who") > 0, "INSERT INTO message_templates (tenant_id, event_code, channel, locale, body, is_active) SELECT t.tenant_id, '$event', 'sms', 'en', " . $db->quote($text) . ", 1 $who"];
+    $steps[] = ["Switch on the SMS $event where SMS is already set up", !$has('1.3.7') && (int) $one("SELECT COUNT(*) $who") > 0, "INSERT INTO message_templates (tenant_id, event_code, channel, locale, body, is_active) SELECT t.tenant_id, '$event', 'sms', 'en', " . $db->quote($text) . ", 1 $who"];
 }
 $steps[] = ['Record schema version 1.2.0', !$has('1.2.0'), "INSERT INTO schema_versions (version, description) VALUES ('1.2.0', 'Emails to institutions and staff birthdays')"];
 
@@ -394,6 +394,52 @@ foreach (['accountant', 'cashier'] as $role) {
     $steps[] = ["Roles that exist: $role may also approve KYC", !$has('1.3.5'), "INSERT IGNORE INTO role_permissions (tenant_id, role_id, permission_id) SELECT r.tenant_id, r.id, p.id FROM roles r JOIN permissions p ON p.code = 'kyc.review' WHERE r.code = '$role'"];
 }
 $steps[] = ['Record schema version 1.3.5', !$has('1.3.5'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.5', 'Collections in cash only, by the cashier or agent of the area; everyone approves KYC')"];
+
+// Version 1.3.6: the General Manager may accept that cash of a cashier is missing, with a written reason.
+$steps[] = ['Add the missing cash to what cashiers hand in', !$column('cashier_bankings', 'shortage'), 'ALTER TABLE `cashier_bankings` ADD COLUMN `shortage` DECIMAL(19,4) NOT NULL DEFAULT 0 AFTER `loan_amount`, ADD CONSTRAINT `ck_cashier_bankings_shortage` CHECK (shortage >= 0 AND shortage <= amount AND (shortage = 0 OR decision_note IS NOT NULL))'];
+$steps[] = ['Protect the missing cash too, part 1', !$has('1.3.6'), 'DROP TRIGGER IF EXISTS trg_cashier_bankings_bu'];
+$steps[] = ['Protect the missing cash too, part 2', !$has('1.3.6'), <<<'SQL'
+CREATE TRIGGER trg_cashier_bankings_bu BEFORE UPDATE ON `cashier_bankings` FOR EACH ROW
+BEGIN
+  IF OLD.status <> 'waiting' OR NEW.status NOT IN ('received','refused','cancelled') OR NOT (OLD.`id` <=> NEW.`id`
+      AND OLD.`tenant_id` <=> NEW.`tenant_id`
+      AND OLD.`branch_id` <=> NEW.`branch_id`
+      AND OLD.`user_id` <=> NEW.`user_id`
+      AND OLD.`business_date` <=> NEW.`business_date`
+      AND OLD.`currency` <=> NEW.`currency`
+      AND OLD.`amount` <=> NEW.`amount`
+      AND OLD.`gf_amount` <=> NEW.`gf_amount`
+      AND OLD.`loan_amount` <=> NEW.`loan_amount`
+      AND OLD.`shortage` <=> NEW.`shortage`
+      AND OLD.`bank_reference` <=> NEW.`bank_reference`
+      AND OLD.`note` <=> NEW.`note`
+      AND OLD.`created_by` <=> NEW.`created_by`
+      AND OLD.`created_at` <=> NEW.`created_at`
+      AND OLD.`reference` <=> NEW.`reference`
+      AND OLD.`cash_account_id` <=> NEW.`cash_account_id`
+      AND OLD.`bank_account_id` <=> NEW.`bank_account_id`
+      AND OLD.`slip_path` <=> NEW.`slip_path`) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a bank deposit can only be received, refused or cancelled once';
+  END IF;
+  IF NEW.status = 'received' AND NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a received bank deposit needs a posted journal';
+  END IF;
+END
+SQL];
+$steps[] = ['Record schema version 1.3.6', !$has('1.3.6'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.6', 'Missing cash of a cashier, accepted by the General Manager with a reason')"];
+
+// Version 1.3.7: only staff use KUDIX, and customers get an SMS on their birthday and at no other time. Nothing is deleted: old sign-ins and messages stay as history.
+$new = !$has('1.3.7');
+$steps[] = ['Close the online sign-ins of customers', $new, "UPDATE customer_portal_users SET status = 'archived' WHERE status <> 'archived'"];
+$steps[] = ['End open sessions of customers', $new, "UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(), revoke_reason = 'customer sign-in removed' WHERE account_type = 'customer' AND revoked_at IS NULL"];
+$steps[] = ['Use up links and codes sent to customers', $new, "UPDATE auth_tokens SET used_at = UTC_TIMESTAMP() WHERE account_type = 'customer' AND used_at IS NULL"];
+$steps[] = ['Take customer sign-in and phone banking out of the plans', $new, "UPDATE plan_limits SET is_enabled = 0 WHERE limit_type = 'module' AND limit_key IN ('customer_portal','ussd')"];
+$steps[] = ['Switch off phone banking connections', $new, "UPDATE tenant_integrations i JOIN payment_providers p ON p.id = i.provider_id SET i.is_active = 0 WHERE p.category = 'ussd'"];
+$steps[] = ['Switch off the phone banking provider', $new, "UPDATE payment_providers SET is_active = 0 WHERE category = 'ussd'"];
+$steps[] = ['Switch off every customer message except the birthday wish', $new, "UPDATE message_templates SET is_active = 0 WHERE event_code NOT IN ('customer.birthday','staff.birthday')"];
+$steps[] = ['Hold back waiting customer messages that are not birthday wishes', $new, "UPDATE message_logs SET status = 'suppressed', next_attempt_at = NULL, provider_response = 'Customers get birthday wishes only' WHERE customer_id IS NOT NULL AND status = 'queued' AND COALESCE(dedupe_key, '') NOT LIKE 'customer.birthday:%'"];
+$steps[] = ['Take the customer area out of the assistant settings', $new, "UPDATE platform_settings SET setting_value = COALESCE(NULLIF(TRIM(BOTH ',' FROM REPLACE(CONCAT(',', setting_value, ','), ',customer,', ',')), ''), 'none') WHERE setting_key = 'assistant_areas'"];
+$steps[] = ['Record schema version 1.3.7', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.3.7', 'No online access for customers; customers get an SMS on their birthday only')"];
 
 $n = 0;
 foreach ($steps as [$what, $needed, $sql]) {

@@ -8,8 +8,8 @@ For staff of an institution that uses KUDIX. Since version 1.3.0 a new instituti
 
 | Role | Does |
 |---|---|
-| **General Manager** | Approves loans and accounting requests; creates cashier accounts, adds areas, sets the loan products |
-| **Accountant** | Approves loans; counts and confirms the cash of every cashier and closes the day; accounting, expenses, cash funding, loan payouts through the bank |
+| **General Manager** | Opens the tills; approves loans and accounting requests; creates cashier accounts, adds areas, sets the loan products |
+| **Accountant** | Opens the tills; approves loans; counts and confirms the cash of every cashier and closes the day; accounting, expenses, cash funding, loan payouts through the bank |
 | **Cashier** | Takes GF deposits and loan repayments in cash, hands the cash in, pays out loans in cash |
 
 ### Two accounts for every customer
@@ -24,7 +24,7 @@ KUDIX opens both when a customer is registered. The last digits are the same.
 ### Set up once (General Manager)
 
 1. **New**, then **Staff member**: choose the role **Cashier**. Enter the till limits and tick the areas. Give the person the link; they choose their own password.
-2. **Administration**, then **Areas**: add each area, with its branch, its cashier and, if you have one, its agent. The agent is a second person with a cashier account. Only these two, and the officer in charge of a customer, receive money from customers of the area.
+2. **Administration**, then **Areas**: add each area, with its branch, its cashier and, if you have one, its agent. The agent is a second person with a cashier account. They look after the customers of the area; any cashier can receive their money.
 3. **Loans**, then **Loan products**: set **GF needed, percent of the loan**. No loan can be sent for approval before this is set. Your rule is 10%.
 
 ### From customer to loan
@@ -36,12 +36,20 @@ The steps marked **Anyone** can be done by a cashier, the accountant or the Gene
 3. **Cashier: Deposit.** Type the GF account number and take the customer's GF.
 4. **Anyone: New, then Loan application.** Find the customer by name, phone number or account number. Enter the date, amount, how often it is repaid (daily, weekly, every two weeks, monthly), the start date and the end date. Save it, then send it for approval. If the free GF is below 10% of the amount, KUDIX shows it in red, says how much is missing and refuses the application. At exactly 10% or more it can go on.
 5. **General Manager or accountant: Approvals.** Waiting loans are at the top. Approve, return or refuse. One approval is enough; nobody approves their own application.
-6. **Payout:** another cashier pays in cash, or the accountant pays through the bank. The person who approved cannot pay out. The cashier who applied cannot either, unless the General Manager allows it under **Rules and reminders**, **Loan payout**.
-7. **Cashier or agent of the area: Deposit.** Type the loan repayment account number and enter the repayment. The new balance shows at once, for staff and in the customer's online access.
+6. **Payout:** another cashier pays in cash, or the accountant pays through the bank. The person who approved cannot pay out. The cashier who applied cannot either, unless the General Manager allows it under **Rules**, **Loan payout**.
+7. **Any cashier: Deposit.** Type the loan repayment account number and enter the repayment. The new balance shows at once.
+
+### Opening the tills in the morning
+
+Only the General Manager or the accountant opens a till. The tills are on their dashboard and under **Tills**. Press **Open till** beside the cashier, or **Open all tills**. The till starts with the cash that was left in it, which stands beside the name. The cashier gets a notice and can take money at once. Tills open when the business date has been reached: after closing Monday on Monday evening, they open on Tuesday.
+
+### The dashboard of a cashier
+
+The cashier sees what was received today (GF and loan repayments), the till with its cash, the customers of the area, the running loans, what is to be collected today and who is late. **Whom to collect from** lists the customers with a **Deposit** button beside each.
 
 ### Taking money: one page for loan repayments and GF
 
-1. Press **Deposit**, the gold button at the top. If your till is closed, count your cash and open it on the same page. Type either account number of the customer. The customer opens as soon as the 12 digits are in. A name, phone number or loan number works too.
+1. Press **Deposit**, the bright button at the top. If the page says that your till is not open, ask the General Manager or the accountant. Type either account number of the customer. The customer opens as soon as the 12 digits are in. A name, phone number or loan number works too.
 2. Check the picture and the name. The area, the officer in charge, the loan balance, what is due and the GF balance are beside them.
 3. Money is received in cash only. Enter the **loan repayment**, the **GF deposit**, or both. Compare **Total to receive** with the cash in your hand, then **Save**.
 4. Print the receipts and type the next number. **Your entries today** shows your totals so far.
@@ -50,18 +58,18 @@ An amount above your till's limit goes for approval first. Finish it on the same
 
 ### From the field to the end of the day
 
-1. **Collect** the cash from the customers of your area and enter every receipt under **Deposit**.
+1. **Collect** the cash from customers of any area and enter every receipt under **Deposit**.
 2. **Check** your entries on **Call over**, under your name. For a wrong entry, press **Reverse** beside it and enter the right one. No approval is needed for your own entries of the same business day while your till is open. The General Manager and the accountant get a notice.
 3. **Hand the cash in** to the accountant, with the printed report if you want one.
 4. **The accountant** opens **Day close**. One table shows the cash of every cashier. Count the cash, and when it is the amount on the screen press **Confirm cash**. The cash is then in the vault.
 5. **The cashier** opens **My till** and presses **My till is empty. Close it**.
 6. When the cash of every cashier is confirmed and all tills are closed, the accountant closes the day.
 
-If cash is missing, it is not confirmed and the day stays open until it is there or the wrong entry is reversed. After the confirmation, enter a right entry first and reverse the wrong one afterwards, because the money has left the till.
+If cash is missing, look first for a wrong entry to reverse. If it is really missing, **the General Manager** presses **Cash is short** beside the cashier (in **Call over** or **Day close**), enters what was counted and writes the reason. The day can then close, and the missing part waits under **Shortages and overages**. Until then the day stays open. After the confirmation, enter a right entry first and reverse the wrong one afterwards, because the money has left the till.
 
-The call over report shows every entry of every cashier, GF and loan repayments. An open report draws itself again after each new entry.
+**Call over** shows the current business day only. At the top are the totals of every cashier, below them a table of all entries: time, customer, account paid into (GF or loan repayment), cashier, receipt and amount. Choose a cashier to see only their entries. An open page draws itself again after each new entry. After every day close the page starts empty. Older entries stay under **Reconcile**, on their receipts and in the reports.
 
-The General Manager and the accountant can also press **Reverse** beside an entry of today on the report of any cashier. The cashier gets a notice, and the cashier's till must be open.
+The General Manager and the accountant can also press **Reverse** beside any entry of today. The cashier gets a notice, and the cashier's till must be open.
 
 An entry of an earlier day needs approval to reverse: open its receipt and ask.
 
@@ -71,7 +79,7 @@ Choose your name at the top right, then **Open another account**. It opens in a 
 
 ### When the customer cannot pay
 
-Open **More**, then **Pay a loan from the GF**, and find the loan. Write why. After the General Manager approves, the GF and the loan balance go down by the same amount.
+Open **More**, then **Pay a loan from the GF**, and find the loan. Enter the amount and write why. It is posted at once, without approval: the GF and the loan balance go down by the same amount. The General Manager and the accountant get a notice. The entry stands in the **Call over** as paid from the GF, without cash, and a wrong one is reversed there on the same day.
 
 ### When the loan is repaid
 
@@ -79,8 +87,9 @@ The GF is free again. A cashier enters it under **More**, then **Pay back GF**; 
 
 ### Reconcile, PAR and deposit reconciliation
 
+- **Credit history of a customer**: open the customer, then **Credit history**. It lists current and past loans with what was borrowed, repaid and is still owed, the share of instalments paid on time, the longest delay, penalties and money taken from the GF. Open **Instalments** under a loan for every date.
 - **Reconcile a customer account**: open **Reconcile** and find the customer. Choose **From** and **To**. Every GF deposit and loan repayment between the two dates is listed with its date, receipt, amount and who entered it, with totals. It can be printed.
-- **When the customer's card shows another balance**: on the same page, under **Compare with the customer's card**, enter the GF and the loan balance from the card. KUDIX says what is missing or entered too much, and shows the entry when one has exactly that amount. Enter the missing receipt or reverse the wrong entry, then compare again.
+- **When the customer's card shows another balance**: go through the same list with the customer's receipts. A receipt that is not listed was never entered: enter it under **Deposit**. An entry that does not belong there is reversed. There is no button that simply changes a balance.
 - **Can this customer get a new loan?** is on the same page. Enter the amount wanted: KUDIX says **Allowed** or **Not allowed**, and how much GF is missing.
 - **The GF in red or green**, wherever you find a customer (the search at the top, Customers, Reconcile, Deposit and New loan application): red means below 10%, so no loan. Green shows the largest loan the GF covers. Grey, "Held for a loan", means the GF is enough for the loan the customer has, but another loan needs its own 10%.
 - **Loans, then Cashiers and PAR**: a cashier sees their own PAR and late customers. The General Manager and the accountant see all cashiers.
@@ -168,7 +177,7 @@ The round button at the bottom right of every page opens the **KUDIX assistant**
 
 The search box at the top finds customers, accounts, loans, receipts, agents and staff by name, number or phone. Press `/` to reach it. You find only what your role and branches let you see. Long lists have their own search box.
 
-The dashboard and the busiest lists show **Live** and the time. New transactions appear within a few seconds without reloading the page. Choose **Today** on the chart to follow the day hour by hour. Leaving a page open does not keep you signed in.
+Every page shows **Live** and the time in the coloured band at the top, with your name and area under it. On the dashboard and the busiest lists the figures also renew themselves. New transactions appear within a few seconds without reloading the page. Choose **Today** on the chart to follow the day hour by hour. Leaving a page open does not keep you signed in.
 
 ## 3. Customers and KYC
 
@@ -290,7 +299,7 @@ KUDIX must include Loans in your plan.
 | 5. Take any upfront fee | Teller | **Take repayment**, enter the loan number |
 | 6. Check identity and pay out | Someone with `loans.disburse`, not the applicant or last approver | The loan |
 
-**Agreement** on the loan prints the agreement: borrower, terms, schedule, guarantors, your own wording and places to sign. Write your wording under **Rules and reminders**.
+**Agreement** on the loan prints the agreement: borrower, terms, schedule, guarantors, your own wording and places to sign. Write your wording under **Rules**.
 
 ### Repayments
 
@@ -418,52 +427,29 @@ The administrator first adds a connection under **Connections** and tests it. `O
 
 **Each week,** under **Provider reconciliation**, import the provider's report and look at every line that does not match. Record there the money that moved between the provider and your bank.
 
-## 17. Messages to customers
+## 17. Birthday wishes by SMS
+
+**Customers get an SMS on their birthday, and at no other time.** There is no SMS for deposits, repayments, loans or changes to their details. If a customer wants proof of a payment, print the receipt.
 
 **Setting up SMS (administrator, once).** Click your name at the top right, then **SMS settings**. It is also under **Administration**.
 
 1. Enter the three things your SMS provider gives you: the **API key**, the **URL** and the **Sender ID**.
 2. Enter your own phone number and choose **Save and test**. When the provider accepts the test, SMS is on.
-3. Under **Which SMS go out**, untick what you do not want and choose **Save choice**. **Wording** changes the text.
+3. Under **Which SMS go out**, birthday wishes to customers and to staff are ticked. Untick what you do not want and choose **Save choice**. **Wording** changes the text.
 
 If the provider shows one long link with a phone number and message inside it, paste the whole link as the URL. If it gives an ID and a secret, enter both as the API key with a colon between them, such as `id:secret`. The key is stored encrypted and never shown again.
 
-**When customers get an SMS:**
+**A customer gets the wish when** all of this is recorded: the phone number, the date of birth, and that the customer agreed to it. Tick the agreement when you add the customer, or record it later on the customer's page under **KYC**. It goes out once a year, after 8 in the morning.
 
-| About | When |
-|---|---|
-| Savings | Account opened or closed, deposit, withdrawal, transfer, charge, interest, low balance, missed contributions, dormant, usable again |
-| Susu | Account opened, contribution, payout, missed contributions |
-| Loans | Application received, approved or refused; paid out, fee, charge or penalty, repaid, due soon, overdue, new repayment plan, fully paid |
-| Fixed deposits | Opened, about to mature, matured, paid out, instruction changed |
-| The customer | Registered, approved, identity to be checked again, details changed (a new phone number is told to the old number too), record closed, inactive or active again |
-| Safety | Receipt cancelled, mobile or bank payment failed, online password or PIN changed, sign-in from a new device |
-| Birthday | Once a year, after 8 in the morning, if the date of birth is recorded |
-
-Messages about frozen accounts and held amounts exist but start unticked, because a customer under investigation should not be warned. A suspended customer is never told by SMS.
-
-- **Only customers who agreed receive SMS.** Tick it when you add a customer, or record it later on the customer's page under **KYC and documents**. When you import customers, use the column **SMS agreed**.
-- **Late customers:** under **Loans, Credit officers and PAR**, open an officer and choose **SMS reminder** beside a customer, or **Remind all by SMS**. A loan gets at most one such reminder a day, and it is recorded as a follow-up.
-- **One customer:** open their page and choose **Send SMS**.
-- **Staff:** tick **Staff** under SMS settings to send bell notices, such as requests to approve, to staff phones as well. Staff also get a birthday wish when their date of birth and phone number are entered under **Staff**.
-- **Cost:** your SMS provider charges for each message, and a long one counts as two. Untick kinds you do not need.
-- **Messages** holds the texts of SMS and email.
-- **Announcements** go to customers who agreed to news. Check the number of receivers and the cost with your provider first.
-- The delivery log shows what was sent and why something was not.
+- **Staff** get a wish too when their date of birth and phone number are entered under **Staff**. Tick **Staff** under SMS settings to send bell notices, such as requests to approve, to staff phones as well.
+- **Cost:** your SMS provider charges for each message, and a long one counts as two.
+- **Messages** holds the texts and the delivery log, which shows what was sent and why something was not.
 
 Staff see their own notices under the bell at the top.
 
-## 18. Online access for customers
+## 18. Customers have no online access
 
-1. Check who the person is, as for a withdrawal.
-2. On the customer's page choose **Online access**, then start it. The page shows the username and a **starting code** once. Give them to the customer personally; the code works for 72 hours.
-3. The customer opens the address on that page, which shows your logo, chooses **Use your starting code** and sets a password.
-
-They can then see balances, entries, loans, deposits and statements, and change a few details. They cannot move money. The assistant on their pages answers questions about their own accounts. Someone who also wants phone banking sets a PIN there under **My details**.
-
-- Lost password: they use **Forgot your password?** if you have their email. Otherwise check who they are and give a **new starting code**.
-- Suspicion of misuse: **Stop access**. It works at once.
-- **Nobody from your institution should ever ask for a customer's password, PIN or starting code.** Tell customers this.
+Only staff use KUDIX. A customer who wants to know a balance visits or calls you. Check who they are, then look it up under **Balance check**.
 
 ## 19. Reports and trends
 

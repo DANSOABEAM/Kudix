@@ -3,7 +3,7 @@
 // Also: hostile names on every page, forms without a token, a person without rights, and broken input. Run like the other tests.
 declare(strict_types=1);
 register_shutdown_function(static function (): void { $to = getenv('KUDIX_TEST_KEEP_LOG'); if ($to) { file_put_contents($to, implode('', array_map('file_get_contents', glob($GLOBALS['dir'] . '/logs/*.log') ?: []))); } });
-$modules = ['savings', 'susu', 'loans', 'tellers', 'agents', 'accounting', 'fixed_deposits', 'expenses', 'payments', 'messaging', 'ussd', 'customer_portal']; require __DIR__ . '/bank.php'; require __DIR__ . '/filler.php';
+$modules = ['savings', 'susu', 'loans', 'tellers', 'agents', 'accounting', 'fixed_deposits', 'expenses', 'payments', 'messaging']; require __DIR__ . '/bank.php'; require __DIR__ . '/filler.php';
 $setDay('2026-03-10'); run("UPDATE gl_mappings SET effective_from = '2026-01-01'"); run("UPDATE tenant_settings SET business_date = '2026-03-10'"); [$filled, $left] = fill_everything($db, $b, $hq2); check('Nearly every table holds a record of institution TWO', count($filled) >= 115, count($filled) . json_encode($left)); $ama = $customer('Ama Mensah', $hq);
 foreach ([$a => $hq, $b => $hq2] as $t => $branch) { foreach (['boss', 'nobody'] as $u) { $r = add('roles', ['tenant_id' => $t, 'code' => "r_$u", 'name' => "Role $u"]); if ($u === 'boss') { run("INSERT INTO role_permissions (tenant_id, role_id, permission_id) SELECT ?, ?, id FROM permissions WHERE scope = 'tenant'", [$t, $r]); } $staff($u, "r_$u", 'tenant', $t === $b ? [$branch, FILL_ID] : [$branch], $t); } }
 

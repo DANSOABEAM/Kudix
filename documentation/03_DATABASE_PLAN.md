@@ -76,7 +76,7 @@ erDiagram
 | `role_permissions` | Permissions held by roles | T |
 | `user_roles` | Role assignments and scope | T |
 | `user_branches` | Permitted branches | T |
-| `customer_portal_users` | Customer logins | T |
+| `customer_portal_users` | Earlier customer logins, all closed; kept as history | T |
 | `auth_sessions` | Active, revocable sessions for all portals | |
 | `auth_tokens` | Hashed reset and invitation tokens | |
 | `auth_two_factor` | Encrypted 2FA secrets and hashed recovery codes | |
@@ -203,7 +203,7 @@ erDiagram
 | `payment_transactions` | Provider payments and status | T |
 | `payment_status_history` | Each verified status change | T I |
 | `webhook_events` | Received callbacks and results | |
-| `ussd_sessions` | USSD session state | T |
+| `ussd_sessions` | Earlier phone banking sessions; no longer used | T |
 | `message_templates` | SMS and email templates | T |
 | `message_logs` | Queue, delivery result and retries | T |
 | `notifications` | In-app notices | T |
@@ -277,6 +277,20 @@ The mail server and the switches for institution emails are rows in `platform_se
 | `areas.agent_user_id` | A second person who may receive the cash of customers in the area |
 | `cashier_bankings` now records cash handed in | No column changed. Rows are written once, as received, with the journal from till to vault. Bank account and slip stay empty; older rows keep theirs |
 | `kyc.review` for the roles Accountant and Cashier | KYC is approved on the page where the documents are added |
+
+### Changed in version 1.3.6 (missing cash)
+| Change | Reason |
+|---|---|
+| `cashier_bankings.shortage` | The part of the cash that was missing and accepted by the General Manager. It needs a reason in `decision_note` and cannot be changed afterwards |
+
+### Changed in version 1.3.7 (no online access, birthday SMS only)
+| Change | Reason |
+|---|---|
+| Customer logins `archived`, their sessions and codes ended | Customers have no online access |
+| Plan modules `customer_portal` and `ussd` off, USSD provider off | They are no longer offered |
+| All message templates off except `customer.birthday` and `staff.birthday` | Customers get an SMS on their birthday only |
+
+No table or column changed.
 
 ## 4. Key constraints
 

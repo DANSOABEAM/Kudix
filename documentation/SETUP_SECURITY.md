@@ -50,9 +50,8 @@ Setup creates `W:\xamp\kudix_private`, outside the web folder:
 |---|---|
 | Institution staff | `http://localhost/kudix/tenant/login.php` |
 | KUDIX staff | `http://localhost/kudix/super_admin/login.php` |
-| Customers of an institution | `http://localhost/kudix/customer_portal/` |
 
-Institution sign-in needs an institution. See [OPERATIONS_GUIDE.md](OPERATIONS_GUIDE.md) to create one.
+Customers have no sign-in. Institution sign-in needs an institution. See [OPERATIONS_GUIDE.md](OPERATIONS_GUIDE.md) to create one.
 
 ## 6. How it works
 

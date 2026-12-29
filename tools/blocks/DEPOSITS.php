@@ -173,12 +173,6 @@ function accrue_deposits(int $t, array $day, string $date): int
     foreach ($set as $s) { q('UPDATE fixed_deposits SET accrued_interest = ? WHERE tenant_id = ? AND id = ?', [$s[0], $t, $s[1]]); }
     return $n;
 }
-/** Tells customers that a deposit will soon mature. Each deposit is mentioned once. */
-function remind_depositors(int $t, string $from, string $next): void
-{
-    $days = (int) policy($t, 'remind.deposit_days', $from); if ($days < 1) { return; } $day = static fn(string $d): string => (new DateTimeImmutable($d))->modify("+$days days")->format('Y-m-d');
-    foreach (q("SELECT customer_id, deposit_number, currency, principal + expected_interest AS total, maturity_date FROM fixed_deposits WHERE tenant_id = ? AND status = 'active' AND maturity_date > ? AND maturity_date <= ?", [$t, $day($from), $day($next)])->fetchAll() as $d) { tell_customer($t, 'deposit.maturing', (int) $d['customer_id'], ['amount' => money($d['total'], $d['currency']), 'deposit' => $d['deposit_number'], 'maturity' => show_date($d['maturity_date'])], $d['deposit_number']); }
-}
 /** Marks deposits that have reached their maturity date, and tells the staff and the customers. */
 function mature_deposits(int $t, string $next): int
 {

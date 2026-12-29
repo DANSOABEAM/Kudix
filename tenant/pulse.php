@@ -12,7 +12,6 @@ const KUDIX_PORTAL = 'tenant';
 // Configuration, errors, security headers, PDO connection, session, CSRF and audit.
 
 const KUDIX_IS_TENANT = KUDIX_PORTAL === 'tenant';
-const KUDIX_IS_CUSTOMER = KUDIX_PORTAL === 'customer';
 define('KUDIX_REQUEST_ID', bin2hex(random_bytes(8)));
 define('KUDIX_NONCE', base64_encode(random_bytes(18)));
 // The private folder is outside the web root. The default suits W:\xamp\htdocs\kudix\<portal>.
@@ -174,7 +173,7 @@ function audit(string $action, string $result = 'success', array $o = []): void
     $json = static fn($v) => $v === null ? null : json_encode($v, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
     q('INSERT INTO audit_logs (tenant_id, branch_id, actor_type, actor_id, actor_name, action, target_type, target_id, result, reason, before_data, after_data, ip_address, user_agent, request_id, support_grant_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [
         $o['tenant_id'] ?? ($auto[0] ?? $a['tenant_id'] ?? null), $o['branch_id'] ?? null,
-        $a === null ? 'system' : (KUDIX_IS_TENANT ? 'tenant_user' : (KUDIX_IS_CUSTOMER ? 'customer' : 'platform_admin')), $a['id'] ?? null, $a['full_name'] ?? $auto[1] ?? null,
+        $a === null ? 'system' : (KUDIX_IS_TENANT ? 'tenant_user' : 'platform_admin'), $a['id'] ?? null, $a['full_name'] ?? $auto[1] ?? null,
         $action, $o['target_type'] ?? null, isset($o['target_id']) ? (string) $o['target_id'] : null, $result, $o['reason'] ?? null,
         $json($o['before'] ?? null), $json($o['after'] ?? null), client_ip(), client_agent(), KUDIX_REQUEST_ID, $o['support_grant_id'] ?? null,
     ]);

@@ -3070,6 +3070,7 @@ CREATE TABLE `cashier_bankings` (
   `amount` DECIMAL(19,4) NOT NULL,
   `gf_amount` DECIMAL(19,4) NULL DEFAULT NULL,
   `loan_amount` DECIMAL(19,4) NULL DEFAULT NULL,
+  `shortage` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `bank_reference` VARCHAR(80) NULL DEFAULT NULL,
   `note` VARCHAR(300) NULL DEFAULT NULL,
   `reference` VARCHAR(40) NULL DEFAULT NULL,
@@ -3096,7 +3097,8 @@ CREATE TABLE `cashier_bankings` (
   CONSTRAINT `fk_cashier_bankings_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_cashier_bankings_decided_by` FOREIGN KEY (`tenant_id`,`decided_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `ck_cashier_bankings_parts` CHECK (gf_amount IS NULL OR (gf_amount >= 0 AND loan_amount >= 0 AND amount = gf_amount + loan_amount)),
-  CONSTRAINT `ck_cashier_bankings_amount` CHECK (amount >= 0)
+  CONSTRAINT `ck_cashier_bankings_amount` CHECK (amount >= 0),
+  CONSTRAINT `ck_cashier_bankings_shortage` CHECK (shortage >= 0 AND shortage <= amount AND (shortage = 0 OR decision_note IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Collections a cashier handed in: GF and loan repayments. The accountant confirmed them against the entries of the day. Older rows may be bank slips';
 
 CREATE TABLE `bank_statement_lines` (
@@ -3771,6 +3773,7 @@ BEGIN
       AND OLD.`amount` <=> NEW.`amount`
       AND OLD.`gf_amount` <=> NEW.`gf_amount`
       AND OLD.`loan_amount` <=> NEW.`loan_amount`
+      AND OLD.`shortage` <=> NEW.`shortage`
       AND OLD.`bank_reference` <=> NEW.`bank_reference`
       AND OLD.`note` <=> NEW.`note`
       AND OLD.`created_by` <=> NEW.`created_by`
@@ -5573,8 +5576,7 @@ INSERT INTO `payment_providers` (`code`,`name`,`category`,`is_active`) VALUES
 ('paystack','Paystack','card_gateway',0),
 ('bank_manual','Bank transfer','bank',0),
 ('sms_http','HTTP SMS gateway','sms',1),
-('smtp','SMTP email','email',0),
-('ussd_http','HTTP USSD gateway','ussd',0);
+('smtp','SMTP email','email',0);
 
 INSERT INTO `platform_settings` (`setting_key`,`setting_value`,`description`) VALUES
 ('platform_name','KUDIX MICRO BANKING','Product name'),
@@ -5597,4 +5599,6 @@ INSERT INTO `schema_versions` (`version`,`description`) VALUES
 ('1.3.2','Cash that cashiers take to the bank, with the slip for the accountant'),
 ('1.3.3','Bank slips show GF and loan repayments, to compare with the entries of the day'),
 ('1.3.4','Customer balances reconciled with their cards; the accountant approves loans too'),
-('1.3.5','Collections in cash only, by the cashier or agent of the area; everyone approves KYC');
+('1.3.5','Collections in cash only, by the cashier or agent of the area; everyone approves KYC'),
+('1.3.6','Missing cash of a cashier, accepted by the General Manager with a reason'),
+('1.3.7','No online access for customers; customers get an SMS on their birthday only');

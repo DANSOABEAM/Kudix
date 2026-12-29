@@ -8,7 +8,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $write = in_array('--write', $argv, true); $root = dirname(__DIR__); $bad = 0; $count = 0;
-foreach (['super_admin', 'tenant', 'customer_portal', 'webhooks', 'jobs'] as $dir) {
+foreach (['super_admin', 'tenant', 'webhooks', 'jobs'] as $dir) {
     foreach (glob("$root/$dir/*.php") ?: [] as $file) {
         if (basename($file) === 'index.php') { continue; } // only sends the visitor to the sign-in page
         $src = str_replace("\r\n", "\n", (string) file_get_contents($file)); $name = "$dir/" . basename($file);

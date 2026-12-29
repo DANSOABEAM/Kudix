@@ -40,17 +40,6 @@ function officers(int $t, ?int $branch = null): array
     return array_column(q("SELECT DISTINCT u.id, u.full_name FROM users u JOIN user_roles ur ON ur.tenant_id = u.tenant_id AND ur.user_id = u.id AND (ur.valid_from IS NULL OR ur.valid_from <= UTC_DATE()) AND (ur.valid_to IS NULL OR ur.valid_to >= UTC_DATE()) JOIN roles r ON r.tenant_id = ur.tenant_id AND r.id = ur.role_id AND r.is_active = 1 JOIN role_permissions x ON x.tenant_id = r.tenant_id AND x.role_id = r.id JOIN permissions p ON p.id = x.permission_id AND p.code = 'loan_applications.create'
         WHERE u.tenant_id = ? AND u.status IN ('active','invited','locked') AND NOT EXISTS (SELECT 1 FROM user_roles z JOIN roles o ON o.tenant_id = z.tenant_id AND o.id = z.role_id AND o.is_active = 1 JOIN role_permissions y ON y.tenant_id = z.tenant_id AND y.role_id = z.role_id JOIN permissions v ON v.id = y.permission_id AND v.code = 'loan_applications.approve' WHERE z.tenant_id = u.tenant_id AND z.user_id = u.id) AND (? IS NULL OR ur.data_scope = 'tenant' OR EXISTS (SELECT 1 FROM user_branches b WHERE b.tenant_id = u.tenant_id AND b.user_id = u.id AND b.branch_id = ?)) ORDER BY u.full_name", [$t, $branch, $branch])->fetchAll(), 'full_name', 'id');
 }
-/** The people who receive cash from a customer: the cashier and the agent of the area, and the officer in charge. Empty means that any cashier may. */
-function receivers(int $t, int $customer): array
-{
-    return array_column(q("SELECT u.id, u.full_name FROM customers c LEFT JOIN areas a ON a.tenant_id = c.tenant_id AND a.id = c.area_id JOIN users u ON u.tenant_id = c.tenant_id AND u.id IN (a.cashier_user_id, a.agent_user_id, c.assigned_officer_id) AND u.status = 'active' WHERE c.tenant_id = ? AND c.id = ? ORDER BY u.id = a.cashier_user_id DESC, u.full_name", [$t, $customer])->fetchAll(), 'full_name', 'id');
-}
-/** Says who receives money from this customer when the signed-in person does not, or null when they do. */
-function not_receiver(int $t, int $customer): ?string
-{
-    if (!gf_only()) { return null; } $r = receivers($t, $customer); if ($r === [] || isset($r[(int) $GLOBALS['kudixAccount']['id']])) { return null; }
-    $area = q('SELECT a.name FROM customers c JOIN areas a ON a.tenant_id = c.tenant_id AND a.id = c.area_id WHERE c.tenant_id = ? AND c.id = ?', [$t, $customer])->fetchColumn(); return ($area === false ? 'This customer' : 'This customer is in ' . $area . ' and') . ' pays to ' . implode(' or ', $r) . '.';
-}
 /** Areas in use, with their branch and cashier. */
 function areas(int $t): array { return array_column(q("SELECT a.*, b.name AS branch, u.full_name AS cashier FROM areas a JOIN branches b ON b.tenant_id = a.tenant_id AND b.id = a.branch_id AND b.status = 'active' LEFT JOIN users u ON u.tenant_id = a.tenant_id AND u.id = a.cashier_user_id AND u.status IN ('active','invited','locked') WHERE a.tenant_id = ? AND a.is_active = 1 ORDER BY a.name", [$t])->fetchAll(), null, 'id'); }
 /** The area list and the cashier list. Choosing an area chooses its cashier and branch. */

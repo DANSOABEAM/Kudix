@@ -36,7 +36,7 @@ function gf_checks(int $t, array $ids): array
     }
     return $out;
 }
-function gf_colour(array $g): string { return ['good' => 'k-good', 'held' => 'k-held', 'low' => 'k-bad'][$g['state']]; }
+function gf_colour(array $g): string { return ['good' => 'k-good', 'held' => 'k-good', 'low' => 'k-bad'][$g['state']]; }
 /** The GF balance in red or green, with what it means. */
 function gf_cell(?array $g): string { return $g === null ? '-' : '<span class="k-gf ' . gf_colour($g) . '"><strong>' . e(money($g['balance'])) . '</strong><small>' . e($g['says']) . '</small></span>'; }
 /** For pick_customer(): the GF beside each customer. $strict is for a page that may be used only with enough GF. */

@@ -1,10 +1,10 @@
 // The guarantee fund (GF) and the two account numbers of each customer.
 //
 //  * Every customer has a loan repayment account and a GF account. Both numbers end in the same digits: 100000001000 and 200000001000.
-//  * The GF account holds the customer's own money. It earns nothing and is never used without approval.
+//  * The GF account holds the customer's own money. It earns nothing and never leaves the institution without approval.
 //  * A loan needs a share of its amount in the GF, set on the loan product. That share is held from the moment the application is
 //    submitted until the loan is paid, refused or withdrawn. The held part cannot be taken out.
-//  * When a customer cannot pay, the GF pays the loan, after approval. Only the General Manager's role approves this at the start.
+//  * When a customer cannot pay, the GF pays the loan. With the three roles this is posted at once and the approvers are told; otherwise it needs approval.
 
 const GF_FIRST_NUMBER = '100000001000';
 /** Gives a new customer both accounts. Call inside attempt(). Returns [loan repayment number, GF number]. */

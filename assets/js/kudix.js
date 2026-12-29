@@ -280,13 +280,15 @@
     const more = make('button', 'btn btn-link', 'More filters'); more.type = 'button'; more.setAttribute('aria-expanded', 'false'); away.forEach(x => { x.hidden = true; }); (f.querySelector('.btn') || f.lastElementChild).after(more);
     more.addEventListener('click', () => { const show = away[0].hidden; away.forEach(x => { x.hidden = !show; }); more.setAttribute('aria-expanded', String(show)); more.textContent = show ? 'Fewer filters' : 'More filters'; });
   });
-  const spots = content && content.querySelector('[data-live]') ? [...doc.querySelectorAll('[data-live]')] : [];
-  if (spots.length) {
-    const badge = make('p', 'k-live k-noprint'), text = make('span', '', 'Live'), title = content.querySelector('.k-title'); badge.append(text); badge.title = 'New figures appear here by themselves.'; title.append(badge);
+  const badge = content && content.querySelector('.k-title .k-live');
+  if (badge) {
+    const spots = content.querySelector('[data-live]') ? [...doc.querySelectorAll('[data-live]')] : [];
+    const text = badge.querySelector('.k-live-now'); if (spots.length) { badge.title = 'New figures appear here by themselves.'; }
     const rows = part => [...part.querySelectorAll('tbody tr,.k-figures>div,.k-rows>li,.k-meters>li')], ask = url => fetch(url, { headers: { 'X-Kudix-Live': '1' }, credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
-    let mark = content.dataset.mark, drawn = Date.now(), gap = 5000, timer = 0, asking = false, over = false;
-    const state = (name, words) => { badge.classList.toggle('is-off', name !== 'on'); text.textContent = words; };
-    const time = () => new Date().toLocaleTimeString('en-GB');
+    let mark = content.dataset.mark, drawn = Date.now(), gap = 5000, timer = 0, asking = false, over = false, ahead = badge.dataset.now * 1000 - Date.now(), fine = true; if (!spots.length) { gap = 15000; }
+    /* The clock shows the time of the institution, taken from the server, as on every receipt. It runs only while the page is connected. */
+    const face = new Intl.DateTimeFormat('en-GB', { timeZone: badge.dataset.zone, hour: '2-digit', minute: '2-digit', second: '2-digit' }), clock = () => { if (fine) { text.textContent = 'Live, ' + face.format(Date.now() + ahead); } };
+    const state = (name, words) => { fine = name === 'on'; badge.classList.toggle('is-off', !fine); if (fine) { clock(); } else { text.textContent = words; } }; clock(); setInterval(clock, 1000);
     const ended = () => { over = true; state('off', 'You are signed out.'); closePage(); };
     async function draw() {
       const start = performance.now(), r = await ask(location.href.split('#')[0]); if (r.status === 401) { ended(); return; } if (!r.ok) { throw new Error(); }
@@ -303,8 +305,9 @@
       clearTimeout(timer); if (doc.hidden || asking || over) { return; } asking = true; let next = gap;
       try {
         const r = await ask('pulse.php'); if (r.status === 401) { ended(); return; } if (!r.ok) { throw new Error(); }
-        const now = (await r.json()).mark; if (now !== mark || Date.now() - drawn > 60000) { await draw(); mark = now; }
-        if (!over) { state('on', 'Live, ' + time()); }
+        const said = Date.parse(r.headers.get('Date')); if (said && Math.abs(said - Date.now() - ahead) > 3000) { ahead = said - Date.now(); }
+        const now = (await r.json()).mark; if (spots.length && (now !== mark || Date.now() - drawn > 60000)) { await draw(); mark = now; }
+        if (!over) { state('on'); }
       } catch (e) { state('off', 'Not live. Trying again'); next = 15000; } finally { asking = false; if (!over) { timer = setTimeout(tick, next); } }
     }
     doc.addEventListener('visibilitychange', () => { if (!doc.hidden) { tick(); } }); timer = setTimeout(tick, 3000);
