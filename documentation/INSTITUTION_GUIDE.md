@@ -11,7 +11,7 @@ For the administrator of a savings or microfinance institution that uses KUDIX. 
 5. Open **Staff** and add each person. Give everyone their own account; never share one.
 6. Add a second administrator, so that one absence cannot lock you out.
 
-**Your logo:** under **Settings**, **Logo and colour**, choose a PNG or JPG and press **Upload logo**. A PNG without background looks best; empty borders are cut off for you. From then on it stands beside the KUDIX logo on every page, on the sign-in page of devices your people have used, and on all receipts, statements, certificates, agreements and reports, printed or as Excel file. A new logo also appears when an old receipt is printed again.
+**Your logo:** under **Settings**, **Logo and colour**, choose a PNG or JPG and press **Upload logo**. A PNG without background looks best; empty borders are cut off for you. From then on it stands beside the KUDIX logo on every page and on all receipts, statements, certificates, agreements and reports, printed or as Excel file. A new logo also appears when an old receipt is printed again.
 
 The dashboard lists the steps that are still open. When your staff are ready, continue with `DAILY_BANKING_GUIDE.md` to set up savings products, vaults and tills.
 
@@ -70,7 +70,7 @@ An administrator can appoint a teller without being able to handle money. For th
 
 ## 6. Settings
 
-- **Institution profile** holds your name, address, contacts and logo. Change them and choose **Update institution**. Your logo then stands beside the KUDIX logo on every page, receipt and report, and on the sign-in pages of your staff and customers.
+- **Institution profile** holds your name, address, contacts and logo. Change them and choose **Update institution**. Your logo then stands beside the KUDIX logo on every page, receipt and report. The sign-in pages show the KUDIX logo and your name.
 - **Sign-in security** applies to all your staff.
 - **Approving your own entries** is off. Normally one person enters and another approves. If you are too small for that, you can allow one person to do both up to an amount you choose. The page counts how often it has been used.
 - **Customers and transactions** decides whether customers need approved KYC before opening an account, and whether they may use any branch.

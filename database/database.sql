@@ -718,7 +718,7 @@ CREATE TABLE `idempotency_keys` (
   `actor_type` VARCHAR(30) NOT NULL,
   `actor_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `status` ENUM('processing','completed','failed') NOT NULL DEFAULT 'processing',
-  `result_reference` VARCHAR(80) NULL DEFAULT NULL,
+  `result_reference` VARCHAR(4000) NULL DEFAULT NULL,
   `response` JSON NULL,
   `completed_at` DATETIME NULL DEFAULT NULL,
   `expires_at` DATETIME NULL DEFAULT NULL,
@@ -1431,7 +1431,7 @@ CREATE TABLE `fee_definitions` (
   `min_amount` DECIMAL(19,4) NULL DEFAULT NULL,
   `max_amount` DECIMAL(19,4) NULL DEFAULT NULL,
   `tiers` JSON NULL,
-  `collection` ENUM('immediate','deduct_at_disbursement','upfront','spread_over_instalments') NOT NULL DEFAULT 'immediate',
+  `collection` ENUM('immediate','before_application','deduct_at_disbursement','upfront','spread_over_instalments') NOT NULL DEFAULT 'immediate',
   `income_gl_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `effective_from` DATE NOT NULL,
   `effective_to` DATE NULL DEFAULT NULL,
@@ -2158,6 +2158,39 @@ CREATE TABLE `susu_payouts` (
 -- LENDING
 -- --------------------------------------------------------------------
 
+CREATE TABLE `group_loans` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `reference` VARCHAR(40) NOT NULL,
+  `customer_id` BIGINT UNSIGNED NOT NULL,
+  `loan_product_id` BIGINT UNSIGNED NOT NULL,
+  `requested_amount` DECIMAL(19,4) NOT NULL,
+  `approved_amount` DECIMAL(19,4) NULL DEFAULT NULL,
+  `applied_on` DATE NOT NULL,
+  `purpose` VARCHAR(255) NOT NULL,
+  `fee_required` DECIMAL(19,4) NULL DEFAULT NULL,
+  `fee_used` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `status` ENUM('in_review','approved','returned','rejected','withdrawn') NOT NULL DEFAULT 'in_review',
+  `decision_note` VARCHAR(500) NULL DEFAULT NULL,
+  `decided_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `decided_at` DATETIME NULL DEFAULT NULL,
+  `created_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_group_loans_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_group_loans_reference` (`tenant_id`,`reference`),
+  KEY `ix_group_loans_customer_id_status` (`tenant_id`,`customer_id`,`status`),
+  CONSTRAINT `fk_group_loans_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_group_loans_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_group_loans_customer_id` FOREIGN KEY (`tenant_id`,`customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_group_loans_loan_product_id` FOREIGN KEY (`tenant_id`,`loan_product_id`) REFERENCES `loan_products` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_group_loans_decided_by` FOREIGN KEY (`tenant_id`,`decided_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_group_loans_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_group_loans_amount` CHECK (requested_amount > 0 AND fee_used >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Loans asked for by a group: one application and one loan for each member who borrows';
+
 CREATE TABLE `loan_applications` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `tenant_id` BIGINT UNSIGNED NOT NULL,
@@ -2173,6 +2206,9 @@ CREATE TABLE `loan_applications` (
   `last_repayment_on` DATE NULL DEFAULT NULL,
   `gf_percent` DECIMAL(9,6) NULL DEFAULT NULL,
   `gf_required` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `group_loan_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `fee_required` DECIMAL(19,4) NULL DEFAULT NULL,
+  `fee_used` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `purpose` VARCHAR(255) NOT NULL,
   `monthly_income` DECIMAL(19,4) NULL DEFAULT NULL,
   `existing_debt` DECIMAL(19,4) NULL DEFAULT NULL,
@@ -2204,6 +2240,7 @@ CREATE TABLE `loan_applications` (
   CONSTRAINT `fk_loan_applications_assigned_officer_id` FOREIGN KEY (`tenant_id`,`assigned_officer_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_applications_current_stage_id` FOREIGN KEY (`tenant_id`,`current_stage_id`) REFERENCES `loan_product_stages` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_applications_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_applications_group_loan_id` FOREIGN KEY (`tenant_id`,`group_loan_id`) REFERENCES `group_loans` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `ck_loan_applications_amount` CHECK (requested_amount > 0 AND requested_term > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Loan requests';
 
@@ -2537,7 +2574,7 @@ CREATE TABLE `loan_repayments` (
   `notes` VARCHAR(500) NULL DEFAULT NULL,
   `loan_id` BIGINT UNSIGNED NOT NULL,
   `repayment_type` ENUM('regular','partial','advance','early_settlement','recovery') NOT NULL DEFAULT 'regular',
-  `method` ENUM('cash','savings','bank','mobile_money','gf') NOT NULL,
+  `method` ENUM('cash','savings','bank','mobile_money','gf','transfer') NOT NULL,
   `principal_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `interest_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `fees_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
@@ -2681,6 +2718,86 @@ CREATE TABLE `loan_charges` (
   CONSTRAINT `ck_loan_charges_posted` CHECK (status NOT IN ('posted','reversed') OR (journal_entry_id IS NOT NULL AND posted_at IS NOT NULL)),
   CONSTRAINT `ck_loan_charges_amount` CHECK (amount > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Loan fees and penalties charged';
+
+CREATE TABLE `loan_fee_payments` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `reference` VARCHAR(40) NOT NULL,
+  `txn_date` DATE NOT NULL,
+  `currency` CHAR(3) NOT NULL,
+  `amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `status` ENUM('initiated','pending_approval','approved','processing','posted','failed','reversed','cancelled') NOT NULL DEFAULT 'initiated',
+  `channel` ENUM('branch','field','agent','portal','mobile_money','bank','system') NOT NULL DEFAULT 'branch',
+  `journal_entry_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `reversal_of_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `reversal_reason` VARCHAR(500) NULL DEFAULT NULL,
+  `created_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `approved_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `approved_at` DATETIME NULL DEFAULT NULL,
+  `posted_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `posted_at` DATETIME NULL DEFAULT NULL,
+  `notes` VARCHAR(500) NULL DEFAULT NULL,
+  `customer_id` BIGINT UNSIGNED NOT NULL,
+  `method` ENUM('cash','transfer') NOT NULL DEFAULT 'cash',
+  `teller_session_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_loan_fee_payments_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_loan_fee_payments_reference` (`tenant_id`,`reference`),
+  UNIQUE KEY `uq_loan_fee_payments_reversal_of_id` (`tenant_id`,`reversal_of_id`),
+  KEY `ix_loan_fee_payments_status_txn_date` (`tenant_id`,`status`,`txn_date`),
+  KEY `ix_loan_fee_payments_customer_id` (`tenant_id`,`customer_id`),
+  CONSTRAINT `fk_loan_fee_payments_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_reversal_of_id` FOREIGN KEY (`tenant_id`,`reversal_of_id`) REFERENCES `loan_fee_payments` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_approved_by` FOREIGN KEY (`tenant_id`,`approved_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_posted_by` FOREIGN KEY (`tenant_id`,`posted_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_customer_id` FOREIGN KEY (`tenant_id`,`customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_teller_session_id` FOREIGN KEY (`tenant_id`,`teller_session_id`) REFERENCES `teller_sessions` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_loan_fee_payments_reversal` CHECK (reversal_of_id IS NULL OR reversal_reason IS NOT NULL),
+  CONSTRAINT `ck_loan_fee_payments_posted` CHECK (status NOT IN ('posted','reversed') OR (journal_entry_id IS NOT NULL AND posted_at IS NOT NULL)),
+  CONSTRAINT `ck_loan_fee_payments_amount` CHECK (amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Processing and application fees paid into the loan repayment account before a loan is applied for';
+
+CREATE TABLE `fund_transfers` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `reference` VARCHAR(40) NOT NULL,
+  `txn_date` DATE NOT NULL,
+  `currency` CHAR(3) NOT NULL,
+  `amount` DECIMAL(19,4) NOT NULL,
+  `source_type` ENUM('gf','loan','fee') NOT NULL,
+  `source_id` BIGINT UNSIGNED NOT NULL,
+  `source_reference` VARCHAR(40) NOT NULL,
+  `source_date` DATE NOT NULL,
+  `from_customer_id` BIGINT UNSIGNED NOT NULL,
+  `target_type` ENUM('gf','loan','fee') NOT NULL,
+  `target_reference` VARCHAR(40) NOT NULL,
+  `to_customer_id` BIGINT UNSIGNED NOT NULL,
+  `taken_reference` VARCHAR(40) NOT NULL,
+  `rest_reference` VARCHAR(40) NULL DEFAULT NULL,
+  `entered_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `reason` VARCHAR(300) NOT NULL,
+  `created_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_fund_transfers_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_fund_transfers_reference` (`tenant_id`,`reference`),
+  KEY `ix_fund_transfers_source` (`tenant_id`,`source_type`,`source_id`),
+  KEY `ix_fund_transfers_txn_date` (`tenant_id`,`txn_date`),
+  CONSTRAINT `fk_fund_transfers_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_fund_transfers_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_fund_transfers_from_customer_id` FOREIGN KEY (`tenant_id`,`from_customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_fund_transfers_to_customer_id` FOREIGN KEY (`tenant_id`,`to_customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_fund_transfers_entered_by` FOREIGN KEY (`tenant_id`,`entered_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_fund_transfers_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_fund_transfers_amount` CHECK (amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Money of a wrong entry moved to the right account after the day was closed, by the General Manager';
 
 CREATE TABLE `loan_interest_accruals` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -3070,6 +3187,7 @@ CREATE TABLE `cashier_bankings` (
   `amount` DECIMAL(19,4) NOT NULL,
   `gf_amount` DECIMAL(19,4) NULL DEFAULT NULL,
   `loan_amount` DECIMAL(19,4) NULL DEFAULT NULL,
+  `fee_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `shortage` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `bank_reference` VARCHAR(80) NULL DEFAULT NULL,
   `note` VARCHAR(300) NULL DEFAULT NULL,
@@ -3096,10 +3214,10 @@ CREATE TABLE `cashier_bankings` (
   CONSTRAINT `fk_cashier_bankings_bank_account_id` FOREIGN KEY (`tenant_id`,`bank_account_id`) REFERENCES `bank_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_cashier_bankings_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_cashier_bankings_decided_by` FOREIGN KEY (`tenant_id`,`decided_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `ck_cashier_bankings_parts` CHECK (gf_amount IS NULL OR (gf_amount >= 0 AND loan_amount >= 0 AND amount = gf_amount + loan_amount)),
+  CONSTRAINT `ck_cashier_bankings_parts` CHECK (gf_amount IS NULL OR (gf_amount >= 0 AND loan_amount >= 0 AND fee_amount >= 0 AND amount = gf_amount + loan_amount + fee_amount)),
   CONSTRAINT `ck_cashier_bankings_amount` CHECK (amount >= 0),
   CONSTRAINT `ck_cashier_bankings_shortage` CHECK (shortage >= 0 AND shortage <= amount AND (shortage = 0 OR decision_note IS NOT NULL))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Collections a cashier handed in: GF and loan repayments. The accountant confirmed them against the entries of the day. Older rows may be bank slips';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Collections a cashier handed in: guaranteed fund, loan repayments and fees. The accountant confirmed them against the entries of the day. Older rows may be bank slips';
 
 CREATE TABLE `bank_statement_lines` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -3773,6 +3891,7 @@ BEGIN
       AND OLD.`amount` <=> NEW.`amount`
       AND OLD.`gf_amount` <=> NEW.`gf_amount`
       AND OLD.`loan_amount` <=> NEW.`loan_amount`
+      AND OLD.`fee_amount` <=> NEW.`fee_amount`
       AND OLD.`shortage` <=> NEW.`shortage`
       AND OLD.`bank_reference` <=> NEW.`bank_reference`
       AND OLD.`note` <=> NEW.`note`
@@ -4508,6 +4627,83 @@ END$$
 CREATE TRIGGER trg_loan_charges_bd BEFORE DELETE ON `loan_charges` FOR EACH ROW
 BEGIN
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: financial transactions cannot be deleted';
+END$$
+
+CREATE TRIGGER trg_loan_fee_payments_bi BEFORE INSERT ON `loan_fee_payments` FOR EACH ROW
+BEGIN
+  IF NEW.status = 'reversed' THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a transaction cannot be created as reversed';
+  END IF;
+  IF NEW.status = 'posted' THEN
+    IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
+    END IF;
+    IF NEW.reversal_of_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `loan_fee_payments` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: reversal does not match an original posted transaction';
+    END IF;
+    SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
+  END IF;
+END$$
+
+CREATE TRIGGER trg_loan_fee_payments_bu BEFORE UPDATE ON `loan_fee_payments` FOR EACH ROW
+BEGIN
+  IF OLD.status IN ('posted','reversed') THEN
+    IF NOT (OLD.`id` <=> NEW.`id`
+        AND OLD.`tenant_id` <=> NEW.`tenant_id`
+        AND OLD.`branch_id` <=> NEW.`branch_id`
+        AND CAST(OLD.`reference` AS BINARY) <=> CAST(NEW.`reference` AS BINARY)
+        AND OLD.`txn_date` <=> NEW.`txn_date`
+        AND CAST(OLD.`currency` AS BINARY) <=> CAST(NEW.`currency` AS BINARY)
+        AND OLD.`amount` <=> NEW.`amount`
+        AND OLD.`channel` <=> NEW.`channel`
+        AND OLD.`journal_entry_id` <=> NEW.`journal_entry_id`
+        AND OLD.`reversal_of_id` <=> NEW.`reversal_of_id`
+        AND CAST(OLD.`reversal_reason` AS BINARY) <=> CAST(NEW.`reversal_reason` AS BINARY)
+        AND OLD.`created_by` <=> NEW.`created_by`
+        AND OLD.`approved_by` <=> NEW.`approved_by`
+        AND OLD.`approved_at` <=> NEW.`approved_at`
+        AND OLD.`posted_by` <=> NEW.`posted_by`
+        AND OLD.`posted_at` <=> NEW.`posted_at`
+        AND CAST(OLD.`notes` AS BINARY) <=> CAST(NEW.`notes` AS BINARY)
+        AND OLD.`customer_id` <=> NEW.`customer_id`
+        AND OLD.`method` <=> NEW.`method`
+        AND OLD.`teller_session_id` <=> NEW.`teller_session_id`
+        AND OLD.`created_at` <=> NEW.`created_at`) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: posted transactions cannot be changed';
+    END IF;
+    IF NEW.status <> OLD.status AND NOT (OLD.status = 'posted' AND NEW.status = 'reversed'
+        AND EXISTS (SELECT 1 FROM `loan_fee_payments` WHERE tenant_id = OLD.tenant_id AND reversal_of_id = OLD.id AND status = 'posted')) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction can only change through a posted reversal';
+    END IF;
+  ELSE
+    IF OLD.status IN ('failed','cancelled') OR NEW.status = 'reversed' THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: transaction status change is not allowed';
+    END IF;
+    IF NEW.status = 'posted' THEN
+      IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
+      END IF;
+      IF NEW.reversal_of_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `loan_fee_payments` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: reversal does not match an original posted transaction';
+      END IF;
+      SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
+    END IF;
+  END IF;
+END$$
+
+CREATE TRIGGER trg_loan_fee_payments_bd BEFORE DELETE ON `loan_fee_payments` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: financial transactions cannot be deleted';
+END$$
+
+CREATE TRIGGER trg_fund_transfers_bu BEFORE UPDATE ON `fund_transfers` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a transfer of funds cannot be changed or deleted';
+END$$
+
+CREATE TRIGGER trg_fund_transfers_bd BEFORE DELETE ON `fund_transfers` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a transfer of funds cannot be changed or deleted';
 END$$
 
 CREATE TRIGGER trg_loan_interest_accruals_bu BEFORE UPDATE ON `loan_interest_accruals` FOR EACH ROW
@@ -5256,6 +5452,7 @@ INSERT INTO `permissions` (`code`,`module`,`action`,`scope`,`description`) VALUE
 ('areas.edit','areas','edit','tenant','Edit: areas'),
 ('deposit_checks.view','deposit_checks','view','tenant','View: deposit reconciliation'),
 ('deposit_checks.create','deposit_checks','create','tenant','Create: deposit reconciliation'),
+('fund_transfers.create','fund_transfers','create','tenant','Move the money of a wrong entry to the right account after the day was closed'),
 ('savings_products.view','savings_products','view','tenant','View: savings products'),
 ('savings_products.create','savings_products','create','tenant','Create: savings products'),
 ('savings_products.edit','savings_products','edit','tenant','Edit: savings products'),
@@ -5428,7 +5625,7 @@ WHERE r.code = 'platform_billing';
 INSERT INTO `role_templates` (`code`,`name`,`description`,`default_scope`) VALUES
 ('general_manager','General Manager','Customers, loan applications and approvals, accounting requests; manages areas, staff and settings','tenant'),
 ('accountant','Accountant','Customers, loan applications and approvals, accounts, journals, periods, statements, cash funding and reconciliation','tenant'),
-('cashier','Cashier','Customers, loan applications, GF deposits, loan repayments, own PAR and deposit reconciliation','tenant');
+('cashier','Cashier','Customers, loan applications, guaranteed fund deposits, loan repayments, own PAR and deposit reconciliation','tenant');
 
 INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
 SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.scope = 'tenant' AND p.module NOT IN ('savings_products','savings_interest','susu_products','susu_accounts','susu_collections','susu_payouts','routes','remittances','fixed_deposits','agents','agent_services','agent_settlements')
@@ -5466,13 +5663,14 @@ INSERT INTO `gl_account_templates` (`code`,`name`,`account_type`,`normal_side`,`
 ('1320','Prepayments','asset','debit','1300',0,0,'operating'),
 ('1330','Cash shortage suspense','asset','debit','1300',0,1,'operating'),
 ('1340','Inter-branch clearing','asset','debit','1300',0,1,'operating'),
+('1350','Transfers between accounts','asset','debit','1300',0,1,'operating'),
 ('1400','Property and equipment','asset','debit','1000',1,0,'none'),
 ('1410','Property and equipment at cost','asset','debit','1400',0,0,'investing'),
 ('1490','Accumulated depreciation','asset','credit','1400',0,0,'none'),
 ('2000','Liabilities','liability','credit',NULL,1,0,'none'),
 ('2100','Customer deposits','liability','credit','2000',1,0,'none'),
 ('2110','Customer savings','liability','credit','2100',0,1,'operating'),
-('2115','Customer guarantee fund (GF)','liability','credit','2100',0,1,'operating'),
+('2115','Customer guaranteed fund','liability','credit','2100',0,1,'operating'),
 ('2120','Susu deposits','liability','credit','2100',0,1,'operating'),
 ('2130','Fixed deposits','liability','credit','2100',0,1,'operating'),
 ('2140','Savings interest payable','liability','credit','2100',0,1,'operating'),
@@ -5528,6 +5726,7 @@ INSERT INTO `gl_mapping_keys` (`mapping_key`,`description`,`expected_type`,`defa
 ('provider.charges','Payment provider charges','expense',(SELECT id FROM gl_account_templates WHERE code = '5140')),
 ('provider.unidentified','Unidentified receipts','liability',(SELECT id FROM gl_account_templates WHERE code = '2270')),
 ('branch.clearing','Inter-branch clearing','asset',(SELECT id FROM gl_account_templates WHERE code = '1340')),
+('transfer.clearing','Transfers between accounts','asset',(SELECT id FROM gl_account_templates WHERE code = '1350')),
 ('savings.control','Customer savings','liability',(SELECT id FROM gl_account_templates WHERE code = '2110')),
 ('savings.interest_expense','Savings interest expense','expense',(SELECT id FROM gl_account_templates WHERE code = '5110')),
 ('savings.interest_payable','Savings interest payable','liability',(SELECT id FROM gl_account_templates WHERE code = '2140')),
@@ -5594,11 +5793,13 @@ INSERT INTO `schema_versions` (`version`,`description`) VALUES
 ('1.0.0','Initial complete schema'),
 ('1.1.0','PIN for phone banking'),
 ('1.2.0','Emails to institutions and staff birthdays'),
-('1.3.0','Guarantee fund, areas, guarantors and deposit reconciliation'),
+('1.3.0','Guaranteed fund, areas, guarantors and deposit reconciliation'),
 ('1.3.1','Call over report: what each cashier sent to the bank'),
 ('1.3.2','Cash that cashiers take to the bank, with the slip for the accountant'),
-('1.3.3','Bank slips show GF and loan repayments, to compare with the entries of the day'),
+('1.3.3','Bank slips show guaranteed fund and loan repayments, to compare with the entries of the day'),
 ('1.3.4','Customer balances reconciled with their cards; the accountant approves loans too'),
 ('1.3.5','Collections in cash only, by the cashier or agent of the area; everyone approves KYC'),
 ('1.3.6','Missing cash of a cashier, accepted by the General Manager with a reason'),
-('1.3.7','No online access for customers; customers get an SMS on their birthday only');
+('1.3.7','No online access for customers; customers get an SMS on their birthday only'),
+('1.3.8','The guarantee fund is called guaranteed fund'),
+('1.4.0','Loans to groups with a loan for each member; fee paid before a loan is applied for; transfer of wrong entries by the General Manager');

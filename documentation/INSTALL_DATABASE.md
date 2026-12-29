@@ -20,7 +20,7 @@ Run these in the **SQL** tab:
 | Query | Expected |
 |---|---|
 | `SELECT version FROM schema_versions ORDER BY id DESC LIMIT 1;` | `1.3.5` |
-| `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE();` | `138` |
+| `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE();` | `142` |
 | `SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();` | `91` |
 | `SELECT COUNT(*) FROM permissions;` | `218` |
 | `SELECT COUNT(*) FROM tenants;` | `0` |
@@ -58,19 +58,19 @@ Permissions, role templates, a starter chart of accounts, accounting mapping key
 
 There are no logins. `tools\setup.php` creates the first Super Admin; see [SETUP_SECURITY.md](SETUP_SECURITY.md).
 
-## 6. Upgrade an existing database to 1.3.7
+## 6. Upgrade an existing database to 1.4.0
 
 Version 1.1.0 came with Phases 11 to 13. A database installed before them needs it for provider payments, messages, phone banking and online access. New installations have it already.
 
 Version 1.2.0 (2026-12-27) adds the table for emails to institutions and the date of birth of staff. In institutions that already use SMS it also switches on the new messages, except those about frozen accounts and held amounts. Until the upgrade, KUDIX goes on working, but it writes no emails to institutions and no birthday wishes to staff.
 
-Version 1.3.0 (2026-12-28) adds the guarantee fund (GF), areas with their cashiers, guarantors of customers and deposit reconciliation. Every existing customer gets the two account numbers and an empty GF account. Existing staff keep their roles; the General Manager's role is added to the standard ones. The upgrade sets no GF percentage: enter it on each loan product before the next application.
+Version 1.3.0 (2026-12-28) adds the guaranteed fund, areas with their cashiers, guarantors of customers and deposit reconciliation. Every existing customer gets the two account numbers and an empty guaranteed fund account. Existing staff keep their roles; the General Manager's role is added to the standard ones. The upgrade sets no guaranteed fund percentage: enter it on each loan product before the next application.
 
 Version 1.3.1 (2026-12-28) adds one table, for the amounts that cashiers send to the bank. Upgrade the database before copying the new pages; the call over report needs the table.
 
 Version 1.3.2 (2026-12-28) lets cashiers send cash to the bank with a slip that the accountant receives. Upgrade the database before copying the new pages. Amounts noted under 1.3.1 moved no money; they stay as cancelled records.
 
-Version 1.3.3 (2026-12-28) splits bank slips into GF and loan repayments. Upgrade the database before copying the new pages.
+Version 1.3.3 (2026-12-28) splits bank slips into guaranteed fund and loan repayments. Upgrade the database before copying the new pages.
 
 Version 1.3.4 (2026-12-28) adds a table for comparing customer balances with their cards, and gives the roles General Manager and Accountant more rights: both make loan applications and reverse wrong entries of the day, and the accountant adds customers and approves loans. Roles that an institution built itself stay as they are. Upgrade the database before copying the new pages.
 
@@ -79,6 +79,10 @@ Version 1.3.5 (2026-12-28) adds the agent of an area, and lets cashiers and acco
 Version 1.3.6 (2026-12-28) records missing cash that the General Manager accepted. Upgrade the database before copying the new pages.
 
 Version 1.3.7 (2026-12-29) closes the online sign-ins of customers, takes online access and phone banking out of the plans, and switches off every customer message except the birthday wish. Waiting messages of other kinds are held back. Nothing is deleted and no table changes. After copying the new pages, delete the folder `customer_portal` and the files `webhooks/ussd.php`, `tenant/portal_access.php` and `tools/blocks/PORTAL.php` from the server.
+
+Version 1.3.8 (2026-12-29) renames the guarantee fund (GF) to guaranteed fund: the product, its ledger account and the description of the cashier role. A name that an institution chose itself stays, and so does the text of old entries. No table changes.
+
+Version 1.4.0 (2026-12-29) adds loans to groups, the processing and application fee that is paid before a loan is applied for, and the transfer of a wrong entry after its day is closed. In institutions with the three roles, processing fees that were taken from the loan are from now on paid first; insurance stays as it was. Loans that were already approved keep the old way. The General Manager gets the permission `fund_transfers.create`, and each institution a ledger account **Transfers between accounts**. Upgrade the database before copying the new pages.
 
 Since 2026-12-27 new installations offer SMS to institutions from the start. In an older one, switch it on once in the platform area under **Providers**, **SMS gateway**. No table changed.
 

@@ -1,11 +1,10 @@
-// Which institution a sign-in or sign-up page belongs to, so that it shows that institution's logo beside the KUDIX logo.
+// Which institution a sign-in or sign-up page belongs to, so that it shows that institution's name.
 
-/** An institution as these pages show it. Nobody is signed in yet, so the logo comes with the page instead of from the protected download. */
+/** An institution as these pages show it. */
 function place_shown(string $where, array $values): ?array
 {
-    $t = one("SELECT id, code, name, logo_path FROM tenants WHERE $where AND status IN ('trial','active','grace','read_only')", $values); if ($t === null) { return null; }
-    $file = KUDIX_PRIVATE_DIR . '/uploads/' . $t['logo_path']; $logo = null; if ($t['logo_path'] !== null && is_file($file) && filesize($file) <= 1500000) { $logo = 'data:image/' . (str_ends_with($file, '.png') ? 'png' : 'jpeg') . ';base64,' . base64_encode((string) file_get_contents($file)); }
-    return ['id' => (int) $t['id'], 'code' => $t['code'], 'name' => $t['name'], 'logo' => $logo];
+    $t = one("SELECT id, code, name FROM tenants WHERE $where AND status IN ('trial','active','grace','read_only')", $values); if ($t === null) { return null; }
+    return ['id' => (int) $t['id'], 'code' => $t['code'], 'name' => $t['name']];
 }
 /** The institution with this exact code. A wrong code counts as a failed attempt of this connection, so nobody can try out codes to find institutions. */
 function place_by_code(string $code, bool $count = true): ?array
@@ -36,8 +35,8 @@ function sign_in_place(): ?array
     return $asked !== '' ? place_by_code($asked, $typed === '') : remembered_place();
 }
 
-// The page asks for name and logo as soon as a code has been typed.
+// The page asks for the name as soon as a code has been typed.
 if (KUDIX_PORTAL !== 'platform' && $_SERVER['REQUEST_METHOD'] === 'POST' && input('step', 20) === 'place') {
     csrf_check(); $p = place_by_code(input('code', 20)); while (ob_get_level() > 0) { ob_end_clean(); } header('Content-Type: application/json; charset=UTF-8');
-    echo json_encode($p === null ? new stdClass() : ['name' => $p['name'], 'logo' => $p['logo'], 'initials' => initials($p['name'])], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE); exit;
+    echo json_encode($p === null ? new stdClass() : ['name' => $p['name']], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE); exit;
 }

@@ -74,15 +74,36 @@
     }
   } catch (e) { /* private window */ }
 
+  /* ---------- What an action did ---------- */
+  /* A mark pops up instead of a line in the page. Success goes away by itself; a refusal, a warning or a long message stays until it is closed. Without scripts the line stays in the page. */
+  const said = [...doc.querySelectorAll('.k-app .k-said')];
+  if (said.length) {
+    const nav = performance.getEntriesByType('navigation')[0], again = nav && nav.type !== 'navigate', rank = ['success', 'info', 'warning', 'danger'], tell = [];
+    said.forEach(x => { if (!(again && 'once' in x.dataset)) { tell.push([x.dataset.said, x.textContent.trim()]); } x.remove(); });
+    if (tell.length) {
+      const kind = rank[Math.max(...tell.map(x => rank.indexOf(x[0])))] || 'info', long = tell.reduce((n, x) => n + x[1].length, 0), stay = kind !== 'success' || long > 130, make = (tag, cls, text) => { const x = doc.createElement(tag); x.className = cls; if (text) { x.textContent = text; } return x; };
+      const box = make(stay ? 'dialog' : 'div', 'k-mark k-noprint is-' + kind), pic = make('span', 'k-mark-pic'); pic.setAttribute('aria-hidden', 'true');
+      pic.innerHTML = '<svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="23"/><path d="' + ({ success: 'M15 27l8 8 15-17', danger: 'M18 18l16 16M34 18L18 34' }[kind] || 'M26 14v15M26 36.5v.5') + '"/></svg>';
+      box.append(pic); if (!stay) { box.setAttribute('role', 'status'); } doc.body.append(box); tell.forEach(x => box.append(make('p', '', x[1])));
+      const close = () => { box.classList.add('is-off'); setTimeout(() => box.remove(), 220); };
+      if (stay) {
+        const back = doc.activeElement, ok = make('button', 'btn btn-primary', 'OK'); ok.type = 'button'; box.append(ok); box.setAttribute('aria-label', kind === 'success' ? 'Done' : 'Please read');
+        ok.addEventListener('click', () => box.close()); box.addEventListener('click', ev => { if (ev.target === box) { box.close(); } }); box.addEventListener('close', () => { box.remove(); if (back && back !== doc.body) { back.focus({ preventScroll: true }); } }); box.showModal(); ok.focus();
+      } else { let t = setTimeout(close, Math.min(6000, 1500 + long * 40)); box.addEventListener('click', () => { clearTimeout(t); close(); }); }
+    }
+  }
+
   /* ---------- Menus ---------- */
   doc.addEventListener('shown.bs.dropdown', ev => {
     const m = ev.target.parentElement.querySelector('.dropdown-menu');
     if (m && m.closest('.k-nav') && innerWidth >= 992 && m.getBoundingClientRect().right > root.clientWidth - 8) { m.classList.add('dropdown-menu-end'); }
   });
-  /* With one menu open, pointing at another opens that one. */
+  /* With one menu open, pointing at another opens that one. The click that follows leaves it open. */
+  let pointed = null;
+  window.addEventListener('click', ev => { const t = ev.target.closest && ev.target.closest('.k-nav .dropdown-toggle'); if (t && t === pointed && t.classList.contains('show')) { ev.preventDefault(); ev.stopImmediatePropagation(); } pointed = null; }, true);
   doc.querySelectorAll('.k-nav .dropdown-toggle').forEach(t => t.addEventListener('pointerenter', ev => {
     const open = ev.pointerType === 'mouse' && innerWidth >= 992 && doc.querySelector('.k-nav .dropdown-toggle.show');
-    if (open && open !== t) { bootstrap.Dropdown.getOrCreateInstance(open).hide(); bootstrap.Dropdown.getOrCreateInstance(t).show(); t.focus({ preventScroll: true }); }
+    if (open && open !== t) { bootstrap.Dropdown.getOrCreateInstance(open).hide(); bootstrap.Dropdown.getOrCreateInstance(t).show(); t.focus({ preventScroll: true }); pointed = t; } else { pointed = null; }
   }));
   const drawer = doc.getElementById('menu');
   if (drawer) { drawer.addEventListener('shown.bs.offcanvas', () => { const g = drawer.querySelector('.dropdown-toggle.active'); if (g) { bootstrap.Dropdown.getOrCreateInstance(g).show(); } }); }
@@ -133,7 +154,7 @@
     area.addEventListener('change', () => { const a = map[area.value]; if (!a) { return; } set(who, a[0] || ''); if (branch) { set(branch, a[1]); } });
   });
 
-  /* ---------- Loan application: dates, instalments and the guarantee fund follow each other. The server checks everything again. ---------- */
+  /* ---------- Loan application: dates, instalments and the guaranteed fund follow each other. The server checks everything again. ---------- */
   doc.querySelectorAll('form[data-loan]').forEach(form => {
     const rules = JSON.parse(form.dataset.loan), f = n => form.elements[n], sum = form.querySelector('[data-loan-sum]'), save = form.querySelector('[data-loan-save]'), fund = form.querySelector('[data-gf-line]'), show = n => n.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const day = s => { const d = new Date(s + 'T00:00:00Z'); return isNaN(d) ? null : d; }, text = d => d.toISOString().slice(0, 10);
@@ -145,18 +166,35 @@
     const rule = () => rules[f('product_id').value], often = () => f('repayment_frequency').value, paid = () => Math.max(1, (+f('term').value || 0) - rule().quiet);
     const first = () => { if (own || !rule()) { return; } const n = often() === 'bullet' ? (+f('term').value || 1) : 1 + rule().quiet; f('first_repayment_on').value = text(add(day(form.dataset.today), often(), n)); };
     const end = () => { const a = day(f('first_repayment_on').value); if (a && +f('term').value > 0) { f('last_repayment_on').value = text(often() === 'bullet' ? a : add(a, often(), paid() - 1)); } };
+    const charge = (r, n) => (r.fees || []).reduce((all, x) => { let v = x.fixed ?? n * x.rate / 100; v = Math.max(v, x.min || 0); if (x.max !== null) { v = Math.min(v, x.max); } return all + Math.round(v * 100) / 100; }, 0);
+    const feeLine = (r, n, money) => {
+      if (form.dataset.fee === undefined) { return; } const fee = charge(r, n), lack = fee - +form.dataset.fee; if (lack > 0.004) { save.disabled = true; }
+      if (fee > 0) { sum.append(make('p', lack > 0.004 ? 'k-bad' : 'k-good', 'The processing and application fee is ' + money + ' ' + show(fee) + '. ' + (lack > 0.004 ? 'It is short by ' + money + ' ' + show(lack) + '. Take it on Deposit first.' : 'It is paid.'))); }
+    };
+    // A group: every member has an own amount and an own guaranteed fund.
+    const team = () => {
+      const r = rule(), money = form.dataset.money; if (!r) { return; } let all = 0, count = 0, bad = 0; sum.replaceChildren();
+      form.querySelectorAll('[data-member]').forEach(row => {
+        const n = parseFloat(row.querySelector('input').value.replace(/[, ]/g, '')) || 0, out = row.querySelector('[data-check]'); out.replaceChildren(); if (n <= 0) { return; } all += n; count++;
+        const need = Math.ceil(Math.round(n * (r.gf || 0) * 1e4) / 1e6 * 100 - 1e-6) / 100, short = need - +row.dataset.free;
+        const wrong = r.gf === null ? 'No guaranteed fund percentage is set' : (n < r.min || n > r.max ? 'Each member can take ' + show(r.min) + ' to ' + show(r.max) : (short > 0.004 ? 'Needs ' + show(need) + ', short by ' + show(short) : '')); if (wrong) { bad++; } out.append(make('small', wrong ? 'k-bad' : 'k-good', wrong || 'Needs ' + show(need) + ', enough'));
+      });
+      save.disabled = bad > 0 || !count; if (!count) { return; } sum.append(make('p', '', count + (count === 1 ? ' member, together ' : ' members, together ') + money + ' ' + show(all) + '.')); if (bad) { sum.append(make('p', 'k-bad', bad + (bad === 1 ? ' member does' : ' members do') + ' not pass the check.')); } feeLine(r, all, money);
+    };
     const gf = () => {
+      if (form.hasAttribute('data-team')) { team(); return; }
       const r = rule(), n = parseFloat(f('amount').value.replace(/,/g, '')) || 0; if (!r) { return; } sum.replaceChildren(); save.disabled = false; fund.classList.remove('k-good', 'k-bad'); if (!n) { return; }
-      if (r.gf === null) { sum.append(make('p', 'k-bad', 'The General Manager has not set the GF of this product yet.')); return; }
+      if (r.gf === null) { sum.append(make('p', 'k-bad', 'The General Manager has not set the guaranteed fund of this product yet.')); return; }
       const need = Math.ceil(Math.round(n * r.gf * 1e4) / 1e6 * 100 - 1e-6) / 100, short = need - +form.dataset.gf, money = form.dataset.money;
       const low = short > 0.004; save.disabled = low; fund.classList.add(low ? 'k-bad' : 'k-good');
-      sum.append(make('p', low ? 'k-bad' : 'k-good', (low ? 'Not allowed. ' : 'Allowed. ') + 'This loan needs ' + money + ' ' + show(need) + ' in the GF (' + r.gf + '%). ' + (low ? 'It is short by ' + money + ' ' + show(short) + '. Take a GF deposit first.' : 'The customer has enough.')));
+      sum.append(make('p', low ? 'k-bad' : 'k-good', (low ? 'Not allowed. ' : 'Allowed. ') + 'This loan needs ' + money + ' ' + show(need) + ' in the guaranteed fund (' + r.gf + '%). ' + (low ? 'It is short by ' + money + ' ' + show(short) + '. Take a guaranteed fund deposit first.' : 'The customer has enough.')));
+      feeLine(r, n, money); // The processing and application fee is paid before the loan is applied for.
     };
     const product = () => {
       const r = rule(); if (!r) { return; } [...f('repayment_frequency').options].forEach(o => { o.hidden = o.disabled = !r.often[o.value]; });
       if (!r.often[often()]) { f('repayment_frequency').value = r.usual; } const span = r.often[often()]; if (span) { f('term').min = span[0]; f('term').max = span[1]; } f('last_repayment_on').disabled = often() === 'bullet'; first(); end(); gf();
     };
-    f('product_id').addEventListener('change', () => { f('repayment_frequency').value = rule().usual; product(); }); f('repayment_frequency').addEventListener('change', product); f('amount').addEventListener('input', gf);
+    f('product_id').addEventListener('change', () => { f('repayment_frequency').value = rule().usual; product(); }); f('repayment_frequency').addEventListener('change', product); f('amount')?.addEventListener('input', gf); form.querySelectorAll('[data-member] input').forEach(i => i.addEventListener('input', team));
     f('term').addEventListener('input', () => { if (often() === 'bullet') { first(); } end(); }); f('first_repayment_on').addEventListener('change', () => { own = f('first_repayment_on').value !== ''; first(); end(); });
     f('last_repayment_on').addEventListener('change', () => { const a = day(f('first_repayment_on').value), z = day(f('last_repayment_on').value); if (!a || !z || z < a) { end(); return; } let n = 1; while (n < 800 && add(a, often(), n) <= z) { n++; } f('term').value = n + rule().quiet; end(); });
     product();
@@ -202,7 +240,7 @@
   }
   if (doc.querySelector('.k-away-sky,.k-plate')) { skyPace(); }
   function closePage() {
-    if (doc.body.classList.contains('k-stop')) { return; } const m = make('main', 'k-glass'), a = make('a', 'btn btn-primary', 'Sign in'), sky = make('div', 'k-away-sky'), mark = make('div', 'k-away-mark'), plate = make('span', 'k-plate is-kudix');
+    if (doc.body.classList.contains('k-stop')) { return; } const m = make('main', 'k-glass'), a = make('a', 'btn btn-primary', 'Sign in'), sky = make('div', 'k-away-sky'), mark = make('div', 'k-away-mark'), plate = make('span', 'k-logo');
     const logo = doc.querySelector('.k-head .k-logo img'), org = doc.querySelector('.k-org-name'), platform = doc.body.classList.contains('is-platform'), pic = make('img'); a.href = 'login.php';
     /* Only the logo and the name of the institution stay. Everything that moves is for the eye alone. */
     pic.src = logo ? logo.src : '../assets/images/logo.png'; pic.width = 880; pic.height = 323; pic.alt = 'KUDIX Micro Banking'; plate.append(pic); mark.append(plate);
@@ -258,17 +296,14 @@
       if (f.size > 4e5 || Math.max(b.width, b.height) > most || cut !== big) { const p = await new Promise(r => cut.toBlob(r, f.type, .9)); if (p && (p.size < f.size || cut !== big)) { const d = new DataTransfer(); d.items.add(new File([p], f.name, { type: f.type })); i.files = d.files; } }
     } catch (x) { /* the picture is sent as it is */ } finally { if (send) { send.disabled = false; } }
   });
-  /* Sign-in and sign-up pages: once an institution code is typed, the logo of that institution takes its place beside the KUDIX logo. */
-  const spot = doc.querySelector('body.k-auth .k-auth-logo'), codeField = spot && doc.querySelector('.k-auth-box input[name=code]');
+  /* Sign-in and sign-up pages: once an institution code is typed, the name of that institution appears under the KUDIX logo. */
+  const head = doc.querySelector('body.k-auth .k-auth-portal'), codeField = head && doc.querySelector('.k-auth-box input[name=code]');
   if (codeField) {
-    const plate = (more, inside) => { const s = doc.createElement('span'); s.className = 'k-plate' + more; s.append(inside); return s; }, head = doc.querySelector('.k-auth-portal'), kudix = spot.querySelector('.k-logo'); let last = codeField.value.trim().toUpperCase(), late = 0;
+    let last = codeField.value.trim().toUpperCase(), late = 0;
     const look = async () => {
       const code = codeField.value.trim().toUpperCase(); if (code === last || (code !== '' && !/^[A-Z0-9][A-Z0-9-]{2,19}$/.test(code))) { return; } last = code; let p = {};
-      if (code !== '') { const f = new FormData(); f.set('csrf', codeField.form.elements.csrf.value); f.set('step', 'place'); f.set('code', code); try { const r = await fetch(location.pathname, { method: 'POST', body: f, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(10000) }); if (r.ok) { p = await r.json(); } } catch (x) { /* signing in works without the picture */ } } if (code !== last) { return; }
-      head.textContent = p.name || head.dataset.where; spot.classList.toggle('is-pair', !!p.name); spot.classList.remove('is-new');
-      if (!p.name) { spot.replaceChildren(plate(' is-kudix', kudix)); return; }
-      let own; if (p.logo && /^data:image\/(png|jpeg);base64,/.test(p.logo)) { own = doc.createElement('img'); own.alt = p.name; own.src = p.logo; } else { own = doc.createElement('b'); own.textContent = p.initials || ''; own.setAttribute('aria-hidden', 'true'); }
-      const pair = doc.createElement('span'); pair.className = 'k-pair'; pair.append(plate('', own), plate(' is-kudix', kudix)); spot.replaceChildren(pair); requestAnimationFrame(() => spot.classList.add('is-new'));
+      if (code !== '') { const f = new FormData(); f.set('csrf', codeField.form.elements.csrf.value); f.set('step', 'place'); f.set('code', code); try { const r = await fetch(location.pathname, { method: 'POST', body: f, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(10000) }); if (r.ok) { p = await r.json(); } } catch (x) { /* signing in works without the name */ } } if (code !== last) { return; }
+      head.textContent = p.name || head.dataset.where;
     };
     codeField.addEventListener('change', look); codeField.addEventListener('input', () => { clearTimeout(late); late = setTimeout(look, 1200); });
   }

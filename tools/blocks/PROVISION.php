@@ -26,8 +26,8 @@ function provision_tenant(array $v, int $platformAdminId, string $today): array
     q('INSERT INTO gl_accounts (tenant_id, code, name, account_type, normal_side, is_header, is_control, cash_flow_category) SELECT ?, code, name, account_type, normal_side, is_header, is_control, cash_flow_category FROM gl_account_templates ORDER BY code', [$t]);
     q('UPDATE gl_accounts a JOIN gl_account_templates x ON x.code = a.code JOIN gl_accounts p ON p.tenant_id = a.tenant_id AND p.code = x.parent_code SET a.parent_id = p.id WHERE a.tenant_id = ?', [$t]);
     q('INSERT INTO gl_mappings (tenant_id, mapping_key_id, gl_account_id, effective_from) SELECT ?, k.id, a.id, ? FROM gl_mapping_keys k JOIN gl_account_templates x ON x.id = k.default_template_id JOIN gl_accounts a ON a.tenant_id = ? AND a.code = x.code', [$t, $today, $t]);
-    // The guarantee fund (GF): its own product, and its own ledger account.
-    q("INSERT INTO savings_products (tenant_id, code, name, category, is_guarantee_fund, currency, interest_method, interest_frequency) VALUES (?, 'GF', 'Guarantee fund (GF)', 'special', 1, ?, 'none', 'none')", [$t, setting('default_currency', 'GHS')]);
+    // The guaranteed fund: its own product, and its own ledger account.
+    q("INSERT INTO savings_products (tenant_id, code, name, category, is_guarantee_fund, currency, interest_method, interest_frequency) VALUES (?, 'GF', 'Guaranteed fund', 'special', 1, ?, 'none', 'none')", [$t, setting('default_currency', 'GHS')]);
     q("INSERT INTO gl_mappings (tenant_id, mapping_key_id, gl_account_id, savings_product_id, effective_from) SELECT ?, k.id, a.id, ?, ? FROM gl_mapping_keys k JOIN gl_accounts a ON a.tenant_id = ? AND a.code = '2115' WHERE k.mapping_key = 'savings.control'", [$t, (int) $db->lastInsertId(), $today, $t]);
     // The first person is the General Manager, who creates all other staff. The person chooses a password from a single-use link.
     q('INSERT INTO users (tenant_id, home_branch_id, username, full_name, email, phone, job_title) VALUES (?,?,?,?,?,?,?)', [$t, $branch, $v['admin_username'], $v['admin_name'], $v['admin_email'], $v['admin_phone'] ?: null, 'General Manager']);

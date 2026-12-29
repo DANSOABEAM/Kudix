@@ -20,7 +20,7 @@ $answers = ['hello' => 'Hello. I can tell you what KUDIX does and where to sign 
     ['I forgot my password', 'reset lost password', 'Open your sign-in page and choose "Forgot your password?". Without an email address in KUDIX, ask your administrator.', [['Reset a staff password', 'tenant/forgot_password.php']]]]];
 // Each part of the system: [key, name, icon, screen, heading, what it does].
 $parts = [
-    ['counter', 'Deposits', 'money-bill-transfer', 'Serve a customer in one screen', ['Find the customer by account number, name or phone', 'Take a loan repayment and a guarantee fund deposit together', 'An amount above the till\'s limit goes to a manager first']],
+    ['counter', 'Deposits', 'money-bill-transfer', 'Serve a customer in one screen', ['Find the customer by account number, name or phone', 'Take a loan repayment and a guaranteed fund deposit together', 'An amount above the till\'s limit goes to a manager first']],
     ['loans', 'Loans', 'hand-holding-hand', 'From application to the last repayment', ['Loans to individuals, groups and companies', 'Guarantors, collateral, documents and income checks', 'Your own approval stages, interest method and fees']],
     ['officers', 'Collection', 'user-clock', 'Know who is late, and whom to visit', ['Each cashier starts with their own day', 'Customers to collect from, with amount, days and phone', 'What was received today and what is still in the till']],
     ['field', 'Call over', 'clipboard-check', 'Check every entry before the day closes', ['All entries of the day in one table, live', 'A wrong entry is reversed with one button', 'The cash of every cashier is counted and confirmed']],
@@ -32,7 +32,7 @@ $steps = [['Apply', 'The loan officer enters the request and adds guarantors, co
 $roles = [
     ['General Manager', 'crown', 'See the whole institution at a glance', ['Live figures for every branch and area', 'Loan applications that wait for a decision', 'Staff, areas and settings']],
     ['Accountant', 'calculator', 'Close every day with figures that agree', ['Opens the tills and counts each cashier\'s cash', 'Journals, expenses and bank statements', 'Closes the business day']],
-    ['Cashier', 'cash-register', 'Take care of the customers of your area', ['New customers and loan applications', 'Loan repayments and guarantee fund deposits', 'A wrong entry of the day is reversed at once']],
+    ['Cashier', 'cash-register', 'Take care of the customers of your area', ['New customers and loan applications', 'Loan repayments and guaranteed fund deposits', 'A wrong entry of the day is reversed at once']],
 ];
 $icon = static fn(string $n): string => '<i class="fa-solid fa-' . $n . '" aria-hidden="true"></i>';
 $shot = static fn(string $n, string $alt, bool $lazy = true): string => '<img src="' . $file("images/screens/$n.webp") . '" width="1366" height="860" alt="' . $e($alt) . '"' . ($lazy ? ' loading="lazy"' : ' fetchpriority="high"') . '>';

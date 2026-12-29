@@ -45,8 +45,8 @@ echo 'Server: ' . value('SELECT VERSION()') . PHP_EOL;
 if ((int) value('SELECT COUNT(*) FROM tenants') > 0) { fwrite(STDERR, "Refusing to run: this database already contains tenants.\n"); exit(2); }
 
 // ---------------------------------------------------------------- Structure
-check('Import finished (schema version recorded)', value('SELECT version FROM schema_versions ORDER BY id DESC LIMIT 1') === '1.3.7');
-check('139 tables exist', (int) value('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()') === 139);
+check('Import finished (schema version recorded)', value('SELECT version FROM schema_versions ORDER BY id DESC LIMIT 1') === '1.4.0');
+check('142 tables exist', (int) value('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()') === 142);
 check('All tables use InnoDB', (int) value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND engine <> 'InnoDB'") === 0);
 check('No FLOAT or DOUBLE columns', (int) value("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND data_type IN ('float','double')") === 0);
 check('No cascading foreign keys', (int) value("SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema = DATABASE() AND (delete_rule NOT IN ('RESTRICT','NO ACTION') OR update_rule NOT IN ('RESTRICT','NO ACTION'))") === 0);

@@ -750,6 +750,78 @@ Ordered by the owner. It replaces the customer portal and phone banking of Phase
 - The front page shows two sign-ins (institution staff and KUDIX staff) and the three real roles.
 - Because of this, a customer also gets no warning when their phone number is changed or a receipt is cancelled. The audit log, the notices to managers and the call over show these.
 
+## Month/year close in the top bar (2026-12-29)
+
+The short menu had no way to **Accounting periods** except **All tasks**. **Month/year close** now stands in the top bar, after **Day close**, for the accountant and the General Manager (first put under **Accounts**, moved at the owner's wish). Find a task and the assistant name the same place. No database change.
+
+## Top bar grouped by category (2026-12-29)
+
+The owner found the top bar of the General Manager and the accountant messy: 13 names side by side. Pages of the same kind now open from one name, and nine names are left (eight for the accountant):
+
+| Name | Opens |
+|---|---|
+| Dashboard | the page itself |
+| Customers | All customers, Reconcile, GF accounts, GF transactions |
+| Loans | Loan applications, All loans, Cashiers and PAR, Loan products |
+| Cash | Tills, Call over |
+| Closing | Day close, Month/year close |
+| Approvals | the page itself, with the number that waits |
+| Accounts, Settings | as before |
+| More | Reports, Support, All tasks |
+
+The bar of the cashiers is unchanged. The lists are in `tools/blocks/LAYOUT.php`, chosen by `menu_grouped()`; pages still show only to those with the permission. All tasks and the assistant name the new places. The assistant no longer says that a loan paid from the GF needs approval. No database change.
+
+## See-through hover in the menus (2026-12-29)
+
+At the owner's wish the hover of the top bar and of all dropdowns is a see-through white with white text, no longer solid white with dark text. Only `assets/css/kudix.css` changed.
+
+## Dropdowns in the colour of the top bar (2026-12-29)
+
+At the owner's wish all dropdowns and the list under the search box have the same indigo to violet as the top bar, 70% strong, so the page shimmers through (`--k-sky-clear` in `assets/css/kudix.css`). Before, they took their colour from the page behind them. A fine light line marks the edge, and the GF line in the search list is light green or light red. Clicking another menu while one is open no longer closes it at once (`assets/js/kudix.js`).
+
+## Clear sign-in pages with the KUDIX logo (2026-12-29)
+
+At the owner's wish the two logo circles on the sign-in card are replaced by one KUDIX logo in a light, see-through tone, and the card itself is almost clear, so the background runs through it. This holds for signing in, the forgotten password, the sign-up page of a new administrator, the platform sign-in and the signed-out pages. The logo file is unchanged; `assets/css/kudix.css` draws it light, because its own purple cannot be seen on the purple ground. The institution is named under the logo; its own logo no longer appears before signing in, and the code lookup (`tools/blocks/PLACE.php`) no longer sends it. No database change.
+
+## Payout easy to find (2026-12-29)
+
+The owner did not find the payout on a customer's loan: only the loan's own page had it. While an approved loan waits, the customer's page, its **Accounts** tab, the list of loans and the application now have **Pay out** for those who may do it, and say for the others who can (`tools/blocks/PAYOUT.php`). Everyone who may pay it out gets a notice when it is approved. Who may pay out is unchanged: not the person who approved, nor who applied unless **Rules** allow it. No database change.
+
+## A mark that pops up after an action (2026-12-29)
+
+At the owner's wish the coloured line at the top of the page after an action is gone from all signed-in pages. A green tick pops up in the middle with a few words and goes away by itself. A refusal (red cross), a warning or notice, and any message longer than 130 letters stay until **OK**, so that nobody misses the reason. `show_flash()` and the receipt pages still write the line; `assets/js/kudix.js` turns it into the mark, and without scripts the line is shown. It does not appear again when a page is reloaded. After a deposit the receipts are in **Your entries today**. Sign-in pages keep their messages in the card. No database change.
+
+## Guaranteed fund, two loans at most, numbers that stay ready (2026-12-29)
+
+Four wishes of the owner:
+
+- **GF is now called guaranteed fund** on every page, receipt, report, message and in the assistant, which still understands "GF". Codes inside the program stay (`GF`, `2115`, `is_guarantee_fund`). Schema 1.3.8 renames the standard product, ledger account and role description. Text saved in old entries and the audit log stays as it was written. Earlier sections of this file keep the old name.
+- **The figures of loan and guaranteed fund on the customer's profile are smaller** (`.k-worth` in `assets/css/kudix.css`).
+- **At most two loans at the same time**, whatever is in the guaranteed fund (`tools/blocks/LOANLIMIT.php`, `LOANS_AT_ONCE`). A loan counts while it waits for payout, runs, is late, or is written off and still owed; an application counts once it is sent for approval; a draft does not. The server checks it when an application is saved, sent and approved, and before the payout. A product may be stricter (no other loan) but not looser. Refinancing takes the place of the old loan only once that is paid off, so a customer with two loans cannot refinance either.
+- **Deposit keeps the last two account numbers ready.** The numbers come from the server (this session, else the last entry of this cashier), nothing is kept in the browser. A press marks the last three digits; the customer opens only after they are typed. A full number that nobody has stays in the box to be corrected.
+
+## Group loans, the fee before the loan, transfer of a wrong entry (2026-12-29)
+
+Three wishes of the owner. Schema 1.4.0.
+
+- **Group loans.** `tenant/groups.php` (list, performance, search by group or member), `tenant/group.php` (members, what each owes, add and remove), `tenant/group_apply.php` (an amount for each member), `tenant/group_loan.php` (one decision and one payout for the group). Each member gets an ordinary application and loan, so receipts, statements, arrears and reports work as before. The rules are in `tools/blocks/GROUPS.php`. **Deposit** opens a group as a list of members and saves it in one step.
+- **Processing and application fee first.** `tools/blocks/LOANFEES.php`. Taken on **Deposit**, shown on Call over, Reconcile and the profile. The server asks for it when an application is sent, for one person and for a group.
+- **Transfer of a wrong entry.** `tenant/transfer.php`, for the General Manager. The old entry is mirrored through a clearing account and entered again in the right account, on the current date.
+
+Chosen by the developer, to be confirmed by the owner: one fee for the group on the total; a returned or withdrawn application frees the fee and a refused one uses it up; any loan of a member stops the group, not only the group's own; loans approved before keep the old deduction.
+
+Tests: `tests/groups_test.php` (new). The other suites give each customer a fee before a loan (`$feePaid` in `tests/bank.php`).
+
+## Pages without boxes (2026-12-29)
+
+Asked for by the owner. No change in the database.
+
+- Every signed-in page except the two dashboards carries `k-flat` on the body: its content stands on the screen itself, without white boxes. The styles are at the end of `assets/css/kudix.css` and only apply on a screen; paper is unchanged.
+- The page links under the top bar are gone. For the General Manager and the accountant, **Approvals** stands under **More**, which also shows how many requests wait.
+- Menus, the tick after an action and the "Please confirm" box are see-through. The logo of the institution is smaller than the KUDIX logo.
+- Call over shows the account number in a column of its own, **Acc number**.
+- Notices written before the change of name show "guaranteed fund" too; the stored text is not changed.
+
 ## Known issues and limits
 
 - Cashiers can reverse their own entries of the day without approval, as the owner asked. Someone could take cash, print a receipt and then reverse the entry. The notice, the message to the customer, the audit log and the crossed-out line on the report are what reveals it, so the General Manager should look at reversed entries every day.

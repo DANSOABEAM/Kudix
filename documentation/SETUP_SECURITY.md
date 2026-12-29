@@ -12,7 +12,7 @@ Logos and photos can be uploaded without this step: KUDIX then keeps only the pa
 
 ## 2. Logos
 
-The KUDIX logo is `assets\images\logo.png`. Each institution's own logo is uploaded when it is created, on its profile, or by the institution under **Settings**, and KUDIX shows the two side by side. On sign-in pages the institution's logo appears when its code is typed. After 30 wrong codes or passwords from one internet address in 15 minutes these pages no longer answer, so nobody can try out codes to find institutions.
+The KUDIX logo is `assets\images\logo.png`. Each institution's own logo is uploaded when it is created, on its profile, or by the institution under **Settings**, and KUDIX shows the two side by side. On sign-in pages the institution's name appears when its code is typed. After 30 wrong codes or passwords from one internet address in 15 minutes these pages no longer answer, so nobody can try out codes to find institutions.
 
 ## 3. Run the setup tool
 
@@ -61,7 +61,7 @@ Customers have no sign-in. Institution sign-in needs an institution. See [OPERAT
 - **Two-factor sign-in:** optional, or required by a tenant setting. The authenticator app scans a QR code, or the setup key is typed in. In production it is required for KUDIX staff unless **Settings**, **Security** says otherwise.
 - **Password again:** sensitive changes ask for the password again when it was last entered more than 15 minutes ago.
 - **Notices to the owner of an account:** a sign-in from a new device, and an account locked after wrong passwords.
-- **Remembered institution:** after a sign-in, the device keeps a signed number of the institution, so that its sign-in page shows the institution's logo and fills in its code. It holds no name, no user and no password, and it is useless on another portal or when changed.
+- **Remembered institution:** after a sign-in, the device keeps a signed number of the institution, so that its sign-in page shows the institution's name and fills in its code. It holds no name, no user and no password, and it is useless on another portal or when changed.
 - **Uploads:** checked by content, renamed, stored privately and opened only through `download.php`. Hidden content, places and comments are removed from pictures.
 - **Audit log:** cannot be edited. Tenant events are visible only to that tenant.
 

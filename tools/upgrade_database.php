@@ -441,6 +441,290 @@ $steps[] = ['Hold back waiting customer messages that are not birthday wishes', 
 $steps[] = ['Take the customer area out of the assistant settings', $new, "UPDATE platform_settings SET setting_value = COALESCE(NULLIF(TRIM(BOTH ',' FROM REPLACE(CONCAT(',', setting_value, ','), ',customer,', ',')), ''), 'none') WHERE setting_key = 'assistant_areas'"];
 $steps[] = ['Record schema version 1.3.7', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.3.7', 'No online access for customers; customers get an SMS on their birthday only')"];
 
+// Version 1.3.8: the guarantee fund (GF) is called guaranteed fund. Only the standard names change: a name the institution chose stays, and so does the text of old entries.
+$new = !$has('1.3.8');
+$steps[] = ['Rename the product to Guaranteed fund', $new, "UPDATE savings_products SET name = 'Guaranteed fund' WHERE is_guarantee_fund = 1 AND name = 'Guarantee fund (GF)'"];
+$steps[] = ['Rename the ledger account to Customer guaranteed fund', $new, "UPDATE gl_accounts SET name = 'Customer guaranteed fund' WHERE name = 'Customer guarantee fund (GF)'"];
+$steps[] = ['Rename the ledger account in the starter chart', $new, "UPDATE gl_account_templates SET name = 'Customer guaranteed fund' WHERE name = 'Customer guarantee fund (GF)'"];
+$steps[] = ['Use the new name in the description of the cashier role', $new, "UPDATE roles SET description = REPLACE(description, 'GF deposits', 'guaranteed fund deposits') WHERE description = 'Customers, loan applications, GF deposits, loan repayments, own PAR and deposit reconciliation'"];
+$steps[] = ['Use the new name in the starter roles', $new, "UPDATE role_templates SET description = REPLACE(description, 'GF deposits', 'guaranteed fund deposits') WHERE description LIKE '%GF deposits%'"];
+$steps[] = ['Record schema version 1.3.8', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.3.8', 'The guarantee fund is called guaranteed fund')"];
+
+// Version 1.4.0: loans to groups, the fee that is paid before a loan is applied for, and the transfer of wrong entries.
+$new = !$has('1.4.0');
+$steps[] = ['Add the loans of groups', (int) $one("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'group_loans'") === 0, <<<'SQL'
+CREATE TABLE `group_loans` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `reference` VARCHAR(40) NOT NULL,
+  `customer_id` BIGINT UNSIGNED NOT NULL,
+  `loan_product_id` BIGINT UNSIGNED NOT NULL,
+  `requested_amount` DECIMAL(19,4) NOT NULL,
+  `approved_amount` DECIMAL(19,4) NULL DEFAULT NULL,
+  `applied_on` DATE NOT NULL,
+  `purpose` VARCHAR(255) NOT NULL,
+  `fee_required` DECIMAL(19,4) NULL DEFAULT NULL,
+  `fee_used` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `status` ENUM('in_review','approved','returned','rejected','withdrawn') NOT NULL DEFAULT 'in_review',
+  `decision_note` VARCHAR(500) NULL DEFAULT NULL,
+  `decided_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `decided_at` DATETIME NULL DEFAULT NULL,
+  `created_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_group_loans_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_group_loans_reference` (`tenant_id`,`reference`),
+  KEY `ix_group_loans_customer_id_status` (`tenant_id`,`customer_id`,`status`),
+  CONSTRAINT `fk_group_loans_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_group_loans_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_group_loans_customer_id` FOREIGN KEY (`tenant_id`,`customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_group_loans_loan_product_id` FOREIGN KEY (`tenant_id`,`loan_product_id`) REFERENCES `loan_products` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_group_loans_decided_by` FOREIGN KEY (`tenant_id`,`decided_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_group_loans_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_group_loans_amount` CHECK (requested_amount > 0 AND fee_used >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Loans asked for by a group: one application and one loan for each member who borrows'
+SQL];
+$steps[] = ['Link applications to a group loan and keep the fee they used', !$column('loan_applications', 'group_loan_id'), <<<'SQL'
+ALTER TABLE `loan_applications`
+  ADD COLUMN `group_loan_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `gf_required`,
+  ADD COLUMN `fee_required` DECIMAL(19,4) NULL DEFAULT NULL AFTER `group_loan_id`,
+  ADD COLUMN `fee_used` DECIMAL(19,4) NOT NULL DEFAULT 0 AFTER `fee_required`,
+  ADD CONSTRAINT `fk_loan_applications_group_loan_id` FOREIGN KEY (`tenant_id`,`group_loan_id`) REFERENCES `group_loans` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+SQL];
+$steps[] = ['Allow a fee that is paid before the application', $new, <<<'SQL'
+ALTER TABLE `fee_definitions` MODIFY COLUMN `collection` ENUM('immediate','before_application','deduct_at_disbursement','upfront','spread_over_instalments') NOT NULL DEFAULT 'immediate'
+SQL];
+$steps[] = ['Room for the receipts of a whole group', $new, <<<'SQL'
+ALTER TABLE `idempotency_keys` MODIFY COLUMN `result_reference` VARCHAR(4000) NULL DEFAULT NULL
+SQL];
+$steps[] = ['Allow repayments that were moved from a wrong entry', $new, <<<'SQL'
+ALTER TABLE `loan_repayments` MODIFY COLUMN `method` ENUM('cash','savings','bank','mobile_money','gf','transfer') NOT NULL
+SQL];
+$steps[] = ['Add the payments of the processing and application fee', (int) $one("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'loan_fee_payments'") === 0, <<<'SQL'
+CREATE TABLE `loan_fee_payments` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `reference` VARCHAR(40) NOT NULL,
+  `txn_date` DATE NOT NULL,
+  `currency` CHAR(3) NOT NULL,
+  `amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `status` ENUM('initiated','pending_approval','approved','processing','posted','failed','reversed','cancelled') NOT NULL DEFAULT 'initiated',
+  `channel` ENUM('branch','field','agent','portal','mobile_money','bank','system') NOT NULL DEFAULT 'branch',
+  `journal_entry_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `reversal_of_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `reversal_reason` VARCHAR(500) NULL DEFAULT NULL,
+  `created_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `approved_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `approved_at` DATETIME NULL DEFAULT NULL,
+  `posted_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `posted_at` DATETIME NULL DEFAULT NULL,
+  `notes` VARCHAR(500) NULL DEFAULT NULL,
+  `customer_id` BIGINT UNSIGNED NOT NULL,
+  `method` ENUM('cash','transfer') NOT NULL DEFAULT 'cash',
+  `teller_session_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_loan_fee_payments_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_loan_fee_payments_reference` (`tenant_id`,`reference`),
+  UNIQUE KEY `uq_loan_fee_payments_reversal_of_id` (`tenant_id`,`reversal_of_id`),
+  KEY `ix_loan_fee_payments_status_txn_date` (`tenant_id`,`status`,`txn_date`),
+  KEY `ix_loan_fee_payments_customer_id` (`tenant_id`,`customer_id`),
+  CONSTRAINT `fk_loan_fee_payments_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_reversal_of_id` FOREIGN KEY (`tenant_id`,`reversal_of_id`) REFERENCES `loan_fee_payments` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_approved_by` FOREIGN KEY (`tenant_id`,`approved_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_posted_by` FOREIGN KEY (`tenant_id`,`posted_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_customer_id` FOREIGN KEY (`tenant_id`,`customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_fee_payments_teller_session_id` FOREIGN KEY (`tenant_id`,`teller_session_id`) REFERENCES `teller_sessions` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_loan_fee_payments_reversal` CHECK (reversal_of_id IS NULL OR reversal_reason IS NOT NULL),
+  CONSTRAINT `ck_loan_fee_payments_posted` CHECK (status NOT IN ('posted','reversed') OR (journal_entry_id IS NOT NULL AND posted_at IS NOT NULL)),
+  CONSTRAINT `ck_loan_fee_payments_amount` CHECK (amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Processing and application fees paid into the loan repayment account before a loan is applied for'
+SQL];
+$steps[] = ['Protect the fee payments, bi', (int) $one("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND trigger_name = 'trg_loan_fee_payments_bi'") === 0, <<<'SQL'
+CREATE TRIGGER trg_loan_fee_payments_bi BEFORE INSERT ON `loan_fee_payments` FOR EACH ROW
+BEGIN
+  IF NEW.status = 'reversed' THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a transaction cannot be created as reversed';
+  END IF;
+  IF NEW.status = 'posted' THEN
+    IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
+    END IF;
+    IF NEW.reversal_of_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `loan_fee_payments` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: reversal does not match an original posted transaction';
+    END IF;
+    SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
+  END IF;
+END
+SQL];
+$steps[] = ['Protect the fee payments, bu', (int) $one("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND trigger_name = 'trg_loan_fee_payments_bu'") === 0, <<<'SQL'
+CREATE TRIGGER trg_loan_fee_payments_bu BEFORE UPDATE ON `loan_fee_payments` FOR EACH ROW
+BEGIN
+  IF OLD.status IN ('posted','reversed') THEN
+    IF NOT (OLD.`id` <=> NEW.`id`
+        AND OLD.`tenant_id` <=> NEW.`tenant_id`
+        AND OLD.`branch_id` <=> NEW.`branch_id`
+        AND CAST(OLD.`reference` AS BINARY) <=> CAST(NEW.`reference` AS BINARY)
+        AND OLD.`txn_date` <=> NEW.`txn_date`
+        AND CAST(OLD.`currency` AS BINARY) <=> CAST(NEW.`currency` AS BINARY)
+        AND OLD.`amount` <=> NEW.`amount`
+        AND OLD.`channel` <=> NEW.`channel`
+        AND OLD.`journal_entry_id` <=> NEW.`journal_entry_id`
+        AND OLD.`reversal_of_id` <=> NEW.`reversal_of_id`
+        AND CAST(OLD.`reversal_reason` AS BINARY) <=> CAST(NEW.`reversal_reason` AS BINARY)
+        AND OLD.`created_by` <=> NEW.`created_by`
+        AND OLD.`approved_by` <=> NEW.`approved_by`
+        AND OLD.`approved_at` <=> NEW.`approved_at`
+        AND OLD.`posted_by` <=> NEW.`posted_by`
+        AND OLD.`posted_at` <=> NEW.`posted_at`
+        AND CAST(OLD.`notes` AS BINARY) <=> CAST(NEW.`notes` AS BINARY)
+        AND OLD.`customer_id` <=> NEW.`customer_id`
+        AND OLD.`method` <=> NEW.`method`
+        AND OLD.`teller_session_id` <=> NEW.`teller_session_id`
+        AND OLD.`created_at` <=> NEW.`created_at`) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: posted transactions cannot be changed';
+    END IF;
+    IF NEW.status <> OLD.status AND NOT (OLD.status = 'posted' AND NEW.status = 'reversed'
+        AND EXISTS (SELECT 1 FROM `loan_fee_payments` WHERE tenant_id = OLD.tenant_id AND reversal_of_id = OLD.id AND status = 'posted')) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction can only change through a posted reversal';
+    END IF;
+  ELSE
+    IF OLD.status IN ('failed','cancelled') OR NEW.status = 'reversed' THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: transaction status change is not allowed';
+    END IF;
+    IF NEW.status = 'posted' THEN
+      IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
+      END IF;
+      IF NEW.reversal_of_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `loan_fee_payments` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: reversal does not match an original posted transaction';
+      END IF;
+      SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
+    END IF;
+  END IF;
+END
+SQL];
+$steps[] = ['Protect the fee payments, bd', (int) $one("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND trigger_name = 'trg_loan_fee_payments_bd'") === 0, <<<'SQL'
+CREATE TRIGGER trg_loan_fee_payments_bd BEFORE DELETE ON `loan_fee_payments` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: financial transactions cannot be deleted';
+END
+SQL];
+$steps[] = ['Add the transfers of wrong entries', (int) $one("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'fund_transfers'") === 0, <<<'SQL'
+CREATE TABLE `fund_transfers` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `reference` VARCHAR(40) NOT NULL,
+  `txn_date` DATE NOT NULL,
+  `currency` CHAR(3) NOT NULL,
+  `amount` DECIMAL(19,4) NOT NULL,
+  `source_type` ENUM('gf','loan','fee') NOT NULL,
+  `source_id` BIGINT UNSIGNED NOT NULL,
+  `source_reference` VARCHAR(40) NOT NULL,
+  `source_date` DATE NOT NULL,
+  `from_customer_id` BIGINT UNSIGNED NOT NULL,
+  `target_type` ENUM('gf','loan','fee') NOT NULL,
+  `target_reference` VARCHAR(40) NOT NULL,
+  `to_customer_id` BIGINT UNSIGNED NOT NULL,
+  `taken_reference` VARCHAR(40) NOT NULL,
+  `rest_reference` VARCHAR(40) NULL DEFAULT NULL,
+  `entered_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `reason` VARCHAR(300) NOT NULL,
+  `created_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_fund_transfers_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_fund_transfers_reference` (`tenant_id`,`reference`),
+  KEY `ix_fund_transfers_source` (`tenant_id`,`source_type`,`source_id`),
+  KEY `ix_fund_transfers_txn_date` (`tenant_id`,`txn_date`),
+  CONSTRAINT `fk_fund_transfers_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_fund_transfers_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_fund_transfers_from_customer_id` FOREIGN KEY (`tenant_id`,`from_customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_fund_transfers_to_customer_id` FOREIGN KEY (`tenant_id`,`to_customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_fund_transfers_entered_by` FOREIGN KEY (`tenant_id`,`entered_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_fund_transfers_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_fund_transfers_amount` CHECK (amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Money of a wrong entry moved to the right account after the day was closed, by the General Manager'
+SQL];
+$steps[] = ['Protect the transfers, part 1', (int) $one("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND trigger_name = 'trg_fund_transfers_bu'") === 0, <<<'SQL'
+CREATE TRIGGER trg_fund_transfers_bu BEFORE UPDATE ON `fund_transfers` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a transfer of funds cannot be changed or deleted';
+END
+SQL];
+$steps[] = ['Protect the transfers, part 2', (int) $one("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND trigger_name = 'trg_fund_transfers_bd'") === 0, <<<'SQL'
+CREATE TRIGGER trg_fund_transfers_bd BEFORE DELETE ON `fund_transfers` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a transfer of funds cannot be changed or deleted';
+END
+SQL];
+$steps[] = ['Add the fee to what cashiers hand in', !$column('cashier_bankings', 'fee_amount'), <<<'SQL'
+ALTER TABLE `cashier_bankings` ADD COLUMN `fee_amount` DECIMAL(19,4) NOT NULL DEFAULT 0 AFTER `loan_amount`, DROP CONSTRAINT `ck_cashier_bankings_parts`, ADD CONSTRAINT `ck_cashier_bankings_parts` CHECK (gf_amount IS NULL OR (gf_amount >= 0 AND loan_amount >= 0 AND fee_amount >= 0 AND amount = gf_amount + loan_amount + fee_amount))
+SQL];
+$steps[] = ['Protect the fee too, part 1', $new, 'DROP TRIGGER IF EXISTS trg_cashier_bankings_bu'];
+$steps[] = ['Protect the fee too, part 2', $new, <<<'SQL'
+CREATE TRIGGER trg_cashier_bankings_bu BEFORE UPDATE ON `cashier_bankings` FOR EACH ROW
+BEGIN
+  IF OLD.status <> 'waiting' OR NEW.status NOT IN ('received','refused','cancelled') OR NOT (OLD.`id` <=> NEW.`id`
+      AND OLD.`tenant_id` <=> NEW.`tenant_id`
+      AND OLD.`branch_id` <=> NEW.`branch_id`
+      AND OLD.`user_id` <=> NEW.`user_id`
+      AND OLD.`business_date` <=> NEW.`business_date`
+      AND OLD.`currency` <=> NEW.`currency`
+      AND OLD.`amount` <=> NEW.`amount`
+      AND OLD.`gf_amount` <=> NEW.`gf_amount`
+      AND OLD.`loan_amount` <=> NEW.`loan_amount`
+      AND OLD.`fee_amount` <=> NEW.`fee_amount`
+      AND OLD.`shortage` <=> NEW.`shortage`
+      AND OLD.`bank_reference` <=> NEW.`bank_reference`
+      AND OLD.`note` <=> NEW.`note`
+      AND OLD.`created_by` <=> NEW.`created_by`
+      AND OLD.`created_at` <=> NEW.`created_at`
+      AND OLD.`reference` <=> NEW.`reference`
+      AND OLD.`cash_account_id` <=> NEW.`cash_account_id`
+      AND OLD.`bank_account_id` <=> NEW.`bank_account_id`
+      AND OLD.`slip_path` <=> NEW.`slip_path`) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a bank deposit can only be received, refused or cancelled once';
+  END IF;
+  IF NEW.status = 'received' AND NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a received bank deposit needs a posted journal';
+  END IF;
+END
+SQL];
+$steps[] = ['Add the transfer account to the starter chart', $one("SELECT id FROM gl_account_templates WHERE code = '1350'") === false, <<<'SQL'
+INSERT INTO gl_account_templates (code, name, account_type, normal_side, parent_code, is_header, is_control, cash_flow_category) VALUES ('1350','Transfers between accounts','asset','debit','1300',0,1,'operating')
+SQL];
+$steps[] = ['Add the posting key of transfers', $one("SELECT id FROM gl_mapping_keys WHERE mapping_key = 'transfer.clearing'") === false, <<<'SQL'
+INSERT INTO gl_mapping_keys (mapping_key, description, expected_type, default_template_id) SELECT 'transfer.clearing', 'Transfers between accounts', 'asset', id FROM gl_account_templates WHERE code = '1350'
+SQL];
+$steps[] = ['Add the transfer account to each institution', $new, <<<'SQL'
+INSERT INTO gl_accounts (tenant_id, code, name, account_type, normal_side, parent_id, is_header, is_control, cash_flow_category) SELECT t.id, IF(EXISTS (SELECT 1 FROM gl_accounts x WHERE x.tenant_id = t.id AND x.code = '1350'), '1350-TR', '1350'), 'Transfers between accounts', 'asset', 'debit', (SELECT p.id FROM gl_accounts p WHERE p.tenant_id = t.id AND p.code = '1300' AND p.is_header = 1), 0, 1, 'operating' FROM tenants t WHERE NOT EXISTS (SELECT 1 FROM gl_accounts x WHERE x.tenant_id = t.id AND x.name = 'Transfers between accounts')
+SQL];
+$steps[] = ['Send transfers to that account', $new, <<<'SQL'
+INSERT INTO gl_mappings (tenant_id, mapping_key_id, gl_account_id, effective_from) SELECT a.tenant_id, k.id, a.id, LEAST(s.business_date, COALESCE((SELECT MIN(f.start_date) FROM financial_periods f WHERE f.tenant_id = a.tenant_id), s.business_date)) FROM gl_accounts a JOIN tenant_settings s ON s.tenant_id = a.tenant_id JOIN gl_mapping_keys k ON k.mapping_key = 'transfer.clearing' WHERE a.name = 'Transfers between accounts' AND NOT EXISTS (SELECT 1 FROM gl_mappings m WHERE m.tenant_id = a.tenant_id AND m.mapping_key_id = k.id)
+SQL];
+$steps[] = ['Add the permission to transfer the money of a wrong entry', $one("SELECT id FROM permissions WHERE code = 'fund_transfers.create'") === false, <<<'SQL'
+INSERT INTO permissions (code, module, action, scope, description) VALUES ('fund_transfers.create','fund_transfers','create','tenant','Move the money of a wrong entry to the right account after the day was closed')
+SQL];
+$steps[] = ['Give it to the General Manager in new institutions', $new, <<<'SQL'
+INSERT IGNORE INTO role_template_permissions (role_template_id, permission_id) SELECT r.id, p.id FROM role_templates r JOIN permissions p ON p.code = 'fund_transfers.create' WHERE r.code = 'general_manager'
+SQL];
+$steps[] = ['Give it to the General Manager role of each institution', $new, <<<'SQL'
+INSERT IGNORE INTO role_permissions (tenant_id, role_id, permission_id) SELECT r.tenant_id, r.id, p.id FROM roles r JOIN permissions p ON p.code = 'fund_transfers.create' WHERE r.code = 'general_manager'
+SQL];
+$steps[] = ['Institutions with the three roles: the processing fee is paid before the application, and no longer taken from the loan', $new, <<<'SQL'
+UPDATE fee_definitions f SET f.collection = 'before_application' WHERE f.event_code = 'loan_fee' AND f.loan_product_id IS NOT NULL AND f.collection IN ('deduct_at_disbursement','upfront') AND EXISTS (SELECT 1 FROM roles r WHERE r.tenant_id = f.tenant_id AND r.is_active = 1) AND NOT EXISTS (SELECT 1 FROM roles r JOIN role_permissions x ON x.tenant_id = r.tenant_id AND x.role_id = r.id JOIN permissions p ON p.id = x.permission_id AND p.code IN ('savings_products.view','savings_accounts.create','savings_transactions.transfer','susu_accounts.view','fixed_deposits.view') WHERE r.tenant_id = f.tenant_id AND r.is_active = 1)
+SQL];
+$steps[] = ['Record schema version 1.4.0', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.4.0', 'Loans to groups with a loan for each member; fee paid before a loan is applied for; transfer of wrong entries by the General Manager')"];
+
 $n = 0;
 foreach ($steps as [$what, $needed, $sql]) {
     if (!$needed) { continue; } $n++; echo ($check ? 'Would do: ' : 'Doing: ') . "$what\n";

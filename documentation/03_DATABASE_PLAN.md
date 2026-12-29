@@ -238,15 +238,15 @@ All other tables these phases use were designed in Phase 2. `tools/upgrade_datab
 
 The mail server and the switches for institution emails are rows in `platform_settings`; the server's password is stored encrypted.
 
-### Changed in version 1.3.0 (guarantee fund, areas, reconciliation)
+### Changed in version 1.3.0 (guaranteed fund, areas, reconciliation)
 | Change | Reason |
 |---|---|
 | Table `areas` | The areas of an institution, each with a branch and a cashier |
 | Table `customer_guarantors` | The guarantor of a customer with picture, ID, phone, work and address |
-| Table `deposit_reconciliations` | Who checked a GF deposit or a loan repayment, with the result. Rows cannot be changed or removed |
+| Table `deposit_reconciliations` | Who checked a guaranteed fund deposit or a loan repayment, with the result. Rows cannot be changed or removed |
 | `customers.loan_account_number`, `customers.area_id` | The loan repayment account number and the area |
-| `savings_products.is_guarantee_fund` | Marks the one GF product of an institution |
-| `loan_products.gf_percent`; GF share, dates, area and repayment frequency on `loan_applications` | The GF rule, and what was agreed when the application was sent |
+| `savings_products.is_guarantee_fund` | Marks the one guaranteed fund product of an institution |
+| `loan_products.gf_percent`; guaranteed fund share, dates, area and repayment frequency on `loan_applications` | The guaranteed fund rule, and what was agreed when the application was sent |
 | Three standard roles in place of thirteen | For institutions registered from then on |
 
 ### Changed in version 1.3.1 (call over report)
@@ -267,7 +267,7 @@ The mail server and the switches for institution emails are rows in `platform_se
 ### Changed in version 1.3.4 (shared duties, customer balances)
 | Change | Reason |
 |---|---|
-| Table `balance_checks` | The GF and loan balance on a customer's card beside those in the system, with the result. Rows cannot be changed or removed |
+| Table `balance_checks` | The guaranteed fund and loan balance on a customer's card beside those in the system, with the result. Rows cannot be changed or removed |
 | More permissions for the roles General Manager and Accountant | Both make loan applications and reverse wrong entries; the accountant also adds customers and approves loans |
 | Approval stages of the General Manager are open to everyone who may approve loans | So that the accountant can approve too |
 
@@ -291,6 +291,25 @@ The mail server and the switches for institution emails are rows in `platform_se
 | All message templates off except `customer.birthday` and `staff.birthday` | Customers get an SMS on their birthday only |
 
 No table or column changed.
+
+### Changed in version 1.3.8 (guaranteed fund)
+| Change | Reason |
+|---|---|
+| Standard names in `savings_products`, `gl_accounts`, `gl_account_templates`, `roles`, `role_templates` | The guarantee fund (GF) is called guaranteed fund. Codes such as `GF` and `2115` stay |
+
+No table or column changed.
+
+### Changed in version 1.4.0 (group loans, fees first, transfers)
+| Change | Reason |
+|---|---|
+| Table `group_loans`; `loan_applications.group_loan_id` | One application of a group, with an ordinary application and loan for each member who borrows |
+| Table `loan_fee_payments` | The processing and application fee, received before the application. Posted rows cannot be changed or removed |
+| `fee_required` and `fee_used` on `loan_applications` and `group_loans` | How much of the paid fee an application uses. Empty `fee_required`: not asked yet |
+| Collection `before_application` in `fee_definitions` | The fee is not taken from the loan |
+| Table `fund_transfers`; method `transfer` in `loan_repayments`; mapping `transfer.clearing` (account 1350) | Money of a wrong entry that was moved to the right account. The clearing account ends at nothing after every transfer |
+| `cashier_bankings.fee_amount` | Fees are part of the cash that a cashier hands in |
+| Permission `fund_transfers.create` | For the General Manager alone |
+| `idempotency_keys.result_reference` holds 4,000 characters | One sheet of a group has a receipt for each member |
 
 ## 4. Key constraints
 
