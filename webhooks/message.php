@@ -70,16 +70,16 @@ function client_ip(): string
 /** Whether the visitor's connection is encrypted, here or at a trusted proxy. */
 function is_https(): bool { return (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off') || (strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https' && address_in((string) ($_SERVER['REMOTE_ADDR'] ?? ''), (array) ($GLOBALS['config']['trusted_proxies'] ?? []))); }
 function hook_end(int $status, string $text, string $type = 'text/plain'): never { if (!headers_sent()) { http_response_code($status); header("Content-Type: $type; charset=UTF-8"); } echo $text; exit; }
-/** Finds the connection behind the address. Returns [connection with secrets, raw body, values]. */
-function hook_open(array $kinds, bool $get = false): array
+/** Finds the connection behind the address. $find looks for one that belongs to the whole platform. Returns [connection with secrets, raw body, values]. */
+function hook_open(array $kinds, bool $get = false, ?callable $find = null): array
 {
     if ($GLOBALS['isProduction'] && !is_https()) { hook_end(403, 'https is required'); }
     if (!in_array($_SERVER['REQUEST_METHOD'], $get ? ['POST', 'PUT', 'GET'] : ['POST', 'PUT'], true)) { header('Allow: POST'); hook_end(405, 'method not allowed'); }
     $key = trim((string) ($_SERVER['PATH_INFO'] ?? ''), '/'); if ($key === '' && is_string($_GET['k'] ?? null)) { $key = $_GET['k']; } $i = null;
-    if (preg_match('/^[0-9a-f]{48}$/', $key) === 1) { $r = one("SELECT i.id, i.tenant_id, t.status FROM tenant_integrations i JOIN tenants t ON t.id = i.tenant_id WHERE i.webhook_key_hash = ?", [hash('sha256', $key)]); if ($r !== null && !in_array($r['status'], ['pending', 'archived'], true)) { $i = integration((int) $r['tenant_id'], (int) $r['id'], true); $i['tenant_status'] = $r['status']; } }
+    if (preg_match('/^[0-9a-f]{48}$/', $key) === 1 && ($find === null || ($i = $find($key)) === null)) { $r = one("SELECT i.id, i.tenant_id, t.status FROM tenant_integrations i JOIN tenants t ON t.id = i.tenant_id WHERE i.webhook_key_hash = ?", [hash('sha256', $key)]); if ($r !== null && !in_array($r['status'], ['pending', 'archived'], true)) { $i = integration((int) $r['tenant_id'], (int) $r['id'], true); $i['tenant_status'] = $r['status']; } }
     if ($i === null || !in_array($i['category'], $kinds, true)) { kudix_log('warning', 'Notice sent to an unknown address from ' . client_ip()); hook_end(404, 'not found'); }
     // The institution can name the addresses its provider sends from. A leaked address is then worth nothing to anyone else.
-    if (($only = trim((string) ($i['set']['only_from'] ?? ''))) !== '' && !address_in(client_ip(), preg_split('~[\s,;]+~', $only))) { kudix_log('warning', "Notice for connection {$i['id']} refused from " . client_ip()); hook_end(403, 'not allowed from this address'); }
+    if (($only = trim((string) ($i['set']['only_from'] ?? ''))) !== '' && !address_in(client_ip(), preg_split('~[\s,;]+~', $only))) { kudix_log('warning', 'Notice for connection ' . ($i['id'] ?? 'SMS') . ' refused from ' . client_ip()); hook_end(403, 'not allowed from this address'); }
     $body = (string) file_get_contents('php://input', false, null, 0, 262145); if (strlen($body) > 262144) { hook_end(413, 'too large'); } $v = json_decode($body, true); if (!is_array($v)) { $v = $_POST + ($get ? array_diff_key($_GET, ['k' => 1]) : []); if ($v === [] && $body !== '') { parse_str($body, $v); } } return [$i, $body, $v];
 }
 /** Keeps the notice. Returns its ID, or null when the same one was already received. Phone numbers are shortened and secrets left out. */
@@ -272,13 +272,15 @@ function choice(string $name, string $label, array $options, mixed $value = '', 
     foreach ($options as $k => $v) { $o .= '<option value="' . e($k) . '"' . ((string) $k === (string) $value ? ' selected' : '') . '>' . e($v) . '</option>'; }
     return "<div class=\"k-field\"><label class=\"form-label\" for=\"$id\">" . e($label) . "</label><select class=\"form-select\" id=\"$id\" name=\"" . e($name) . '"' . (!empty($attr['required']) ? ' required' : '') . ">$o</select>" . ($help !== '' ? '<div class="form-text">' . e($help) . '</div>' : '') . '</div>';
 }
+/** Only the end of a bank account number is shown outside the page of the account itself. */
+function mask_account(?string $n): string { $n = (string) $n; return mb_strlen($n) > 4 ? '•••• ' . mb_substr($n, -4) : $n; }
 function badge(string $status): string
 {
     $good = ['active', 'paid', 'resolved', 'published', 'approved', 'success', 'posted', 'executed', 'verified', 'held', 'disbursed', 'applied']; $warn = ['trial', 'grace', 'pending', 'invited', 'issued', 'part_paid', 'open', 'in_progress', 'waiting', 'requested', 'read_only', 'draft', 'submitted', 'pending_close', 'dormant', 'incomplete', 'due', 'initiated', 'in_review', 'pending_disbursement']; $bad = ['suspended', 'overdue', 'expired', 'locked', 'denied', 'failed', 'rejected', 'reversed', 'frozen', 'missed', 'in_arrears', 'written_off'];
     return '<span class="k-status ' . (in_array($status, $good, true) ? 'is-good' : (in_array($status, $bad, true) ? 'is-bad' : (in_array($status, $warn, true) ? 'is-warn' : ''))) . '">' . e(ucfirst(str_replace('_', ' ', $status))) . '</span>';
 }
 /** Returns [page number, SQL limit text]. */
-function paging(int $total, int $per = 25): array { $pages = max(1, (int) ceil($total / $per)); $p = min($pages, max(1, (int) input('page', 8, $_GET))); return [$p, $pages, " LIMIT $per OFFSET " . ($p - 1) * $per]; }
+function paging(int $total, int $per = 25): array { if (defined('KUDIX_EXCEL')) { $GLOBALS['kudixExcelAll'] = max($total, $GLOBALS['kudixExcelAll'] ?? 0); return [1, 1, ' LIMIT 5000']; } $pages = max(1, (int) ceil($total / $per)); $p = min($pages, max(1, (int) input('page', 8, $_GET))); return [$p, $pages, " LIMIT $per OFFSET " . ($p - 1) * $per]; }
 function pager(int $page, int $pages, array $filters): string
 {
     if ($pages < 2) { return ''; }
@@ -491,6 +493,40 @@ function send_sms(array $i, string $to, string $text, string $id): array
 }
 // KUDIX:BLOCK PROVIDERS END
 
-[$i, $body, $v] = hook_open(['sms'], true); $number = (string) pick($v, ($i['set']['report_id'] ?? '') ?: 'message_id'); $said = (string) pick($v, ($i['set']['report_status'] ?? '') ?: 'status');
+// KUDIX:BLOCK SMS START
+// The one SMS connection of KUDIX. The Super Admin sets it up once, and every institution sends through it under its own name.
+
+/** The connection as saved, with its key, or null when none was saved. 'on' says whether it is in use. */
+function sms_gateway(): ?array
+{
+    $v = q("SELECT setting_value FROM platform_settings WHERE setting_key = 'sms_gateway'")->fetchColumn(); if (!is_string($v) || $v === '') { return null; } $on = q("SELECT setting_value FROM platform_settings WHERE setting_key = 'sms_on'")->fetchColumn() === '1';
+    try { $x = json_decode(decrypt_secret($v, 'platform_sms'), true); } catch (Throwable) { $x = null; }
+    if (!is_array($x) || !is_array($x['set'] ?? null)) { kudix_log('error', 'The saved SMS key can no longer be read. The Super Admin must enter it again.'); return ['id' => null, 'set' => [], 'secret' => [], 'unreadable' => true, 'on' => false, 'notice' => '', 'tested_at' => null, 'result' => null]; }
+    return $x + ['id' => null, 'secret' => [], 'unreadable' => false, 'on' => $on, 'notice' => '', 'tested_at' => null, 'result' => null];
+}
+/**
+ * The name an institution's SMS come from: as the Super Admin wrote it, otherwise made from the institution's own name.
+ * Phone networks show at most 11 letters and numbers. A longer name loses words such as Microfinance and Limited first, then keeps the whole words that fit.
+ */
+function sms_name(string $name, ?string $own = null): string
+{
+    if (trim((string) $own) !== '') { return trim((string) $own); }
+    $tidy = static fn(string $v): string => trim((string) preg_replace('/\s+/', ' ', $v)); $n = $tidy((string) preg_replace('/[^A-Za-z0-9]+/', ' ', str_replace(["'", '’'], '', strtr($name, ['é' => 'e', 'è' => 'e', 'É' => 'E', 'ɛ' => 'e', 'Ɛ' => 'E', 'ɔ' => 'o', 'Ɔ' => 'O', 'ŋ' => 'n', 'á' => 'a', 'ó' => 'o', 'ö' => 'o', 'ü' => 'u', 'í' => 'i', 'ñ' => 'n']))));
+    if (strlen($n) > 11) { $short = $tidy((string) preg_replace('/\b(micro|finance|microfinance|financial|services?|savings|loans?|credit|susu|union|cooperative|company|co|limited|ltd|plc|enterprises?|ventures?|institution|group|ghana|the|and|of)\b/i', ' ', $n)); if (strlen($short) >= 3) { $n = $short; } }
+    if (strlen($n) > 11) { $fit = ''; foreach (explode(' ', $n) as $w) { if (strlen(trim("$fit $w")) > 11) { break; } $fit = trim("$fit $w"); } $n = strlen($fit) >= 3 ? $fit : substr($n, 0, 11); }
+    return strlen($n) >= 3 && preg_match('/[A-Za-z]/', $n) === 1 ? trim($n) : 'Institution';
+}
+/** Whether a name can stand as the sender of an SMS: 3 to 11 letters, numbers and simple signs, with at least one letter. */
+function sms_name_good(string $v): bool { return preg_match('/^(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9 .&_-]{1,9}[A-Za-z0-9.]$/', $v) === 1; }
+/** The connection ready to send for one institution, or null while SMS is off. */
+function sms_for(int $t): ?array
+{
+    static $g = false, $names = []; if ($g === false) { $g = sms_gateway(); } if ($g === null || !$g['on']) { return null; }
+    if (!isset($names[$t])) { $x = one('SELECT t.name, s.sms_sender FROM tenants t JOIN tenant_settings s ON s.tenant_id = t.id WHERE t.id = ?', [$t]); $names[$t] = sms_name((string) ($x['name'] ?? ''), $x['sms_sender'] ?? null); }
+    return ['set' => ['sender' => $names[$t]] + $g['set']] + $g;
+}
+// KUDIX:BLOCK SMS END
+
+[$i, $body, $v] = hook_open(['sms'], true, static function (string $key): ?array { $g = sms_gateway(); return $g !== null && !$g['unreadable'] && $g['notice'] !== '' && hash_equals($g['notice'], $key) ? $g + ['category' => 'sms'] : null; }); if (($i['tenant_id'] ?? null) !== null) { hook_end(404, 'not found'); } $number = (string) pick($v, ($i['set']['report_id'] ?? '') ?: 'message_id'); $said = (string) pick($v, ($i['set']['report_status'] ?? '') ?: 'status');
 $to = word_in($said, $i['set']['delivered_words'] ?? '') ? 'delivered' : (word_in($said, $i['set']['undelivered_words'] ?? '') ? 'failed' : null); if ($number === '' || $to === null) { hook_end(200, 'ok'); }
-$n = q("UPDATE message_logs SET status = ?, provider_response = ? WHERE tenant_id = ? AND integration_id = ? AND provider_message_id = ? AND status = 'sent'", [$to, 'Delivery report: ' . mb_substr($said, 0, 100), $i['tenant_id'], $i['id'], $number])->rowCount(); hook_end(200, $n > 0 ? 'ok' : 'ignored');
+$n = q("UPDATE message_logs SET status = ?, provider_response = ? WHERE channel = 'sms' AND provider_message_id = ? AND status = 'sent' AND sent_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 30 DAY)", [$to, 'Delivery report: ' . mb_substr($said, 0, 100), $number])->rowCount(); hook_end(200, $n > 0 ? 'ok' : 'ignored');

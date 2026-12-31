@@ -34,25 +34,31 @@ function officer_facts(int $t, int $customer): string
 function working_branches(int $t, string $scope): array { [$w, $p] = branch_filter($scope === 'own' ? 'branch' : $scope, 'id'); return array_column(q("SELECT id, name FROM branches WHERE tenant_id = ? AND status = 'active' AND $w ORDER BY is_head_office DESC, name", [$t, ...$p])->fetchAll(), 'name', 'id'); }
 function staff_in(int $t, int $branch): array { return array_column(q("SELECT u.id, u.full_name FROM users u JOIN user_branches b ON b.tenant_id = u.tenant_id AND b.user_id = u.id AND b.branch_id = ? WHERE u.tenant_id = ? AND u.status = 'active' ORDER BY u.full_name", [$branch, $t])->fetchAll(), 'full_name', 'id'); }
 
-/** Staff who take loan applications, do not approve them, and may work in this branch: the cashiers. */
+/** Staff who take loan applications, do not approve them, and may work in this branch: the officers. */
 function officers(int $t, ?int $branch = null): array
 {
     return array_column(q("SELECT DISTINCT u.id, u.full_name FROM users u JOIN user_roles ur ON ur.tenant_id = u.tenant_id AND ur.user_id = u.id AND (ur.valid_from IS NULL OR ur.valid_from <= UTC_DATE()) AND (ur.valid_to IS NULL OR ur.valid_to >= UTC_DATE()) JOIN roles r ON r.tenant_id = ur.tenant_id AND r.id = ur.role_id AND r.is_active = 1 JOIN role_permissions x ON x.tenant_id = r.tenant_id AND x.role_id = r.id JOIN permissions p ON p.id = x.permission_id AND p.code = 'loan_applications.create'
         WHERE u.tenant_id = ? AND u.status IN ('active','invited','locked') AND NOT EXISTS (SELECT 1 FROM user_roles z JOIN roles o ON o.tenant_id = z.tenant_id AND o.id = z.role_id AND o.is_active = 1 JOIN role_permissions y ON y.tenant_id = z.tenant_id AND y.role_id = z.role_id JOIN permissions v ON v.id = y.permission_id AND v.code = 'loan_applications.approve' WHERE z.tenant_id = u.tenant_id AND z.user_id = u.id) AND (? IS NULL OR ur.data_scope = 'tenant' OR EXISTS (SELECT 1 FROM user_branches b WHERE b.tenant_id = u.tenant_id AND b.user_id = u.id AND b.branch_id = ?)) ORDER BY u.full_name", [$t, $branch, $branch])->fetchAll(), 'full_name', 'id');
 }
-/** Areas in use, with their branch and cashier. */
+/** Areas in use, with their branch and officer. */
 function areas(int $t): array { return array_column(q("SELECT a.*, b.name AS branch, u.full_name AS cashier FROM areas a JOIN branches b ON b.tenant_id = a.tenant_id AND b.id = a.branch_id AND b.status = 'active' LEFT JOIN users u ON u.tenant_id = a.tenant_id AND u.id = a.cashier_user_id AND u.status IN ('active','invited','locked') WHERE a.tenant_id = ? AND a.is_active = 1 ORDER BY a.name", [$t])->fetchAll(), null, 'id'); }
-/** The area list and the cashier list. Choosing an area chooses its cashier and branch. */
+/** Every officer with the areas where they work, for a list to choose from. */
+function officer_names(array $officers): array
+{
+    $at = []; foreach (q('SELECT name, cashier_user_id, agent_user_id FROM areas WHERE tenant_id = ? AND is_active = 1 ORDER BY name', [(int) $GLOBALS['kudixAccount']['tenant_id']]) as $a) { foreach (array_unique(array_filter([(int) $a['cashier_user_id'], (int) $a['agent_user_id']])) as $u) { $at[$u][] = $a['name']; } }
+    foreach ($officers as $id => &$n) { $n .= ' (' . (isset($at[$id]) ? implode(', ', $at[$id]) : 'no area yet') . ')'; } unset($n); return $officers;
+}
+/** The area list and the officer list. Choosing an area chooses its officer and branch, and choosing an officer first chooses their area. */
 function area_inputs(array $areas, array $officers, array $v, bool $must = true): string
 {
     $map = array_map(static fn($a) => [$a['cashier'] !== null ? (int) $a['cashier_user_id'] : 0, (int) $a['branch_id']], $areas); $names = array_map(static fn($a) => $a['name'] . ', ' . $a['branch'], $areas);
-    return '<div class="k-grid" data-areas="' . e((string) json_encode($map === [] ? new stdClass() : $map)) . '">' . choice('area_id', 'Area', ['' => 'Choose the area'] + $names, $v['area_id'] ?? '', ['required' => $must], 'The cashier of the area is chosen for you') . choice('officer', 'Cashier (credit officer)', ['' => 'Cashier of the area'] + $officers, $v['officer'] ?? '') . '</div>';
+    return '<div class="k-grid" data-areas="' . e((string) json_encode($map === [] ? new stdClass() : $map)) . '">' . choice('area_id', 'Area', ['' => 'Choose the area'] + $names, $v['area_id'] ?? '', ['required' => $must], 'The officer of the area is chosen for you') . choice('officer', 'Officer', ['' => 'Officer of the area'] + officer_names($officers), $v['officer'] ?? '', [], 'Every officer, with the areas where they work') . '</div>';
 }
-/** Reads the area and cashier. The cashier of the area is used when none is chosen. Returns [area or null, cashier ID or null, branch ID or null]. */
+/** Reads the area and officer. The officer of the area is used when none is chosen. Returns [area or null, officer ID or null, branch ID or null]. */
 function area_values(int $t, array $areas): array
 {
     $area = (int) input('area_id', 20); $o = (int) input('officer', 20); need($area === 0 || isset($areas[$area]), 'Choose an area from the list.'); $a = $areas[$area] ?? null; if ($o === 0 && $a !== null && $a['cashier'] !== null) { $o = (int) $a['cashier_user_id']; }
-    need($o === 0 || isset(officers($t)[$o]), 'Choose a cashier who is active.'); return [$a, $o ?: null, $a === null ? null : (int) $a['branch_id']];
+    need($o === 0 || isset(officers($t)[$o]), 'Choose an officer who is active.'); return [$a, $o ?: null, $a === null ? null : (int) $a['branch_id']];
 }
 const GUARANTOR_FIELDS = ['full_name' => ['Full name', 150], 'phone' => ['Phone', 25], 'alt_phone' => ['Second phone (optional)', 25], 'relationship' => ['Relationship to the customer', 60], 'id_type' => ['ID type', 40], 'id_number' => ['ID number', 60], 'occupation' => ['Occupation', 100], 'workplace' => ['Place of work (optional)', 150], 'address' => ['House or area where they live', 255]];
 /** Form for a guarantor. $v holds values by column name. */

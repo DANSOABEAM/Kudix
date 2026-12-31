@@ -166,7 +166,7 @@ try {
     $sa->post('/super_admin/admins.php', ['action' => 'suspend', 'admin_id' => $who('bill@example.invalid'), 'reason' => 'Left KUDIX']); check('Suspending a team member ends their session', $bill->get('/super_admin/dashboard.php')->place === 'login.php');
 
     // ------------------------------------------------------------ Reports, export, maintenance, integrity
-    $sum = $db->query("SELECT SUM(CASE WHEN reversal_of_id IS NULL THEN amount ELSE -amount END) FROM subscription_payments")->fetchColumn(); $sa->post('/super_admin/reports.php?year=' . gmdate('Y'), []); $got = '0'; foreach (explode("\n", $sa->body) as $l) { $r = str_getcsv($l, ',', '"', ''); if (preg_match('/^\d{4}-\d\d$/', (string) $r[0])) { $got = bcadd($got, $r[3], 4); } }
+    $sum = $db->query("SELECT SUM(CASE WHEN reversal_of_id IS NULL THEN amount ELSE -amount END) FROM subscription_payments")->fetchColumn(); $sa->post('/super_admin/reports.php?year=' . gmdate('Y'), []); $got = '0'; foreach (explode("\n", $sa->sheet()) as $l) { $r = explode(' | ', $l); if (preg_match('/^\d{4}-\d\d$/', (string) $r[0])) { $got = bcadd($got, $r[3], 4); } }
     check('Revenue report equals the payment records', bccomp($got, $sum, 4) === 0 && bccomp($got, '0', 4) > 0, "$got vs $sum");
     $sa->post('/super_admin/billing.php?status=paid', []); check('Invoice export follows its filter', $sa->has('KDX-INV-') && !$sa->has(',void'));
     check('Every invoice agrees with its payments', value("SELECT COUNT(*) FROM subscription_invoices i WHERE paid_amount <> (SELECT COALESCE(SUM(CASE WHEN reversal_of_id IS NULL THEN amount ELSE -amount END),0) FROM subscription_payments p WHERE p.invoice_id = i.id)") == 0);

@@ -113,7 +113,7 @@ System roles are templates copied to each tenant, which can edit them or add its
 | Operations Manager | Approvals and oversight | Institution |
 | Branch Manager | Branch approvals and performance | Branch |
 | Accountant | Chart of accounts, journals, periods, statements | Institution |
-| Cashier | Vault and till funding | Branch |
+| Officer | Vault and till funding | Branch |
 | Teller | Deposits and withdrawals within limits | Own till |
 | Loan Officer | Applications, assessment, follow-up | Assigned customers |
 | Credit Manager | Loan approval and restructuring | Institution |
@@ -141,7 +141,7 @@ Small institutions may have too few staff for full separation; the limited self-
 4. **Cash withdrawal.** As above, with balance, limit and signing-rule checks. Amounts over the limit wait for approval and are revalidated when approved.
 5. **Susu day.** Collector opens the route sheet, records collections and issues receipts, then remits cash to a teller. Any difference is recorded as a shortage or overage.
 6. **Loan.** Application, assessment, approval stages, acceptance, disbursement, schedule, repayments, then closure or recovery.
-7. **End of day.** Tills are closed, accruals and arrears are updated, sub-ledgers are checked against the general ledger, and the business date advances.
+7. **End of day.** The cash of every till is confirmed and the tills are closed (with the three roles, empty tills close by themselves here), accruals and arrears are updated, sub-ledgers are checked against the general ledger, and the business date advances.
 8. **Correct a mistake.** Staff request a reversal with a reason. An approver confirms it, a linked counter-entry is posted, and the original remains.
 
 ## 8. Module map
@@ -165,7 +165,7 @@ Small institutions may have too few staff for full separation; the limited self-
 ## 9. Interface direction
 
 - The top bar has a white row with the logo and the account menu, and a deep purple row with the menu, with a dropdown for each area. On phones it becomes a drawer. This replaced the side menu on 2026-12-26, at the owner's request.
-- White and light-grey work surfaces, and violet for primary actions only.
+- White and light-grey work surfaces, and mint green for primary actions only.
 - Green, amber and red are reserved for status, always with a text label.
 - Amounts are right-aligned with equal-width digits; financial confirmations restate customer, account and amount.
 - Bootstrap, Font Awesome, Chart.js and fonts are served from `assets/`, so the system works without external networks.
@@ -174,7 +174,7 @@ Small institutions may have too few staff for full separation; the limited self-
 - The institution's own logo and the KUDIX logo stand side by side on the dashboard, in the footer, and on every receipt, certificate, agreement, statement and report, printed or as Excel file. This was decided by the owner on 2026-12-27; before, receipts showed only the institution's logo. CSV files cannot hold pictures.
 - Pages are plain and compact: flat buttons, underlined tabs, and a status as a coloured dot with its word. The top bar stays in view while the page scrolls.
 - Figure cards have a coloured left edge, an icon and a short note, and come from one function, `figure_cards()`. Panels are white with a very light shadow. Dashboards show a chart beside a side panel, then paired panels.
-- Charts use Chart.js 4.6.4 (`assets/vendor/chartjs`, MIT licence) through `assets/js/charts.js`. Every chart draws live records only, has the same figures as a table, and uses colours checked for colour-blind readers: violet, orange and a dark line.
+- Charts use Chart.js 4.6.4 (`assets/vendor/chartjs`, MIT licence) through `assets/js/charts.js`. Every chart draws live records only, has the same figures as a table, and uses colours checked for colour-blind readers: mint green, dark green, orange and a dark line.
 - Dropdown menus have a see-through background, a thin border and no shadow. The background is solid when the visitor's device asks for less transparency. Page changes fade through the browser's own page transition; browsers without it simply change page. A plain line under the top bar shows only while something is loading.
 - A customer is always shown with a round picture, from `who()` or `customer_face()`: the photo, or initials when there is none or the person may not see it. Lists use a 96-pixel copy that the browser may keep for 10 minutes; the full photo is never kept.
 - The top bar search (`search.php`) applies the permission, branch and own-record limits of each kind of record. Tables of four or more rows with `data-find` get a search box in the page.

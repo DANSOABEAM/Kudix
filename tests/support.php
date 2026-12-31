@@ -27,6 +27,15 @@ final class Browser
     /** Sends a form that contains a file. */
     public function multipart(string $path, array $data): self { return $this->send($path, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $data, CURLOPT_HTTPHEADER => []]); }
     public function post(string $path, array $data, array $headers = []): self { $this->get($path); preg_match('/name="csrf" value="([a-f0-9]+)"/', $this->body, $m); return $this->raw($path, $data + ['csrf' => $m[1] ?? ''], $headers); }
+    public function keep(string $name, string $value): self { curl_setopt($this->ch, CURLOPT_COOKIELIST, "Set-Cookie: $name=" . rawurlencode($value) . '; domain=127.0.0.1; path=/'); return $this; }
     public function cookie(): string { foreach (curl_getinfo($this->ch, CURLINFO_COOKIELIST) as $l) { return substr(strrchr($l, "\t"), 1); } return ''; }
-    public function has(string $s): bool { return str_contains($this->body, $s); }
+    public function has(string $s): bool { return str_contains($this->isExcel() ? $this->sheet() : $this->body, $s); }
+    /** Whether the answer is an Excel workbook that is offered as a download. */
+    public function isExcel(): bool { return $this->status === 200 && str_contains($this->head, 'spreadsheetml.sheet') && str_contains(strtolower($this->head), 'attachment') && str_starts_with($this->body, "PK\x03\x04"); }
+    /** The text of the workbook: one line for each row, with a bar between the cells. */
+    public function sheet(bool $raw = false): string
+    {
+        $out = ''; $xml = $raw; for ($at = 0; substr($this->body, $at, 4) === "PK\x03\x04"; $at += 30 + $h['n'] + $h['x'] + $h['packed']) { $h = unpack('vmethod/vt/vd/Vcrc/Vpacked/Vsize/vn/vx', $this->body, $at + 8); $raw = substr($this->body, $at + 30 + $h['n'] + $h['x'], $h['packed']); if (str_contains(substr($this->body, $at + 30, $h['n']), 'worksheets/')) { $out .= $h['method'] === 8 ? (string) gzinflate($raw) : $raw; } }
+        return $xml ? $out : html_entity_decode(strip_tags(str_replace(['</row>', '</c><c', '/><c'], ["\n", '</c> | <c', '/> | <c'], $out)), ENT_QUOTES | ENT_XML1);
+    }
 }

@@ -1,8 +1,8 @@
 # KUDIX Progress Ledger
 
 - **Current phase:** 11 to 14 are finished and wait for the owner's approval. Phase 15 has not been started.
-- **Schema version:** 1.3.5 (changed on 2026-12-28 for cash only, agents of areas and KYC; see `03_DATABASE_PLAN.md`). The practice copy on this computer is 1.3.5 too
-- **Last updated:** 2026-12-28
+- **Schema version:** 1.7.1 (changed on 2026-12-31; see `03_DATABASE_PLAN.md`). The practice copy on this computer is 1.7.1 too
+- **Last updated:** 2026-12-31
 
 ## Phases
 
@@ -797,7 +797,7 @@ Four wishes of the owner:
 
 - **GF is now called guaranteed fund** on every page, receipt, report, message and in the assistant, which still understands "GF". Codes inside the program stay (`GF`, `2115`, `is_guarantee_fund`). Schema 1.3.8 renames the standard product, ledger account and role description. Text saved in old entries and the audit log stays as it was written. Earlier sections of this file keep the old name.
 - **The figures of loan and guaranteed fund on the customer's profile are smaller** (`.k-worth` in `assets/css/kudix.css`).
-- **At most two loans at the same time**, whatever is in the guaranteed fund (`tools/blocks/LOANLIMIT.php`, `LOANS_AT_ONCE`). A loan counts while it waits for payout, runs, is late, or is written off and still owed; an application counts once it is sent for approval; a draft does not. The server checks it when an application is saved, sent and approved, and before the payout. A product may be stricter (no other loan) but not looser. Refinancing takes the place of the old loan only once that is paid off, so a customer with two loans cannot refinance either.
+- **At most two loans at the same time** (since replaced: one loan at a time), whatever is in the guaranteed fund (`tools/blocks/LOANLIMIT.php`, `LOANS_AT_ONCE`). A loan counts while it waits for payout, runs, is late, or is written off and still owed; an application counts once it is sent for approval; a draft does not. The server checks it when an application is saved, sent and approved, and before the payout. A product may be stricter (no other loan) but not looser. Refinancing takes the place of the old loan only once that is paid off, so a customer with two loans cannot refinance either.
 - **Deposit keeps the last two account numbers ready.** The numbers come from the server (this session, else the last entry of this cashier), nothing is kept in the browser. A press marks the last three digits; the customer opens only after they are typed. A full number that nobody has stays in the box to be corrected.
 
 ## Group loans, the fee before the loan, transfer of a wrong entry (2026-12-29)
@@ -822,13 +822,95 @@ Asked for by the owner. No change in the database.
 - Call over shows the account number in a column of its own, **Acc number**.
 - Notices written before the change of name show "guaranteed fund" too; the stored text is not changed.
 
+## One loan at a time, Excel, SMS from the Super Admin, dark mode (2026-12-29)
+
+Asked for by the owner. Schema 1.5.0 (`tools/upgrade_database.php`, nothing is deleted).
+
+- **One loan at a time** for customers and groups (`tools/blocks/LOANLIMIT.php`, `LOANS_AT_ONCE = 1`). It replaces the limit of two. Refinancing is gone, because it is a second loan. Whoever had two loans keeps them until they are repaid.
+- **Lists of the day** on the dashboards, on Deposit and in the call over follow the business date, so they start empty after every day close. Deposit shows **Acc number** in place of the receipt; a press on the number opens the slip. The call over has no receipt column.
+- **Excel**: the `EXCEL` block turns the tables of a page into a workbook, with the filters and the reach of the person. `excel_page()` names the rights to download and to view; a file never reaches further than the right to download. The older lists that gave CSV now give Excel through `send_excel()` (CSV above 20,000 rows). Downloads are in `export_logs` and the audit log. The accountant role may now download customers, accounts, transactions, applications and loans.
+- **SMS**: one connection for the platform, entered by the Super Admin (`super_admin/sms_settings.php`, stored encrypted in `platform_settings`). The sender is the name of the institution (`sms_name()`, or `tenant_settings.sms_sender` written by the Super Admin). Institutions keep only the choice of messages. Connections for SMS or email that an institution entered itself are no longer used.
+- **Password by email**: staff ask with username or email address; the General Manager can send the link. The link is shown on the page only while no mail server is set up. Everyone can record their own address under **My security**, with their password.
+- **Top bar**: icons, the same **New** button for every role, and a More menu that holds its entries.
+- **Dark mode**: cookie `kudix_theme`, rules inside `@media screen`, so paper stays light. Sign-in pages keep their own look.
+- **Assistant**: steps for each task, longer explanations and new topics on lending, bookkeeping and daily work. Its window is clear glass.
+
+Tests: `tests/office_test.php` (new); `tests/sms_test.php` rewritten; the `Browser` of `tests/support.php` reads Excel files.
+
+## Tables in two colours, calendar, transfers by week (2026-12-29)
+
+Asked for by the owner. No change to the database.
+
+- **Entries as ruled tables** (`.k-stripes` in `kudix.css`): light KUDIX violet first, then white, on the dashboards, Deposit, the call over, the table of cashiers (call over and day close) and the transfers. The colours follow the rows that a search leaves visible.
+- **Acc number is a link** (`acc_link()` in the `LAYOUT` block) to the account under Reconcile, for people who may see customers and loans. On Deposit it still opens the slip.
+- **Icons**: with the mouse on an item its icon turns white and the icon's own colour becomes the background.
+- **Assistant**: the head of its window has the solid KUDIX colour; the rest stays clear.
+- **Words**: "Loan balance" is "Loan repayment" on the pages.
+- **Day close**: a calendar with weekends in red. Changed on 2026-12-30, see the section on the Excel button, hover menus and calendar.
+- **Transfers of wrong entries**: the page shows the week of the business date (Monday to Sunday). Reconcile shows every transfer from or to a customer when it was made, or the wrong entry was first made, between the chosen dates. The name of a customer whom the person may not see is left out.
+
+Tests: `groups_test.php`, `day_close_test.php`, `office_test.php`.
+
+## Excel button, menus on hover, pop-up calendar (2026-12-30)
+
+Asked for by the owner after using the practice copy.
+
+- **Excel button**: no longer beside the page title. It is always the last item in the heading line above the list, with one design on every page: green tile, Excel icon, arrow. Pages that had their own list button use the same design.
+- **Menus**: the menus of the top bar, New and the account menu open when the mouse is on them and close when it leaves. Keyboard and touch open them by pressing, as before. The keyboard stays in the box a person is typing in.
+- **Day close**: no date is chosen by itself. The calendar opens over the page when the mouse is on the date box, or by pressing it, and closes after a choice. Weekends are red; a weekend can be chosen and is then named in red and in the question before closing. Without a date the day is not closed.
+- No change to the database.
+
+## Treasury and cash management (2026-12-30)
+
+The owner sent `KUDIX_Treasury_Claude_Agent_Prompt.pdf`. The audit found deposits, withdrawals, loan payouts, tills, sessions and closing counts working. Missing or unsafe were: approval of cash between vault and till, a separate step for sending and receiving, bank slips and the right bank account, vault to vault, reversals, counts of vaults, investigation of differences, one page that shows it all, and reports.
+
+- **Treasury** (menu Cash; General Manager and accountant): what the bank, the vaults and the tills hold, what waits for whom, all transfers with filters, and open differences.
+- **Cash transfers**: ask, approve, send, receive, or cancel, reject and reverse, for every way between bank account, vault, till and branch. Nobody approves their own; nobody receives what they sent. The books change once, at the end.
+- **Bank**: a movement needs the number, date and picture of the slip, and a second person who compares it. It is booked on the ledger account of that very bank account. Full account numbers show only on the page where the General Manager changes the account.
+- **Vaults**: several for each branch, with officer, deputy, limit and status.
+- **Counts** of vaults and open tills by note and coin; **cash differences** that are explained, looked into, proposed and decided. The decision makes the entry. KUDIX never touches a salary.
+- **Rules**: up to three approvals by kind, branch and amount; a stop for a till with a large open difference; a daily count of vaults. All off until the institution switches them on.
+- Eight new reports: branch cash, transfers, bank accounts, vaults, tills, loans paid out from tills, counts, shortages and overages.
+- Schema 1.6.0. New suite `tests/treasury_test.php`. The full report with the status of every requirement is in `TREASURY_REPORT.md`.
+- Corrected on the way: cash drawn or paid in at the bank was booked on approval, to one general bank account; opening cash is now the only thing that enters a vault without a transfer.
+- Tills open on the current business date, also when it is ahead of the calendar; the page names it, and Day close warns before closing a day that has not come yet (changed 2026-12-30, after the owner could not open tills).
+- Decided by us, to be confirmed by the owner: "Confirm cash" at the end of the day stays one step, because a second person counts; the officers of a vault are named for information.
+
+## Officers, disbursement record, Vault instead of Treasury, mint (2026-12-30)
+
+Asked for by the owner in one message.
+
+- **Treasury removed.** Compared with the rest of the menu, only the vaults and the cash movements were needed. They are now one simple page, **Vault**, under **Accounts** for the General Manager and the accountant. Asking, approving, sending and receiving, counts, cash differences and reports work as before.
+- **Cashier is now Officer** on every page, report, message and in the assistant. The internal role code and column names stay `cashier`. The menu **Cash** stays.
+- **Areas**: a new area can get a new officer at once; the page for the account opens with the area ticked. The account is made by the General Manager.
+- **Any officer can be chosen** for a customer and for a loan. The lists show every officer with their areas.
+- **Disbursement** under **Loans** (`tenant/disbursements.php`, General Manager and accountant): approved loans to pay out, and the record of every payout, compared line by line with the accounting, with totals by till, vault and bank account, print and Excel. A payout asks who received the money and which ID was shown. It can come from the till, a vault or a named bank account.
+- The General Manager may pay out a loan that the accountant approved. Who approved or applied still cannot pay out the same loan.
+- **Pay off from guaranteed fund** under **Loans**: finishes a loan so that a new one can be made. Also for the General Manager and the accountant. No cash, no approval, a notice to those who approve loans (since replaced: the General Manager must approve).
+- **Late customers of an officer**: repayment start and end, loan repayment (principal and interest in one figure, red) and guaranteed fund (green), instead of follow-up, last payment and still to pay. Follow-ups stay on the loan.
+- The picture of the receipt was already optional when an expense is entered. The slip of a bank movement is still required.
+- **Mint green** instead of violet: logo, icons, bars, buttons, tables, charts, dark mode, printed pages, Excel files and the pictures on the front page.
+- Schema 1.7.0. New suite `tests/disburse_test.php`.
+
+## Deposits by managers, guaranteed fund withdrawal, tills close with the day (2026-12-31)
+Asked for by the owner after using the practice copy.
+- **Fees** count in **Received today** and stand among **My latest entries today** on the officer's dashboard.
+- **Guaranteed fund withdrawal** is easy to find, and only for a customer without a loan to pay (checked at request, approval and payment). The General Manager approves; an officer pays from the till, the accountant from the vault.
+- **A loan paid from the guaranteed fund** always needs the General Manager. It is one line in the reconciliation of the customer.
+- **The General Manager and the accountant take deposits**, each with a till that opens with the first entry. The other person confirms the cash.
+- **Reversal in the call over** works until the day is closed, whatever the state of till and vault. After the day close the call over is empty.
+- **Officers do not close tills.** Empty tills close with the day; the others are counted by the General Manager or the accountant.
+- **PAR** of all officers is open to every officer.
+- The live light is red and faster; the business date stands beside it. Loan repayments are red wherever a customer's are shown. **Paid into** is plain text.
+- The sign-in page of a browser that is already signed in offers both: go on as that person, or sign in with another account.
+- Schema 1.7.1. New suite `tests/desk_test.php`; `tests/treasury_test.php` no longer depends on the calendar.
+
 ## Known issues and limits
 
 - Cashiers can reverse their own entries of the day without approval, as the owner asked. Someone could take cash, print a receipt and then reverse the entry. The notice, the message to the customer, the audit log and the crossed-out line on the report are what reveals it, so the General Manager should look at reversed entries every day.
 
 - GF: the percentage in the practice copy (10%) is an example, not a policy. The owner has to set it (Q18).
 - Report lists, message settings and account lists still name susu, fixed deposits, agents and collectors, though the practice copy has no such records.
-- The video course shows the menus and roles from before version 1.3.0.
 
 - Plan limits block a move to a smaller plan. Branch, staff and customer limits are enforced.
 - Subscription payments are entered by hand; there is no online collection.
@@ -846,7 +928,8 @@ Asked for by the owner. No change in the database.
 - Backup copies to another building are not made by KUDIX. Up to one day of work can be lost unless backups are made more often.
 - Excel import covers customers, accounting entries and bank statements. Opening savings and loan balances are not imported; the owner has to decide how they enter the books.
 - Old `.xls` files and files with a password must be saved again as `.xlsx`. Files were tested with 12 workbooks supplied with Microsoft Office; saving a filled-in template from Excel itself could not be tested, because Excel on this computer is not activated.
-- Without a mail server, development writes messages to a private folder and production cannot send password links.
+- Without a mail server, development writes messages to a private folder and production cannot send password links. The General Manager then sees the link and passes it on.
+- SMS under the name of an institution has not been tried with a real provider. A name that the provider has not approved may be refused or replaced.
 - Two-factor setup uses a typed key; there is no QR code.
 - The business date moves only when someone closes the day; it is not automatic.
 - Suspending a branch stops new customers, accounts and till openings there. A till already open can finish its day.
@@ -859,7 +942,8 @@ Asked for by the owner. No change in the database.
 - The AI does not see records, so it cannot answer a question that mixes both, such as "write a reminder with the exact amount Ama owes". The figure and the letter are two questions.
 - Agents: services are switched on for all agents together, not one by one. Withdrawals need approval until customers have a PIN or code. There is no work without internet.
 - Loans: a write-off cannot be reversed. The loan agreement prints the figures; its legal wording must come from the institution.
-- Approvals other than loan applications have one level.
+- Approvals other than loan applications and cash transfers have one level.
+- Treasury: KUDIX does not speak to a bank. A bank movement is confirmed by a person who compares the slip, and later by the bank statement. The officers of a vault are named for information; who may act follows the role.
 - Accounting: by default only accountants approve entries, so an institution needs two of them or a changed role.
 - Accounting: bank statements are imported as Excel or CSV, not PDF. Provisions use the days late on the current business date and cannot be prepared for a past date.
 - Accounting: a closed month cannot be opened again. Automatic entries are corrected through their own transaction. One currency only; no cost centres, no asset register.

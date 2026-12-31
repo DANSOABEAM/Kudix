@@ -3,7 +3,7 @@
 // general questions on, is a question passed to the AI model (see the block AI). It only reads and explains; it never records or changes anything.
 //
 // A topic is ['ask' => question shown as a suggestion, 'words' => other words people use, 'kind' => count|how|why|who, 'answer' => text, answer array or function].
-// 'does' names further words that ask for the same work, and 'plus' a small preference when two topics fit alike.
+// 'does' names further words that ask for the same work, and 'plus' a small preference when two topics fit alike.  'like' is a pattern of whole questions that mean this topic.
 // 'say' is what the AI is told when the answer itself is worked out for the person.
 // 'when' marks a figure that can be given for any period: its function gets the first day, the last day and the period in words.
 // An answer array holds 'text', 'rows' ([label, value]), 'list' (lines), 'links' ([label, page]), 'more' (further questions, or [label, question]),
@@ -35,7 +35,7 @@ function chat_same(string $a, string $b): bool { return $a === $b || (strlen($a)
 function chat_rank(string $question, array $topics): array
 {
     $ask = chat_words($question); if ($ask === []) { return []; } $q = mb_strtolower($question); $sets = []; $seen = [];
-    $kind = match (true) { preg_match('~\bwho (can|may|should|do|does|must|has|approves?)\b~u', $q) === 1 => 'who', preg_match('~\bwho (is|are|owes?)\b|\bwhich\b|\b(customers|people) who\b~u', $q) === 1 => 'count', preg_match('~\bwhy\b|\bmean(s|ing)?\b|\bexplain\b|\bwhat (is|are|does) (a |an |the )?\w+\??$~u', $q) === 1 => 'why', preg_match('~\bhow (many|much)\b|\btoday\b|\btotals?\b|\blist\b|\bmy\b.*\b(balance|till)\b|\bany\b|\bare there\b|\bis (my|the)\b~u', $q) === 1 => 'count', preg_match('~\bhow\b|\bwhere\b|\bcan i\b|\bsteps?\b|\bwant to\b|\bneed to\b~u', $q) === 1 => 'how', default => '' };
+    $kind = match (true) { preg_match('~\bwho (can|may|should|do|does|must|has|approves?)\b~u', $q) === 1 => 'who', preg_match('~\bwho (is|are|owes?)\b|\bwhich\b|\b(customers|people) who\b~u', $q) === 1 => 'count', preg_match('~\bwhy\b|\bmean(s|ing)?\b|\bexplain\b|\bwhat (is|are|does) (a |an |the )?(guaranteed |cash |balance |income |trial )?\w+\??$~u', $q) === 1 => 'why', preg_match('~\bhow (many|much)\b|\btoday\b|\btotals?\b|\blist\b|\bmy\b.*\b(balance|till)\b|\bany\b|\bare there\b|\bis (my|the)\b~u', $q) === 1 => 'count', preg_match('~\bhow\b|\bwhere\b|\bcan i\b|\bsteps?\b|\bwant to\b|\bneed to\b~u', $q) === 1 => 'how', default => '' };
     foreach ($topics as $n => $t) { $sets[$n] = [chat_words($t['ask']), chat_words(($t['words'] ?? '') . ' ' . implode(' ', $t['does'] ?? []))]; foreach (array_unique([...$sets[$n][0], ...$sets[$n][1]]) as $w) { $seen[$w] = ($seen[$w] ?? 0) + 1; } }
     $weight = static fn(string $w): float => log(1 + count($topics) / ($seen[$w] ?? 1)); $all = array_sum(array_map($weight, $ask)); $rank = [];
     foreach ($topics as $n => $t) {
@@ -43,7 +43,7 @@ function chat_rank(string $question, array $topics): array
         if ($hit <= 0) { continue; } $size = array_sum(array_map($weight, $sets[$n][0])); $score = .7 * $hit / $all + .3 * ($size > 0 ? min(1, $own / $size) : 0);
         // The kind of question decides between topics about the same thing, and so does the first word of a title, which is what someone wants to do.
         $is = $t['kind'] ?? 'how'; $fit = $kind === '' ? ($is === 'how' ? .04 : 0) : ($kind === $is || ($kind === 'who' && $is === 'how') ? .12 : ([$kind, $is] === ['how', 'count'] || [$kind, $is] === ['count', 'how'] ? -.15 : 0));
-        $rank[] = [$score + $fit + ($is === 'how' && $kind !== 'count' && array_intersect([str_starts_with($t['ask'], 'How do I') ? $sets[$n][0][0] ?? '' : '', ...($t['does'] ?? [])], $ask) !== [] ? .14 : 0) + ($t['plus'] ?? 0), $t, $hit / $all];
+        $rank[] = [$score + $fit + ($is === 'how' && $kind !== 'count' && array_intersect([str_starts_with($t['ask'], 'How do I') ? $sets[$n][0][0] ?? '' : '', ...($t['does'] ?? [])], $ask) !== [] ? .14 : 0) + ($t['plus'] ?? 0) + (isset($t['like']) && preg_match($t['like'], $q) === 1 ? .5 : 0), $t, $hit / $all];
     }
     usort($rank, static fn($a, $b) => $b[0] <=> $a[0]); return $rank;
 }

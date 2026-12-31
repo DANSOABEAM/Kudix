@@ -40,6 +40,7 @@
     const b = make('div', 'k-chat-it'); if (m.text) { b.append(make('p', '', m.text)); }
     if (m.cards && m.cards.length) { const d = make('div', 'k-chat-cards'); m.cards.forEach(c => d.append(card(c))); b.append(d); }
     if (m.list && m.list.length) { const u = make('ul'); m.list.forEach(x => u.append(make('li', '', x))); b.append(u); }
+    if (m.steps && m.steps.length) { const o = make('ol'); m.steps.forEach(x => o.append(make('li', '', x))); b.append(o); }
     if (m.rows && m.rows.length) { const d = make('dl'); m.rows.forEach(r => d.append(make('dt', '', r[0]), make('dd', '', r[1]))); b.append(d); }
     if (m.form) { b.append(sheet(m.form)); }
     const wait = (m.todo || []).map(l => [l[0], safe(l[1])]).filter(l => l[1]); if (wait.length) { const d = make('div', 'k-chat-todo'); if (m.first) { d.append(make('strong', '', 'Waiting for you')); } wait.forEach(l => d.append(link('', l[0], l[1]))); b.append(d); }

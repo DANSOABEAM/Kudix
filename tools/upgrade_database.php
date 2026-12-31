@@ -2,8 +2,8 @@
 /**
  * Brings an existing KUDIX database to the newest schema version (command line only).
  *
- *   php tools/upgrade_database.php --check                 shows what would change; changes nothing
- *   php tools/upgrade_database.php --admin-user=root       makes the changes
+ *   php tools/upgrade_database.php --check --admin-user=root   shows what would change; changes nothing
+ *   php tools/upgrade_database.php --admin-user=root           makes the changes
  *
  * Make a backup first. The everyday database user may not change tables, so this asks for a database
  * account that may. That account is used once and never saved. Running it twice does no harm.
@@ -15,7 +15,8 @@ function stop(string $m): never { fwrite(STDERR, "\nSTOPPED: $m\n"); exit(1); }
 $file = rtrim(getenv('KUDIX_PRIVATE') ?: dirname(__DIR__, 3) . '/kudix_private', '/\\') . '/kudix.json';
 $config = is_file($file) ? json_decode((string) file_get_contents($file), true) : null; if (!is_array($config)) { stop('KUDIX is not set up yet. Run tools/setup.php first.'); }
 $c = $config['db']; $user = $c['user']; $password = $c['password'];
-if (!$check) {
+$plain = $check && !isset($opt['admin-user']);
+if (!$plain) {
     $user = $opt['admin-user'] ?? null; if ($user === null) { stop('Give a database account that may change tables, for example --admin-user=root. Use --check to look first.'); }
     if (isset($opt['admin-password']) || in_array('--admin-password=', $argv, true)) { $password = (string) ($opt['admin-password'] ?? ''); } else { echo "Password of $user (visible as you type, Enter for none): "; $password = rtrim((string) fgets(STDIN), "\r\n"); }
 }
@@ -97,7 +98,7 @@ foreach ([
 }
 $steps[] = ['Record schema version 1.2.0', !$has('1.2.0'), "INSERT INTO schema_versions (version, description) VALUES ('1.2.0', 'Emails to institutions and staff birthdays')"];
 
-// Version 1.3.0: guarantee fund (GF), areas with their cashiers, guarantors of customers, and checks of deposits.
+// Version 1.3.0: guarantee fund (GF), areas with their officers, guarantors of customers, and checks of deposits.
 $steps[] = ['Add the areas', !$column('areas', 'id'), <<<'SQL'
 CREATE TABLE `areas` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -114,7 +115,7 @@ CREATE TABLE `areas` (
   CONSTRAINT `fk_areas_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_areas_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_areas_cashier_user_id` FOREIGN KEY (`tenant_id`,`cashier_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Areas where the institution works, each with its cashier'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Areas where the institution works, each with its officer'
 SQL];
 $steps[] = ['Add the loan repayment account number and the area of customers', !$column('customers', 'loan_account_number'), "ALTER TABLE customers ADD COLUMN loan_account_number VARCHAR(40) NULL DEFAULT NULL AFTER customer_number, ADD COLUMN area_id BIGINT UNSIGNED NULL DEFAULT NULL AFTER photo_path, ADD UNIQUE KEY uq_customers_loan_account_number (tenant_id, loan_account_number), ADD CONSTRAINT fk_customers_area_id FOREIGN KEY (tenant_id, area_id) REFERENCES areas (tenant_id, id) ON DELETE RESTRICT ON UPDATE RESTRICT"];
 $steps[] = ['Add the guarantors of customers', !$column('customer_guarantors', 'id'), <<<'SQL'
@@ -187,14 +188,14 @@ END
 SQL];
 $steps[] = ['Add the permissions for areas and deposit reconciliation', $one("SELECT id FROM permissions WHERE code = 'deposit_checks.create'") === false, "INSERT IGNORE INTO permissions (code, module, action, scope, description) VALUES ('areas.view','areas','view','tenant','View: areas'), ('areas.edit','areas','edit','tenant','Edit: areas'), ('deposit_checks.view','deposit_checks','view','tenant','View: deposit reconciliation'), ('deposit_checks.create','deposit_checks','create','tenant','Create: deposit reconciliation')"];
 foreach (['general_manager' => ['areas.view', 'areas.edit', 'deposit_checks.view', 'deposit_checks.create'], 'accountant' => ['deposit_checks.view', 'deposit_checks.create'], 'cashier' => ['deposit_checks.view', 'deposit_checks.create']] as $role => $codes) { $in = "'" . implode("','", $codes) . "'"; $steps[] = ["Roles that exist: $role may use " . implode(', ', $codes), !$has('1.3.0'), "INSERT IGNORE INTO role_permissions (tenant_id, role_id, permission_id) SELECT r.tenant_id, r.id, p.id FROM roles r JOIN permissions p ON p.code IN ($in) WHERE r.code = '$role'"]; }
-// Institutions registered from now on start with three roles: General Manager, Accountant and Cashier. Roles that already exist are not removed.
+// Institutions registered from now on start with three roles: General Manager, Accountant and Officer. Roles that already exist are not removed.
 $steps[] = ['New institutions: take away the old starting roles', !$has('1.3.0'), 'DELETE FROM role_template_permissions'];
 $steps[] = ['New institutions: clear the list of starting roles', !$has('1.3.0'), 'DELETE FROM role_templates'];
 $steps[] = ['New institutions: three starting roles, part 1', !$has('1.3.0'), <<<'SQL'
 INSERT INTO `role_templates` (`code`,`name`,`description`,`default_scope`) VALUES
 ('general_manager','General Manager','Approves loans, customers and accounting requests; manages areas, staff and settings','tenant'),
 ('accountant','Accountant','Accounts, journals, periods, statements, cash funding and deposit reconciliation','tenant'),
-('cashier','Cashier','Customers, loan applications, GF deposits, loan repayments, own PAR and deposit reconciliation','tenant')
+('cashier','Officer','Customers, loan applications, GF deposits, loan repayments, own PAR and deposit reconciliation','tenant')
 SQL];
 $steps[] = ['New institutions: three starting roles, part 2', !$has('1.3.0'), <<<'SQL'
 INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
@@ -222,7 +223,7 @@ $steps[] = ['Give each customer a GF account', !$has('1.3.0'), "INSERT INTO savi
 $steps[] = ['Continue the account numbers after the last customer', !$has('1.3.0'), "INSERT INTO number_sequences (tenant_id, sequence_key, prefix, pad_length, next_value) SELECT tenant_id, 'customer_account', '', 0, COUNT(*) + 1 FROM customers GROUP BY tenant_id ON DUPLICATE KEY UPDATE next_value = GREATEST(next_value, VALUES(next_value))"];
 $steps[] = ['Record schema version 1.3.0', !$has('1.3.0'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.0', 'Guarantee fund, areas, guarantors and deposit reconciliation')"];
 // Version 1.3.1: the call over report.
-$steps[] = ['Add the table for what each cashier sent to the bank', !$column('cashier_bankings', 'id'), <<<'SQL'
+$steps[] = ['Add the table for what each officer sent to the bank', !$column('cashier_bankings', 'id'), <<<'SQL'
 CREATE TABLE `cashier_bankings` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `tenant_id` BIGINT UNSIGNED NOT NULL,
@@ -243,7 +244,7 @@ CREATE TABLE `cashier_bankings` (
   CONSTRAINT `fk_cashier_bankings_user_id` FOREIGN KEY (`tenant_id`,`user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_cashier_bankings_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `ck_cashier_bankings_amount` CHECK (amount >= 0)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='What each cashier sent to the bank for a day, for the call over report. A check only, it moves no money. The latest row counts'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='What each officer sent to the bank for a day, for the call over report. A check only, it moves no money. The latest row counts'
 SQL];
 $steps[] = ['Keep those records unchanged, part 1', (int) $one("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND trigger_name = 'trg_cashier_bankings_bu'") === 0, <<<'SQL'
 CREATE TRIGGER trg_cashier_bankings_bu BEFORE UPDATE ON `cashier_bankings` FOR EACH ROW
@@ -257,10 +258,10 @@ BEGIN
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cashier_bankings is append-only';
 END
 SQL];
-$steps[] = ['Record schema version 1.3.1', !$has('1.3.1'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.1', 'Call over report: what each cashier sent to the bank')"];
+$steps[] = ['Record schema version 1.3.1', !$has('1.3.1'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.1', 'Call over report: what each officer sent to the bank')"];
 
-// Version 1.3.2: cashiers take the cash to the bank and give the slip to the accountant. Amounts noted under 1.3.1 moved no money, so they count as cancelled.
-$steps[] = ['Add the bank, the slip and the decision to what cashiers sent to the bank', !$column('cashier_bankings', 'status'), <<<'SQL'
+// Version 1.3.2: officers take the cash to the bank and give the slip to the accountant. Amounts noted under 1.3.1 moved no money, so they count as cancelled.
+$steps[] = ['Add the bank, the slip and the decision to what officers sent to the bank', !$column('cashier_bankings', 'status'), <<<'SQL'
 ALTER TABLE `cashier_bankings`
   ADD COLUMN `reference` VARCHAR(40) NULL DEFAULT NULL,
   ADD COLUMN `cash_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
@@ -276,7 +277,7 @@ ALTER TABLE `cashier_bankings`
   ADD CONSTRAINT `fk_cashier_bankings_bank_account_id` FOREIGN KEY (`tenant_id`,`bank_account_id`) REFERENCES `bank_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   ADD CONSTRAINT `fk_cashier_bankings_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   ADD CONSTRAINT `fk_cashier_bankings_decided_by` FOREIGN KEY (`tenant_id`,`decided_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  COMMENT='Cash a cashier took to the bank, for the day it was entered. The accountant receives the slip; then it leaves the till'
+  COMMENT='Cash an officer took to the bank, for the day it was entered. The accountant receives the slip; then it leaves the till'
 SQL];
 $steps[] = ['Let new ones wait for the accountant', !$has('1.3.2'), "ALTER TABLE cashier_bankings ALTER COLUMN status SET DEFAULT 'waiting'"];
 $steps[] = ['Change the protection of those records, part 1', !$has('1.3.2'), 'DROP TRIGGER IF EXISTS trg_cashier_bankings_bu'];
@@ -305,7 +306,7 @@ BEGIN
   END IF;
 END
 SQL];
-$steps[] = ['Record schema version 1.3.2', !$has('1.3.2'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.2', 'Cash that cashiers take to the bank, with the slip for the accountant')"];
+$steps[] = ['Record schema version 1.3.2', !$has('1.3.2'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.2', 'Cash that officers take to the bank, with the slip for the accountant')"];
 
 // Version 1.3.3: the bank slip comes first and shows GF and loan repayments, to compare with the entries. Older slips keep only their total.
 $steps[] = ['Add GF and loan repayments to the bank slips', !$column('cashier_bankings', 'gf_amount'), <<<'SQL'
@@ -313,7 +314,7 @@ ALTER TABLE `cashier_bankings`
   ADD COLUMN `gf_amount` DECIMAL(19,4) NULL DEFAULT NULL AFTER `amount`,
   ADD COLUMN `loan_amount` DECIMAL(19,4) NULL DEFAULT NULL AFTER `gf_amount`,
   ADD CONSTRAINT `ck_cashier_bankings_parts` CHECK (gf_amount IS NULL OR (gf_amount >= 0 AND loan_amount >= 0 AND amount = gf_amount + loan_amount)),
-  COMMENT='Collections a cashier took to the bank, from the bank slip: GF and loan repayments. The accountant confirms it when the entries of the day are equal'
+  COMMENT='Collections an officer took to the bank, from the bank slip: GF and loan repayments. The accountant confirms it when the entries of the day are equal'
 SQL];
 $steps[] = ['Protect the new amounts too, part 1', !$has('1.3.3'), 'DROP TRIGGER IF EXISTS trg_cashier_bankings_bu'];
 $steps[] = ['Protect the new amounts too, part 2', !$has('1.3.3'), <<<'SQL'
@@ -385,18 +386,18 @@ foreach (['general_manager' => ['loan_applications.create', 'loan_applications.a
 $steps[] = ['Loans that the General Manager approves can be approved by the accountant too', !$has('1.3.4'), "UPDATE loan_product_stages s JOIN roles r ON r.tenant_id = s.tenant_id AND r.id = s.role_id AND r.code = 'general_manager' SET s.role_id = NULL, s.name = IF(s.name = 'General Manager approval', 'Loan approval', s.name)"];
 $steps[] = ['Record schema version 1.3.4', !$has('1.3.4'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.4', 'Customer balances reconciled with their cards; the accountant approves loans too')"];
 
-// Version 1.3.5: collections come in cash only, from the cashier or the agent of the area. All three roles approve KYC.
-$steps[] = ['Areas may have an agent beside the cashier', !$column('areas', 'agent_user_id'), 'ALTER TABLE `areas` ADD COLUMN `agent_user_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `cashier_user_id`, ADD CONSTRAINT `fk_areas_agent_user_id` FOREIGN KEY (`tenant_id`,`agent_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT'];
-$steps[] = ['Describe the areas', !$has('1.3.5'), "ALTER TABLE `areas` COMMENT = 'Areas where the institution works, each with its cashier and agent'"];
-$steps[] = ['Describe the collections that cashiers hand in', !$has('1.3.5'), "ALTER TABLE `cashier_bankings` COMMENT = 'Collections a cashier handed in: GF and loan repayments. The accountant confirmed them against the entries of the day. Older rows may be bank slips'"];
+// Version 1.3.5: collections come in cash only, from the officer or the agent of the area. All three roles approve KYC.
+$steps[] = ['Areas may have an agent beside the officer', !$column('areas', 'agent_user_id'), 'ALTER TABLE `areas` ADD COLUMN `agent_user_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `cashier_user_id`, ADD CONSTRAINT `fk_areas_agent_user_id` FOREIGN KEY (`tenant_id`,`agent_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT'];
+$steps[] = ['Describe the areas', !$has('1.3.5'), "ALTER TABLE `areas` COMMENT = 'Areas where the institution works, each with its officer and agent'"];
+$steps[] = ['Describe the collections that officers hand in', !$has('1.3.5'), "ALTER TABLE `cashier_bankings` COMMENT = 'Collections an officer handed in: GF and loan repayments. The accountant confirmed them against the entries of the day. Older rows may be bank slips'"];
 foreach (['accountant', 'cashier'] as $role) {
     $steps[] = ["New institutions: $role may also approve KYC", !$has('1.3.5'), "INSERT IGNORE INTO role_template_permissions (role_template_id, permission_id) SELECT r.id, p.id FROM role_templates r JOIN permissions p ON p.code = 'kyc.review' WHERE r.code = '$role'"];
     $steps[] = ["Roles that exist: $role may also approve KYC", !$has('1.3.5'), "INSERT IGNORE INTO role_permissions (tenant_id, role_id, permission_id) SELECT r.tenant_id, r.id, p.id FROM roles r JOIN permissions p ON p.code = 'kyc.review' WHERE r.code = '$role'"];
 }
-$steps[] = ['Record schema version 1.3.5', !$has('1.3.5'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.5', 'Collections in cash only, by the cashier or agent of the area; everyone approves KYC')"];
+$steps[] = ['Record schema version 1.3.5', !$has('1.3.5'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.5', 'Collections in cash only, by the officer or agent of the area; everyone approves KYC')"];
 
-// Version 1.3.6: the General Manager may accept that cash of a cashier is missing, with a written reason.
-$steps[] = ['Add the missing cash to what cashiers hand in', !$column('cashier_bankings', 'shortage'), 'ALTER TABLE `cashier_bankings` ADD COLUMN `shortage` DECIMAL(19,4) NOT NULL DEFAULT 0 AFTER `loan_amount`, ADD CONSTRAINT `ck_cashier_bankings_shortage` CHECK (shortage >= 0 AND shortage <= amount AND (shortage = 0 OR decision_note IS NOT NULL))'];
+// Version 1.3.6: the General Manager may accept that cash of an officer is missing, with a written reason.
+$steps[] = ['Add the missing cash to what officers hand in', !$column('cashier_bankings', 'shortage'), 'ALTER TABLE `cashier_bankings` ADD COLUMN `shortage` DECIMAL(19,4) NOT NULL DEFAULT 0 AFTER `loan_amount`, ADD CONSTRAINT `ck_cashier_bankings_shortage` CHECK (shortage >= 0 AND shortage <= amount AND (shortage = 0 OR decision_note IS NOT NULL))'];
 $steps[] = ['Protect the missing cash too, part 1', !$has('1.3.6'), 'DROP TRIGGER IF EXISTS trg_cashier_bankings_bu'];
 $steps[] = ['Protect the missing cash too, part 2', !$has('1.3.6'), <<<'SQL'
 CREATE TRIGGER trg_cashier_bankings_bu BEFORE UPDATE ON `cashier_bankings` FOR EACH ROW
@@ -426,7 +427,7 @@ BEGIN
   END IF;
 END
 SQL];
-$steps[] = ['Record schema version 1.3.6', !$has('1.3.6'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.6', 'Missing cash of a cashier, accepted by the General Manager with a reason')"];
+$steps[] = ['Record schema version 1.3.6', !$has('1.3.6'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.6', 'Missing cash of an officer, accepted by the General Manager with a reason')"];
 
 // Version 1.3.7: only staff use KUDIX, and customers get an SMS on their birthday and at no other time. Nothing is deleted: old sign-ins and messages stay as history.
 $new = !$has('1.3.7');
@@ -446,7 +447,7 @@ $new = !$has('1.3.8');
 $steps[] = ['Rename the product to Guaranteed fund', $new, "UPDATE savings_products SET name = 'Guaranteed fund' WHERE is_guarantee_fund = 1 AND name = 'Guarantee fund (GF)'"];
 $steps[] = ['Rename the ledger account to Customer guaranteed fund', $new, "UPDATE gl_accounts SET name = 'Customer guaranteed fund' WHERE name = 'Customer guarantee fund (GF)'"];
 $steps[] = ['Rename the ledger account in the starter chart', $new, "UPDATE gl_account_templates SET name = 'Customer guaranteed fund' WHERE name = 'Customer guarantee fund (GF)'"];
-$steps[] = ['Use the new name in the description of the cashier role', $new, "UPDATE roles SET description = REPLACE(description, 'GF deposits', 'guaranteed fund deposits') WHERE description = 'Customers, loan applications, GF deposits, loan repayments, own PAR and deposit reconciliation'"];
+$steps[] = ['Use the new name in the description of the officer role', $new, "UPDATE roles SET description = REPLACE(description, 'GF deposits', 'guaranteed fund deposits') WHERE description = 'Customers, loan applications, GF deposits, loan repayments, own PAR and deposit reconciliation'"];
 $steps[] = ['Use the new name in the starter roles', $new, "UPDATE role_templates SET description = REPLACE(description, 'GF deposits', 'guaranteed fund deposits') WHERE description LIKE '%GF deposits%'"];
 $steps[] = ['Record schema version 1.3.8', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.3.8', 'The guarantee fund is called guaranteed fund')"];
 
@@ -666,7 +667,7 @@ BEGIN
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a transfer of funds cannot be changed or deleted';
 END
 SQL];
-$steps[] = ['Add the fee to what cashiers hand in', !$column('cashier_bankings', 'fee_amount'), <<<'SQL'
+$steps[] = ['Add the fee to what officers hand in', !$column('cashier_bankings', 'fee_amount'), <<<'SQL'
 ALTER TABLE `cashier_bankings` ADD COLUMN `fee_amount` DECIMAL(19,4) NOT NULL DEFAULT 0 AFTER `loan_amount`, DROP CONSTRAINT `ck_cashier_bankings_parts`, ADD CONSTRAINT `ck_cashier_bankings_parts` CHECK (gf_amount IS NULL OR (gf_amount >= 0 AND loan_amount >= 0 AND fee_amount >= 0 AND amount = gf_amount + loan_amount + fee_amount))
 SQL];
 $steps[] = ['Protect the fee too, part 1', $new, 'DROP TRIGGER IF EXISTS trg_cashier_bankings_bu'];
@@ -725,9 +726,474 @@ UPDATE fee_definitions f SET f.collection = 'before_application' WHERE f.event_c
 SQL];
 $steps[] = ['Record schema version 1.4.0', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.4.0', 'Loans to groups with a loan for each member; fee paid before a loan is applied for; transfer of wrong entries by the General Manager')"];
 
+// Version 1.5.0: one SMS connection for the whole platform, and the sender name of each institution.
+$new = !$has('1.5.0');
+$steps[] = ['Add the SMS name of institutions', (int) $one("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'tenant_settings' AND column_name = 'sms_sender'") === 0, "ALTER TABLE tenant_settings ADD COLUMN `sms_sender` VARCHAR(11) NULL DEFAULT NULL COMMENT 'Name shown on SMS; empty: made from the name of the institution' AFTER `receipt_footer`"];
+$steps[] = ['Switch off the SMS and email connections that institutions made themselves', $new, "UPDATE tenant_integrations i JOIN payment_providers p ON p.id = i.provider_id SET i.is_active = 0 WHERE p.category IN ('sms','email') AND i.is_active = 1"];
+$pairs = "SELECT 'reports_customers.export' AS a, 'customers.view' AS b, 'customers.export' AS c UNION ALL SELECT 'reports_savings.export', 'savings_accounts.view', 'savings_accounts.export' UNION ALL SELECT 'reports_savings.export', 'savings_transactions.view', 'savings_transactions.export' UNION ALL SELECT 'reports_loans.export', 'loan_applications.view', 'loan_applications.export' UNION ALL SELECT 'reports_loans.export', 'loans.view', 'loans.export'";
+$steps[] = ['Let roles that may download the financial reports also download the lists of customers, accounts and loans', $new, "INSERT INTO role_permissions (tenant_id, role_id, permission_id) SELECT r.tenant_id, r.id, pc.id FROM roles r JOIN ($pairs) z JOIN permissions pc ON pc.code = z.c WHERE EXISTS (SELECT 1 FROM role_permissions x JOIN permissions p ON p.id = x.permission_id WHERE x.tenant_id = r.tenant_id AND x.role_id = r.id AND p.code = 'reports_financial.export') AND EXISTS (SELECT 1 FROM role_permissions x JOIN permissions p ON p.id = x.permission_id WHERE x.tenant_id = r.tenant_id AND x.role_id = r.id AND p.code = z.a) AND EXISTS (SELECT 1 FROM role_permissions x JOIN permissions p ON p.id = x.permission_id WHERE x.tenant_id = r.tenant_id AND x.role_id = r.id AND p.code = z.b) AND NOT EXISTS (SELECT 1 FROM role_permissions x WHERE x.tenant_id = r.tenant_id AND x.role_id = r.id AND x.permission_id = pc.id)"];
+$steps[] = ['Give the starting role Accountant the same downloads', $new, "INSERT INTO role_template_permissions (role_template_id, permission_id) SELECT t.id, p.id FROM role_templates t JOIN permissions p ON p.code IN ('customers.export','savings_accounts.export','savings_transactions.export','loan_applications.export','loans.export') WHERE t.code = 'accountant' AND NOT EXISTS (SELECT 1 FROM role_template_permissions x WHERE x.role_template_id = t.id AND x.permission_id = p.id)"];
+$steps[] = ['Record schema version 1.5.0', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.5.0', 'SMS set up once by the Super Admin, sent under the name of each institution')"];
+
+// Version 1.6.0: treasury. Cash moves only after a second person approved it, and in the books only after it was sent and received.
+// Transfers between branches that were already approved stay approved and still have to be sent. Other cash that was on its way had no approval; it never left the books, so it is asked for again.
+$new = !$has('1.6.0');
+$steps[] = ['Take off the old rules of cash transfers', $new, 'DROP TRIGGER IF EXISTS trg_cash_transfers_bi'];
+$steps[] = ['Take off the old rules of changes to cash transfers', $new, 'DROP TRIGGER IF EXISTS trg_cash_transfers_bu'];
+$steps[] = ['Let a bank account belong to one branch', !$column('bank_accounts', 'branch_id'), <<<'SQL'
+ALTER TABLE `bank_accounts` ADD COLUMN `branch_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `branch_name`, ADD CONSTRAINT `fk_bank_accounts_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+SQL];
+$steps[] = ['Let a cash transfer have a bank account, its proof and its steps', !$column('cash_transfers', 'from_bank_account_id'), <<<'SQL'
+ALTER TABLE `cash_transfers` DROP CONSTRAINT `ck_cash_transfers_accounts`, MODIFY `status` ENUM('initiated','pending_approval','approved','processing','posted','failed','reversed','cancelled','dispatched','rejected') NOT NULL DEFAULT 'pending_approval', MODIFY `from_cash_account_id` BIGINT UNSIGNED NULL DEFAULT NULL, MODIFY `to_cash_account_id` BIGINT UNSIGNED NULL DEFAULT NULL, MODIFY `transfer_type` ENUM('vault_to_till','till_to_vault','till_to_till','branch_transfer','bank_deposit','bank_withdrawal','vault_to_vault') NOT NULL DEFAULT 'vault_to_till',
+  ADD COLUMN `from_bank_account_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `transfer_type`,
+  ADD COLUMN `to_bank_account_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `from_bank_account_id`,
+  ADD COLUMN `purpose` VARCHAR(200) NULL DEFAULT NULL AFTER `to_bank_account_id`,
+  ADD COLUMN `carrier` VARCHAR(120) NULL DEFAULT NULL AFTER `purpose`,
+  ADD COLUMN `dispatched_by` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `carrier`,
+  ADD COLUMN `dispatched_at` DATETIME NULL DEFAULT NULL AFTER `dispatched_by`,
+  ADD COLUMN `bank_reference` VARCHAR(80) NULL DEFAULT NULL AFTER `dispatched_at`,
+  ADD COLUMN `bank_date` DATE NULL DEFAULT NULL AFTER `bank_reference`,
+  ADD COLUMN `slip_path` VARCHAR(255) NULL DEFAULT NULL AFTER `bank_date`,
+  ADD COLUMN `slip_name` VARCHAR(255) NULL DEFAULT NULL AFTER `slip_path`,
+  ADD COLUMN `slip_sha256` CHAR(64) NULL DEFAULT NULL AFTER `slip_name`,
+  ADD COLUMN `slip_by` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `slip_sha256`,
+  ADD COLUMN `closed_by` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `slip_by`,
+  ADD COLUMN `closed_at` DATETIME NULL DEFAULT NULL AFTER `closed_by`,
+  ADD COLUMN `closed_reason` VARCHAR(500) NULL DEFAULT NULL AFTER `closed_at`,
+  ADD KEY `ix_cash_transfers_from_status` (`tenant_id`,`from_cash_account_id`,`status`),
+  ADD KEY `ix_cash_transfers_to_status` (`tenant_id`,`to_cash_account_id`,`status`),
+  ADD KEY `ix_cash_transfers_from_bank` (`tenant_id`,`from_bank_account_id`,`status`),
+  ADD CONSTRAINT `fk_cash_transfers_from_bank_account_id` FOREIGN KEY (`tenant_id`,`from_bank_account_id`) REFERENCES `bank_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  ADD CONSTRAINT `fk_cash_transfers_to_bank_account_id` FOREIGN KEY (`tenant_id`,`to_bank_account_id`) REFERENCES `bank_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  ADD CONSTRAINT `fk_cash_transfers_dispatched_by` FOREIGN KEY (`tenant_id`,`dispatched_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  ADD CONSTRAINT `fk_cash_transfers_slip_by` FOREIGN KEY (`tenant_id`,`slip_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  ADD CONSTRAINT `fk_cash_transfers_closed_by` FOREIGN KEY (`tenant_id`,`closed_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  ADD CONSTRAINT `ck_cash_transfers_accounts` CHECK ((from_cash_account_id IS NULL) <> (from_bank_account_id IS NULL) AND (to_cash_account_id IS NULL) <> (to_bank_account_id IS NULL) AND (from_cash_account_id IS NOT NULL OR to_cash_account_id IS NOT NULL) AND (from_cash_account_id IS NULL OR to_cash_account_id IS NULL OR from_cash_account_id <> to_cash_account_id))
+SQL];
+$steps[] = ['Add a second officer to vaults', !$column('cash_accounts', 'deputy_user_id'), <<<'SQL'
+ALTER TABLE `cash_accounts` ADD COLUMN `deputy_user_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `custodian_user_id`, ADD CONSTRAINT `fk_cash_accounts_deputy_user_id` FOREIGN KEY (`tenant_id`,`deputy_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+SQL];
+$steps[] = ['Add the table cash_counts', !$column('cash_counts', 'id'), <<<'SQL'
+CREATE TABLE `cash_counts` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `reference` VARCHAR(40) NOT NULL,
+  `cash_account_id` BIGINT UNSIGNED NOT NULL,
+  `teller_session_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `business_date` DATE NOT NULL,
+  `currency` CHAR(3) NOT NULL,
+  `opening` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `received` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `paid` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `on_the_way` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `expected` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `counted` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `difference` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `note` VARCHAR(500) NULL DEFAULT NULL,
+  `counted_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cash_counts_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_cash_counts_reference` (`tenant_id`,`reference`),
+  KEY `ix_cash_counts_account_date` (`tenant_id`,`cash_account_id`,`business_date`),
+  CONSTRAINT `fk_cash_counts_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_counts_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_counts_cash_account_id` FOREIGN KEY (`tenant_id`,`cash_account_id`) REFERENCES `cash_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_counts_teller_session_id` FOREIGN KEY (`tenant_id`,`teller_session_id`) REFERENCES `teller_sessions` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_counts_counted_by` FOREIGN KEY (`tenant_id`,`counted_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_cash_counts_expected` CHECK (expected = opening + received - paid - on_the_way),
+  CONSTRAINT `ck_cash_counts_difference` CHECK (difference = counted - expected)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Counts of vaults and tills during the day'
+SQL];
+$steps[] = ['Add the table cash_count_lines', !$column('cash_count_lines', 'id'), <<<'SQL'
+CREATE TABLE `cash_count_lines` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `cash_count_id` BIGINT UNSIGNED NOT NULL,
+  `denomination` DECIMAL(19,4) NOT NULL,
+  `quantity` INT UNSIGNED NOT NULL,
+  `line_total` DECIMAL(19,4) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cash_count_lines_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_cash_count_lines_note` (`tenant_id`,`cash_count_id`,`denomination`),
+  CONSTRAINT `fk_cash_count_lines_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_count_lines_cash_count_id` FOREIGN KEY (`tenant_id`,`cash_count_id`) REFERENCES `cash_counts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_cash_count_lines_total` CHECK (line_total = denomination * quantity)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Notes and coins of a count'
+SQL];
+$steps[] = ['Add the table cash_cases', !$column('cash_cases', 'id'), <<<'SQL'
+CREATE TABLE `cash_cases` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `reference` VARCHAR(40) NOT NULL,
+  `cash_account_id` BIGINT UNSIGNED NOT NULL,
+  `teller_session_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `cash_count_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `journal_entry_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `business_date` DATE NOT NULL,
+  `kind` ENUM('shortage','overage') NOT NULL,
+  `amount` DECIMAL(19,4) NOT NULL,
+  `staff_user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `status` ENUM('open','proposed','resolved') NOT NULL DEFAULT 'open',
+  `proposal` ENUM('written_off','recovered','found','kept','returned','entry') NULL DEFAULT NULL,
+  `proposed_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `proposed_at` DATETIME NULL DEFAULT NULL,
+  `decided_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `decided_at` DATETIME NULL DEFAULT NULL,
+  `created_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cash_cases_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_cash_cases_reference` (`tenant_id`,`reference`),
+  UNIQUE KEY `uq_cash_cases_cash_count_id` (`tenant_id`,`cash_count_id`),
+  UNIQUE KEY `uq_cash_cases_journal_entry_id` (`tenant_id`,`journal_entry_id`),
+  KEY `ix_cash_cases_status` (`tenant_id`,`status`,`cash_account_id`),
+  CONSTRAINT `fk_cash_cases_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_cash_account_id` FOREIGN KEY (`tenant_id`,`cash_account_id`) REFERENCES `cash_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_teller_session_id` FOREIGN KEY (`tenant_id`,`teller_session_id`) REFERENCES `teller_sessions` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_cash_count_id` FOREIGN KEY (`tenant_id`,`cash_count_id`) REFERENCES `cash_counts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_staff_user_id` FOREIGN KEY (`tenant_id`,`staff_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_proposed_by` FOREIGN KEY (`tenant_id`,`proposed_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_decided_by` FOREIGN KEY (`tenant_id`,`decided_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_cash_cases_amount` CHECK (amount > 0),
+  CONSTRAINT `ck_cash_cases_decided` CHECK (status <> 'resolved' OR (decided_by IS NOT NULL AND proposal IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Cash shortages and overages under investigation'
+SQL];
+$steps[] = ['Add the table cash_case_notes', !$column('cash_case_notes', 'id'), <<<'SQL'
+CREATE TABLE `cash_case_notes` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `cash_case_id` BIGINT UNSIGNED NOT NULL,
+  `kind` ENUM('explanation','note','finding','proposal','sent_back','decision','adjustment') NOT NULL,
+  `body` VARCHAR(1000) NOT NULL,
+  `file_path` VARCHAR(255) NULL DEFAULT NULL,
+  `file_name` VARCHAR(255) NULL DEFAULT NULL,
+  `file_sha256` CHAR(64) NULL DEFAULT NULL,
+  `created_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cash_case_notes_tenant_row` (`tenant_id`,`id`),
+  KEY `ix_cash_case_notes_case` (`tenant_id`,`cash_case_id`,`id`),
+  CONSTRAINT `fk_cash_case_notes_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_case_notes_cash_case_id` FOREIGN KEY (`tenant_id`,`cash_case_id`) REFERENCES `cash_cases` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_case_notes_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='What was said, found and decided about a cash difference'
+SQL];
+$steps[] = ['Keep what was written about earlier transfers as their purpose', $new, <<<'SQL'
+UPDATE cash_transfers SET purpose = LEFT(notes, 200) WHERE purpose IS NULL AND notes IS NOT NULL
+SQL];
+$steps[] = ['Approved transfers between branches wait to be sent', $new, <<<'SQL'
+UPDATE cash_transfers SET status = 'approved' WHERE status IN ('initiated','processing') AND approved_by IS NOT NULL AND NOT (approved_by <=> created_by)
+SQL];
+$steps[] = ['Transfers that nobody approved are cancelled; the cash stays with its sender', $new, <<<'SQL'
+UPDATE cash_transfers SET status = 'cancelled', closed_at = UTC_TIMESTAMP(), closed_reason = 'Cancelled by the upgrade: transfers now need approval. Ask again.' WHERE status IN ('initiated','processing','pending_approval')
+SQL];
+$steps[] = ['Requests for vault cash and branch transfers that still wait are cancelled; they are asked for again under Treasury', $new, <<<'SQL'
+UPDATE approval_requests SET status = 'cancelled' WHERE status = 'pending' AND (action_code IN ('cash.branch_transfer','cash.vault_out') OR (action_code = 'cash.vault_in' AND payload NOT LIKE '%opening%'))
+SQL];
+$steps[] = ['Remove trg_cash_counts_bu if it is there', $new, <<<'SQL'
+DROP TRIGGER IF EXISTS trg_cash_counts_bu
+SQL];
+$steps[] = ['Remove trg_cash_counts_bd if it is there', $new, <<<'SQL'
+DROP TRIGGER IF EXISTS trg_cash_counts_bd
+SQL];
+$steps[] = ['Remove trg_cash_count_lines_bu if it is there', $new, <<<'SQL'
+DROP TRIGGER IF EXISTS trg_cash_count_lines_bu
+SQL];
+$steps[] = ['Remove trg_cash_count_lines_bd if it is there', $new, <<<'SQL'
+DROP TRIGGER IF EXISTS trg_cash_count_lines_bd
+SQL];
+$steps[] = ['Remove trg_cash_case_notes_bu if it is there', $new, <<<'SQL'
+DROP TRIGGER IF EXISTS trg_cash_case_notes_bu
+SQL];
+$steps[] = ['Remove trg_cash_case_notes_bd if it is there', $new, <<<'SQL'
+DROP TRIGGER IF EXISTS trg_cash_case_notes_bd
+SQL];
+$steps[] = ['Remove trg_cash_cases_bu if it is there', $new, <<<'SQL'
+DROP TRIGGER IF EXISTS trg_cash_cases_bu
+SQL];
+$steps[] = ['Remove trg_cash_cases_bd if it is there', $new, <<<'SQL'
+DROP TRIGGER IF EXISTS trg_cash_cases_bd
+SQL];
+$steps[] = ['Open an investigation for each cash difference that is still in the books', $new, <<<'SQL'
+INSERT INTO cash_cases (tenant_id, branch_id, reference, cash_account_id, teller_session_id, journal_entry_id, business_date, kind, amount, staff_user_id, created_by, created_at) SELECT z.tenant_id, z.branch_id, CONCAT('DC-', LPAD(ROW_NUMBER() OVER (PARTITION BY z.tenant_id ORDER BY z.created_at, z.journal_entry_id), 6, '0')), z.cash_account_id, z.teller_session_id, z.journal_entry_id, z.business_date, z.kind, z.amount, z.staff, z.by_id, z.created_at FROM (
+  SELECT x.tenant_id, s.branch_id, l.cash_account_id, s.id AS teller_session_id, x.journal_entry_id, s.business_date, x.exception_type AS kind, x.amount, l.user_id AS staff, x.authorised_by AS by_id, x.created_at FROM teller_exceptions x JOIN teller_sessions s ON s.tenant_id = x.tenant_id AND s.id = x.teller_session_id JOIN tellers l ON l.tenant_id = s.tenant_id AND l.id = s.teller_id
+  UNION ALL SELECT h.tenant_id, h.branch_id, h.cash_account_id, (SELECT MIN(j.subledger_id) FROM journal_lines j WHERE j.tenant_id = h.tenant_id AND j.journal_entry_id = h.journal_entry_id AND j.subledger_type = 'teller_session'), h.journal_entry_id, h.business_date, 'shortage', h.shortage, h.user_id, h.decided_by, h.decided_at FROM cashier_bankings h WHERE h.shortage > 0 AND h.status = 'received'
+) z WHERE z.journal_entry_id IS NOT NULL AND (SELECT COALESCE(SUM(j.debit - j.credit), 0) FROM journal_lines j JOIN journal_entries e ON e.tenant_id = j.tenant_id AND e.id = j.journal_entry_id AND e.status = 'posted' WHERE j.tenant_id = z.tenant_id AND j.subledger_type = 'teller_session' AND j.subledger_id = z.teller_session_id) <> 0
+SQL];
+$steps[] = ['Keep the reasons that were written at the time', $new, <<<'SQL'
+INSERT INTO cash_case_notes (tenant_id, cash_case_id, kind, body, created_by, created_at) SELECT c.tenant_id, c.id, 'note', COALESCE((SELECT x.explanation FROM teller_exceptions x WHERE x.tenant_id = c.tenant_id AND x.journal_entry_id = c.journal_entry_id LIMIT 1), (SELECT h.decision_note FROM cashier_bankings h WHERE h.tenant_id = c.tenant_id AND h.journal_entry_id = c.journal_entry_id LIMIT 1), 'Recorded before investigations were kept'), c.created_by, c.created_at FROM cash_cases c
+SQL];
+$steps[] = ['Number the next investigations after them', $new, <<<'SQL'
+INSERT IGNORE INTO number_sequences (tenant_id, sequence_key, prefix, pad_length, next_value) SELECT tenant_id, 'cash_case', 'DC-', 6, COUNT(*) + 1 FROM cash_cases GROUP BY tenant_id
+SQL];
+$steps[] = ['Protect the records: trg_cash_transfers_bi', $new, <<<'SQL'
+CREATE TRIGGER trg_cash_transfers_bi BEFORE INSERT ON `cash_transfers` FOR EACH ROW
+BEGIN
+  IF NEW.status NOT IN ('pending_approval','posted') OR (NEW.status = 'posted' AND NEW.reversal_of_id IS NULL) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a cash transfer starts as a request';
+  END IF;
+  IF NEW.status = 'posted' THEN
+    IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM `cash_transfers` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: reversal does not match an original posted transaction';
+    END IF;
+    SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
+  END IF;
+END
+SQL];
+$steps[] = ['Protect the records: trg_cash_transfers_bu', $new, <<<'SQL'
+CREATE TRIGGER trg_cash_transfers_bu BEFORE UPDATE ON `cash_transfers` FOR EACH ROW
+BEGIN
+  IF NOT (OLD.`id` <=> NEW.`id`
+        AND OLD.`tenant_id` <=> NEW.`tenant_id`
+        AND OLD.`branch_id` <=> NEW.`branch_id`
+        AND CAST(OLD.`reference` AS BINARY) <=> CAST(NEW.`reference` AS BINARY)
+        AND CAST(OLD.`currency` AS BINARY) <=> CAST(NEW.`currency` AS BINARY)
+        AND OLD.`amount` <=> NEW.`amount`
+        AND OLD.`channel` <=> NEW.`channel`
+        AND OLD.`created_by` <=> NEW.`created_by`
+        AND OLD.`created_at` <=> NEW.`created_at`
+        AND OLD.`from_cash_account_id` <=> NEW.`from_cash_account_id`
+        AND OLD.`to_cash_account_id` <=> NEW.`to_cash_account_id`
+        AND OLD.`from_bank_account_id` <=> NEW.`from_bank_account_id`
+        AND OLD.`to_bank_account_id` <=> NEW.`to_bank_account_id`
+        AND OLD.`transfer_type` <=> NEW.`transfer_type`
+        AND CAST(OLD.`purpose` AS BINARY) <=> CAST(NEW.`purpose` AS BINARY)
+        AND CAST(OLD.`notes` AS BINARY) <=> CAST(NEW.`notes` AS BINARY)) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: the amount, places and purpose of a cash transfer cannot be changed';
+  END IF;
+  IF OLD.status IN ('posted','reversed','cancelled','rejected','failed') THEN
+    IF NOT (OLD.`txn_date` <=> NEW.`txn_date`
+        AND OLD.`journal_entry_id` <=> NEW.`journal_entry_id`
+        AND OLD.`reversal_of_id` <=> NEW.`reversal_of_id`
+        AND CAST(OLD.`reversal_reason` AS BINARY) <=> CAST(NEW.`reversal_reason` AS BINARY)
+        AND OLD.`approved_by` <=> NEW.`approved_by`
+        AND OLD.`approved_at` <=> NEW.`approved_at`
+        AND OLD.`posted_by` <=> NEW.`posted_by`
+        AND OLD.`posted_at` <=> NEW.`posted_at`
+        AND OLD.`teller_session_id` <=> NEW.`teller_session_id`
+        AND OLD.`received_by` <=> NEW.`received_by`
+        AND OLD.`received_at` <=> NEW.`received_at`
+        AND CAST(OLD.`carrier` AS BINARY) <=> CAST(NEW.`carrier` AS BINARY)
+        AND OLD.`dispatched_by` <=> NEW.`dispatched_by`
+        AND OLD.`dispatched_at` <=> NEW.`dispatched_at`
+        AND CAST(OLD.`bank_reference` AS BINARY) <=> CAST(NEW.`bank_reference` AS BINARY)
+        AND OLD.`bank_date` <=> NEW.`bank_date`
+        AND CAST(OLD.`slip_path` AS BINARY) <=> CAST(NEW.`slip_path` AS BINARY)
+        AND CAST(OLD.`slip_name` AS BINARY) <=> CAST(NEW.`slip_name` AS BINARY)
+        AND CAST(OLD.`slip_sha256` AS BINARY) <=> CAST(NEW.`slip_sha256` AS BINARY)
+        AND OLD.`slip_by` <=> NEW.`slip_by`
+        AND OLD.`closed_by` <=> NEW.`closed_by`
+        AND OLD.`closed_at` <=> NEW.`closed_at`
+        AND CAST(OLD.`closed_reason` AS BINARY) <=> CAST(NEW.`closed_reason` AS BINARY)) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: finished cash transfers cannot be changed';
+    END IF;
+    IF NEW.status <> OLD.status AND NOT (OLD.status = 'posted' AND NEW.status = 'reversed'
+        AND EXISTS (SELECT 1 FROM `cash_transfers` WHERE tenant_id = OLD.tenant_id AND reversal_of_id = OLD.id AND status = 'posted')) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction can only change through a posted reversal';
+    END IF;
+  ELSEIF NEW.status <> OLD.status THEN
+    IF NOT ((OLD.status = 'pending_approval' AND NEW.status IN ('approved','rejected','cancelled'))
+        OR (OLD.status = 'approved' AND NEW.status IN ('dispatched','cancelled'))
+        OR (OLD.status = 'dispatched' AND NEW.status IN ('posted','cancelled'))) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a cash transfer cannot skip a step';
+    END IF;
+    IF NEW.status = 'approved' AND (NEW.approved_by IS NULL OR NEW.approved_by <=> NEW.created_by) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: someone else must approve a cash transfer';
+    END IF;
+    IF NEW.status = 'dispatched' AND (NEW.dispatched_by IS NULL OR NEW.dispatched_at IS NULL) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: say who sent the cash';
+    END IF;
+    IF NEW.status = 'posted' THEN
+      IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
+      END IF;
+      IF NEW.received_by IS NULL OR NEW.received_by <=> NEW.dispatched_by OR NEW.received_by <=> NEW.slip_by THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: someone else must receive the cash';
+      END IF;
+      IF NEW.transfer_type IN ('bank_deposit','bank_withdrawal') AND (NEW.bank_reference IS NULL OR NEW.bank_date IS NULL OR NEW.slip_path IS NULL) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a bank movement needs its bank slip';
+      END IF;
+      SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
+    END IF;
+  END IF;
+END
+SQL];
+$steps[] = ['Protect the records: trg_cash_counts_bu', $new, <<<'SQL'
+CREATE TRIGGER trg_cash_counts_bu BEFORE UPDATE ON `cash_counts` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash_counts is append-only';
+END
+SQL];
+$steps[] = ['Protect the records: trg_cash_counts_bd', $new, <<<'SQL'
+CREATE TRIGGER trg_cash_counts_bd BEFORE DELETE ON `cash_counts` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash_counts is append-only';
+END
+SQL];
+$steps[] = ['Protect the records: trg_cash_count_lines_bu', $new, <<<'SQL'
+CREATE TRIGGER trg_cash_count_lines_bu BEFORE UPDATE ON `cash_count_lines` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash_count_lines is append-only';
+END
+SQL];
+$steps[] = ['Protect the records: trg_cash_count_lines_bd', $new, <<<'SQL'
+CREATE TRIGGER trg_cash_count_lines_bd BEFORE DELETE ON `cash_count_lines` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash_count_lines is append-only';
+END
+SQL];
+$steps[] = ['Protect the records: trg_cash_case_notes_bu', $new, <<<'SQL'
+CREATE TRIGGER trg_cash_case_notes_bu BEFORE UPDATE ON `cash_case_notes` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash_case_notes is append-only';
+END
+SQL];
+$steps[] = ['Protect the records: trg_cash_case_notes_bd', $new, <<<'SQL'
+CREATE TRIGGER trg_cash_case_notes_bd BEFORE DELETE ON `cash_case_notes` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash_case_notes is append-only';
+END
+SQL];
+$steps[] = ['Protect the records: trg_cash_cases_bu', $new, <<<'SQL'
+CREATE TRIGGER trg_cash_cases_bu BEFORE UPDATE ON `cash_cases` FOR EACH ROW
+BEGIN
+  IF OLD.status = 'resolved' OR NOT (OLD.`id` <=> NEW.`id`
+        AND OLD.`tenant_id` <=> NEW.`tenant_id`
+        AND OLD.`branch_id` <=> NEW.`branch_id`
+        AND CAST(OLD.`reference` AS BINARY) <=> CAST(NEW.`reference` AS BINARY)
+        AND OLD.`cash_account_id` <=> NEW.`cash_account_id`
+        AND OLD.`teller_session_id` <=> NEW.`teller_session_id`
+        AND OLD.`cash_count_id` <=> NEW.`cash_count_id`
+        AND OLD.`business_date` <=> NEW.`business_date`
+        AND OLD.`kind` <=> NEW.`kind`
+        AND OLD.`amount` <=> NEW.`amount`
+        AND OLD.`staff_user_id` <=> NEW.`staff_user_id`
+        AND OLD.`created_by` <=> NEW.`created_by`
+        AND OLD.`created_at` <=> NEW.`created_at`
+        AND (OLD.journal_entry_id IS NULL OR OLD.journal_entry_id <=> NEW.journal_entry_id)) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: what was found in a cash difference cannot be changed';
+  END IF;
+  IF NEW.status = 'resolved' AND (OLD.status <> 'proposed' OR NEW.decided_by <=> OLD.proposed_by OR NEW.decided_by <=> OLD.staff_user_id) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: someone else must decide a cash difference';
+  END IF;
+END
+SQL];
+$steps[] = ['Protect the records: trg_cash_cases_bd', $new, <<<'SQL'
+CREATE TRIGGER trg_cash_cases_bd BEFORE DELETE ON `cash_cases` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash differences cannot be deleted';
+END
+SQL];
+$steps[] = ['Record schema version 1.6.0', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.6.0', 'Treasury: cash transfers with approval, sending and receipt, bank slips, counts of vaults and tills, and investigation of cash differences')"];
+
+// Version 1.7.0: the record of loans paid out. Older payouts get what the books already say about them; who received the money stays empty there.
+$new = !$has('1.7.0');
+$steps[] = ['Take off the old rules of changes to loans paid out', $new, 'DROP TRIGGER IF EXISTS trg_loan_disbursements_bu'];
+$steps[] = ['Let a loan payout keep its source, officer and receiver', !$column('loan_disbursements', 'cash_account_id'), <<<'SQL'
+ALTER TABLE `loan_disbursements`
+  ADD COLUMN `cash_account_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `teller_session_id`,
+  ADD COLUMN `bank_account_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `cash_account_id`,
+  ADD COLUMN `bank_reference` VARCHAR(100) NULL DEFAULT NULL AFTER `bank_account_id`,
+  ADD COLUMN `officer_user_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `bank_reference`,
+  ADD COLUMN `received_by` VARCHAR(150) NULL DEFAULT NULL AFTER `officer_user_id`,
+  ADD COLUMN `received_id` VARCHAR(100) NULL DEFAULT NULL AFTER `received_by`,
+  ADD CONSTRAINT `fk_loan_disbursements_cash_account_id` FOREIGN KEY (`tenant_id`,`cash_account_id`) REFERENCES `cash_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  ADD CONSTRAINT `fk_loan_disbursements_bank_account_id` FOREIGN KEY (`tenant_id`,`bank_account_id`) REFERENCES `bank_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  ADD CONSTRAINT `fk_loan_disbursements_officer_user_id` FOREIGN KEY (`tenant_id`,`officer_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+SQL];
+$steps[] = ['Fill in the till, vault and officer of older payouts', $new, "UPDATE loan_disbursements d JOIN loans l ON l.tenant_id = d.tenant_id AND l.id = d.loan_id LEFT JOIN cash_transactions c ON c.tenant_id = d.tenant_id AND c.source_type = 'loan' AND c.source_reference = d.reference SET d.officer_user_id = l.officer_user_id, d.cash_account_id = c.cash_account_id, d.bank_reference = IF(d.method = 'bank' AND d.reversal_of_id IS NULL, LEFT(d.notes, 100), NULL), d.updated_at = d.updated_at"];
+$steps[] = ['Fill in the bank account of older payouts', $new, "UPDATE loan_disbursements d JOIN (SELECT x.tenant_id, x.journal_entry_id, MIN(b.id) AS bank FROM journal_lines x JOIN bank_accounts b ON b.tenant_id = x.tenant_id AND b.gl_account_id = x.gl_account_id GROUP BY x.tenant_id, x.journal_entry_id HAVING COUNT(DISTINCT b.id) = 1) z ON z.tenant_id = d.tenant_id AND z.journal_entry_id = d.journal_entry_id SET d.bank_account_id = z.bank, d.updated_at = d.updated_at WHERE d.method = 'bank'"];
+$steps[] = ['Protect the records: trg_loan_disbursements_bu', $new, <<<'SQL'
+CREATE TRIGGER trg_loan_disbursements_bu BEFORE UPDATE ON `loan_disbursements` FOR EACH ROW
+BEGIN
+  IF OLD.status IN ('posted','reversed') THEN
+    IF NOT (OLD.`id` <=> NEW.`id`
+        AND OLD.`tenant_id` <=> NEW.`tenant_id`
+        AND OLD.`branch_id` <=> NEW.`branch_id`
+        AND CAST(OLD.`reference` AS BINARY) <=> CAST(NEW.`reference` AS BINARY)
+        AND OLD.`txn_date` <=> NEW.`txn_date`
+        AND CAST(OLD.`currency` AS BINARY) <=> CAST(NEW.`currency` AS BINARY)
+        AND OLD.`amount` <=> NEW.`amount`
+        AND OLD.`channel` <=> NEW.`channel`
+        AND OLD.`journal_entry_id` <=> NEW.`journal_entry_id`
+        AND OLD.`reversal_of_id` <=> NEW.`reversal_of_id`
+        AND CAST(OLD.`reversal_reason` AS BINARY) <=> CAST(NEW.`reversal_reason` AS BINARY)
+        AND OLD.`created_by` <=> NEW.`created_by`
+        AND OLD.`approved_by` <=> NEW.`approved_by`
+        AND OLD.`approved_at` <=> NEW.`approved_at`
+        AND OLD.`posted_by` <=> NEW.`posted_by`
+        AND OLD.`posted_at` <=> NEW.`posted_at`
+        AND CAST(OLD.`notes` AS BINARY) <=> CAST(NEW.`notes` AS BINARY)
+        AND OLD.`loan_id` <=> NEW.`loan_id`
+        AND OLD.`method` <=> NEW.`method`
+        AND OLD.`fees_deducted` <=> NEW.`fees_deducted`
+        AND OLD.`net_amount` <=> NEW.`net_amount`
+        AND OLD.`savings_account_id` <=> NEW.`savings_account_id`
+        AND OLD.`teller_session_id` <=> NEW.`teller_session_id`
+        AND OLD.`cash_account_id` <=> NEW.`cash_account_id`
+        AND OLD.`bank_account_id` <=> NEW.`bank_account_id`
+        AND CAST(OLD.`bank_reference` AS BINARY) <=> CAST(NEW.`bank_reference` AS BINARY)
+        AND OLD.`officer_user_id` <=> NEW.`officer_user_id`
+        AND CAST(OLD.`received_by` AS BINARY) <=> CAST(NEW.`received_by` AS BINARY)
+        AND CAST(OLD.`received_id` AS BINARY) <=> CAST(NEW.`received_id` AS BINARY)
+        AND OLD.`created_at` <=> NEW.`created_at`) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: posted transactions cannot be changed';
+    END IF;
+    IF NEW.status <> OLD.status AND NOT (OLD.status = 'posted' AND NEW.status = 'reversed'
+        AND EXISTS (SELECT 1 FROM `loan_disbursements` WHERE tenant_id = OLD.tenant_id AND reversal_of_id = OLD.id AND status = 'posted')) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction can only change through a posted reversal';
+    END IF;
+  ELSE
+    IF OLD.status IN ('failed','cancelled') OR NEW.status = 'reversed' THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: transaction status change is not allowed';
+    END IF;
+    IF NEW.status = 'posted' THEN
+      IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
+      END IF;
+      IF NEW.reversal_of_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `loan_disbursements` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: reversal does not match an original posted transaction';
+      END IF;
+      SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
+    END IF;
+  END IF;
+END
+SQL];
+$steps[] = ['Let the General Manager pay out loans that somebody else approved', $new, "INSERT INTO role_permissions (tenant_id, role_id, permission_id) SELECT r.tenant_id, r.id, p.id FROM roles r JOIN permissions p ON p.code = 'loans.disburse' WHERE r.code = 'general_manager' AND NOT EXISTS (SELECT 1 FROM role_permissions x WHERE x.tenant_id = r.tenant_id AND x.role_id = r.id AND x.permission_id = p.id)"];
+$steps[] = ['Give the starting role General Manager the same right', $new, "INSERT INTO role_template_permissions (role_template_id, permission_id) SELECT r.id, p.id FROM role_templates r JOIN permissions p ON p.code = 'loans.disburse' WHERE r.code = 'general_manager' AND NOT EXISTS (SELECT 1 FROM role_template_permissions x WHERE x.role_template_id = r.id AND x.permission_id = p.id)"];
+$steps[] = ['Call the role Cashier Officer', $new, "UPDATE roles SET name = 'Officer' WHERE code = 'cashier' AND name = 'Cashier' AND NOT EXISTS (SELECT 1 FROM (SELECT tenant_id FROM roles WHERE name = 'Officer') z WHERE z.tenant_id = roles.tenant_id)"];
+$steps[] = ['Call the starting role Cashier Officer', $new, "UPDATE role_templates SET name = 'Officer' WHERE code = 'cashier' AND name = 'Cashier'"];
+$steps[] = ['Record schema version 1.7.0', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.7.0', 'Loans paid out: place the money came from, bank reference, officer in charge and who received it; the role Cashier is called Officer')"];
+// Version 1.7.1: the General Manager and the accountant take deposits as well, tills close with the day, and a reversal can bring cash back from the vault.
+$new = !$has('1.7.1'); $wide = "SELECT tenant_id FROM (SELECT DISTINCT w.tenant_id FROM roles w JOIN role_permissions y ON y.tenant_id = w.tenant_id AND y.role_id = w.id JOIN permissions v ON v.id = y.permission_id AND v.code IN ('savings_products.view','savings_accounts.create','savings_transactions.transfer','susu_accounts.view','fixed_deposits.view') WHERE w.is_active = 1) full_menu"; // Institutions that use more than loans and the guaranteed fund keep their own roles as they are.
+$steps[] = ['Let the record of confirmed cash also show cash that goes back for a reversal', $new, <<<'SQL'
+ALTER TABLE `cashier_bankings` DROP CONSTRAINT `ck_cashier_bankings_parts`, DROP CONSTRAINT `ck_cashier_bankings_amount`, DROP CONSTRAINT `ck_cashier_bankings_shortage`,
+  ADD CONSTRAINT `ck_cashier_bankings_parts` CHECK (gf_amount IS NULL OR (amount = gf_amount + loan_amount + fee_amount AND ((gf_amount >= 0 AND loan_amount >= 0 AND fee_amount >= 0) OR (gf_amount <= 0 AND loan_amount <= 0 AND fee_amount <= 0)))),
+  ADD CONSTRAINT `ck_cashier_bankings_amount` CHECK (amount >= 0 OR shortage = 0),
+  ADD CONSTRAINT `ck_cashier_bankings_shortage` CHECK (shortage >= 0 AND (shortage = 0 OR (shortage <= amount AND decision_note IS NOT NULL)))
+SQL];
+foreach (['general_manager' => ['savings_transactions.deposit', 'loans.repay'], 'accountant' => ['savings_transactions.deposit', 'loans.repay', 'savings_transactions.withdraw']] as $role => $codes) {
+    $in = "'" . implode("','", $codes) . "'"; $who = $role === 'accountant' ? 'accountant' : 'General Manager';
+    $steps[] = ["Let the $who take deposits and loan repayments", $new, "INSERT INTO role_permissions (tenant_id, role_id, permission_id) SELECT r.tenant_id, r.id, p.id FROM roles r JOIN permissions p ON p.code IN ($in) WHERE r.code = '$role' AND r.tenant_id NOT IN ($wide) AND NOT EXISTS (SELECT 1 FROM role_permissions x WHERE x.tenant_id = r.tenant_id AND x.role_id = r.id AND x.permission_id = p.id)"];
+    $steps[] = ["Give the starting role of the $who the same rights", $new, "INSERT INTO role_template_permissions (role_template_id, permission_id) SELECT r.id, p.id FROM role_templates r JOIN permissions p ON p.code IN ($in) WHERE r.code = '$role' AND NOT EXISTS (SELECT 1 FROM role_template_permissions x WHERE x.role_template_id = r.id AND x.permission_id = p.id)"];
+}
+$steps[] = ['Officers no longer close their own till', $new, "DELETE x FROM role_permissions x JOIN roles r ON r.tenant_id = x.tenant_id AND r.id = x.role_id AND r.code = 'cashier' JOIN permissions p ON p.id = x.permission_id AND p.code = 'teller_sessions.close' WHERE r.tenant_id NOT IN ($wide)"];
+$steps[] = ['The same for the starting role Officer', $new, "DELETE x FROM role_template_permissions x JOIN role_templates r ON r.id = x.role_template_id AND r.code = 'cashier' JOIN permissions p ON p.id = x.permission_id AND p.code = 'teller_sessions.close'"];
+$steps[] = ['Record schema version 1.7.1', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.7.1', 'The General Manager and the accountant take deposits too; tills close with the business day; a reversal can bring cash back from the vault')"];
+
 $n = 0;
 foreach ($steps as [$what, $needed, $sql]) {
     if (!$needed) { continue; } $n++; echo ($check ? 'Would do: ' : 'Doing: ') . "$what\n";
     if (!$check) { try { $db->exec($sql); } catch (PDOException $x) { stop("$what failed: " . $x->getMessage() . "\nEarlier steps are kept. Correct the cause and run this again."); } }
 }
+if ($plain) { echo "\nThe everyday database account cannot see the protections (triggers), so they are listed as missing. Add --admin-user to check them as well.\n"; }
 echo $n === 0 ? "Nothing to change. The database is up to date.\n" : ($check ? "\n$n change(s) needed. Make a backup, then run this again with --admin-user.\n" : "\nDone. $n change(s) made.\n");

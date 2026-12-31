@@ -40,7 +40,7 @@ Linux cron, using your own paths:
 * * * * * php /var/www/kudix/jobs/messages.php
 ```
 
-Without the messages job, SMS wait until someone chooses **Send waiting SMS now** under **SMS settings**; that page warns when messages wait longer than five minutes. Emails to institutions wait for **Send waiting now** in the same way, and **no birthday wishes are written at all**.
+Without the messages job, SMS wait until someone chooses **Send waiting SMS now** on the page **SMS** of the institution; that page warns when messages wait longer than five minutes. Emails to institutions wait for **Send waiting now** in the same way, and **no birthday wishes are written at all**.
 
 Run each command once by hand to check it. The platform dashboard warns when the subscription job has not finished in the last 36 hours. Errors are in the private `logs` folder.
 
@@ -127,7 +127,7 @@ What an institution needs before it can use a provider:
 | MTN Mobile Money | A merchant agreement in Ghana, approval to go live, a subscription key, API user and API key for each of Collections and Disbursements, the name of the target environment, and permission for the server's internet address if MTN asks for it |
 | Paystack | An approved Ghana business account, the secret key, transfers switched on for payouts, and the alert address entered in its settings |
 | Telecel Cash, AT Money | A merchant contract with API documents. The connection is filled in from those documents: addresses, field names and the words that mean paid or failed |
-| SMS gateway | An account with credit, an approved sender ID, the API key and the address for sending. Each institution enters them under **SMS settings**. KUDIX prepares the call for Arkesel, mNotify and Hubtel from the address, for links that contain the phone and message, and otherwise sends JSON with the key as a bearer token; other details can be corrected under **Connections**. None of these has been tried with a real account |
+| SMS gateway | One account of KUDIX for all institutions, with credit, the API key and the address for sending. **The Super Admin enters them once** under **Administration**, then **SMS**; institutions cannot. Every SMS carries the name of the institution as its sender, at most 11 letters. Most providers must approve each name first, so ask for it when an institution joins. The short names stand on the same page. KUDIX prepares the call for Arkesel, mNotify and Hubtel from the address, for links that contain the phone and message, and otherwise sends JSON with the key as a bearer token; other details can be corrected under **Technical settings** there. None of these has been tried with a real account |
 | Email server | Server name, port, username and password |
 
 Start with the provider's **test** environment. Send one small payment each way, and compare it under **Provider reconciliation**, before customers use it.

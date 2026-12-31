@@ -4,7 +4,8 @@
 //  * The guaranteed fund account holds the customer's own money. It earns nothing and never leaves the institution without approval.
 //  * A loan needs a share of its amount in the guaranteed fund, set on the loan product. That share is held from the moment the application is
 //    submitted until the loan is paid, refused or withdrawn. The held part cannot be taken out.
-//  * When a customer cannot pay, the guaranteed fund pays the loan. With the three roles this is posted at once and the approvers are told; otherwise it needs approval.
+//  * When a customer cannot pay, the guaranteed fund pays the loan. The General Manager must approve that. When the General Manager enters it, it is posted at once.
+//  * The guaranteed fund is paid back in cash only to a customer without a loan to pay, and only after approval.
 
 const GF_FIRST_NUMBER = '100000001000';
 /** Gives a new customer both accounts. Call inside attempt(). Returns [loan repayment number, guaranteed fund number]. */

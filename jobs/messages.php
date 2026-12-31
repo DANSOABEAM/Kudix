@@ -218,13 +218,15 @@ function choice(string $name, string $label, array $options, mixed $value = '', 
     foreach ($options as $k => $v) { $o .= '<option value="' . e($k) . '"' . ((string) $k === (string) $value ? ' selected' : '') . '>' . e($v) . '</option>'; }
     return "<div class=\"k-field\"><label class=\"form-label\" for=\"$id\">" . e($label) . "</label><select class=\"form-select\" id=\"$id\" name=\"" . e($name) . '"' . (!empty($attr['required']) ? ' required' : '') . ">$o</select>" . ($help !== '' ? '<div class="form-text">' . e($help) . '</div>' : '') . '</div>';
 }
+/** Only the end of a bank account number is shown outside the page of the account itself. */
+function mask_account(?string $n): string { $n = (string) $n; return mb_strlen($n) > 4 ? '•••• ' . mb_substr($n, -4) : $n; }
 function badge(string $status): string
 {
     $good = ['active', 'paid', 'resolved', 'published', 'approved', 'success', 'posted', 'executed', 'verified', 'held', 'disbursed', 'applied']; $warn = ['trial', 'grace', 'pending', 'invited', 'issued', 'part_paid', 'open', 'in_progress', 'waiting', 'requested', 'read_only', 'draft', 'submitted', 'pending_close', 'dormant', 'incomplete', 'due', 'initiated', 'in_review', 'pending_disbursement']; $bad = ['suspended', 'overdue', 'expired', 'locked', 'denied', 'failed', 'rejected', 'reversed', 'frozen', 'missed', 'in_arrears', 'written_off'];
     return '<span class="k-status ' . (in_array($status, $good, true) ? 'is-good' : (in_array($status, $bad, true) ? 'is-bad' : (in_array($status, $warn, true) ? 'is-warn' : ''))) . '">' . e(ucfirst(str_replace('_', ' ', $status))) . '</span>';
 }
 /** Returns [page number, SQL limit text]. */
-function paging(int $total, int $per = 25): array { $pages = max(1, (int) ceil($total / $per)); $p = min($pages, max(1, (int) input('page', 8, $_GET))); return [$p, $pages, " LIMIT $per OFFSET " . ($p - 1) * $per]; }
+function paging(int $total, int $per = 25): array { if (defined('KUDIX_EXCEL')) { $GLOBALS['kudixExcelAll'] = max($total, $GLOBALS['kudixExcelAll'] ?? 0); return [1, 1, ' LIMIT 5000']; } $pages = max(1, (int) ceil($total / $per)); $p = min($pages, max(1, (int) input('page', 8, $_GET))); return [$p, $pages, " LIMIT $per OFFSET " . ($p - 1) * $per]; }
 function pager(int $page, int $pages, array $filters): string
 {
     if ($pages < 2) { return ''; }
@@ -253,7 +255,7 @@ function check_box(string $name, string $label, bool $on = false, string $value 
 // Notices inside KUDIX for staff, and birthday wishes. By the owner's rule a customer gets a message on their birthday and at no other time.
 //
 //  * A message is written in the same transaction as the event, so it exists only when the event was saved. A job sends it afterwards.
-//  * Nothing is written unless the institution switched the message on, has a working provider and the customer agreed to that channel.
+//  * Nothing is written unless the Super Admin switched SMS (or the mail server) on, the institution has not switched the message off, and the customer agreed to that channel.
 //  * The dedupe key makes a repeated event queue its message once.
 
 // Event => [name, what the text may contain, starting text]. Every text may also use {name}, {institution} and {date}.
@@ -273,34 +275,44 @@ function agreed_to(int $t, int $customer, string $channel): bool { return (int) 
 function tell_customer(int $t, string $event, int $customer, array|callable $vars, string $key, ?string $phone = null): void
 {
     if (!isset(MESSAGE_EVENTS[$event])) { return; }
-    static $on = []; $at = "$t:$event";
-    $on[$at] ??= q("SELECT m.id, m.channel, m.subject, m.body, MIN(i.id) AS integration FROM message_templates m JOIN payment_providers p ON p.category = m.channel JOIN tenant_integrations i ON i.tenant_id = m.tenant_id AND i.provider_id = p.id AND i.is_active = 1 WHERE m.tenant_id = ? AND m.event_code = ? AND m.is_active = 1 GROUP BY m.id, m.channel, m.subject, m.body", [$t, $event])->fetchAll();
+    static $on = []; $at = "$t:$event"; if (!isset($on[$at])) { $on[$at] = []; foreach (message_ways() as $way) { $m = message_text($t, $event, $way); if ($m !== null) { $on[$at][] = $m + ['channel' => $way]; } } }
     if ($on[$at] === []) { return; }
     $c = one('SELECT c.display_name, c.phone, c.email, t.name AS institution, s.business_date FROM customers c JOIN tenants t ON t.id = c.tenant_id JOIN tenant_settings s ON s.tenant_id = c.tenant_id WHERE c.tenant_id = ? AND c.id = ?', [$t, $customer]); if ($c === null) { return; }
     $fill = static function () use (&$vars, $c): array { return ($vars = is_callable($vars) ? $vars() : $vars) + ['name' => $c['display_name'], 'institution' => $c['institution'], 'date' => (new DateTimeImmutable($c['business_date']))->format(date_style())]; };
     foreach ($on[$at] as $m) {
         $to = $phone !== null ? ($m['channel'] === 'sms' ? $phone : '') : (string) $c[$m['channel'] === 'sms' ? 'phone' : 'email']; if ($to === '' || !agreed_to($t, $customer, $m['channel'])) { continue; }
         $all = $fill();
-        queue_message($t, $m['channel'], $to, $m['subject'] === null ? null : fill_text($m['subject'], $all), fill_text($m['body'], $all), ['integration' => $m['integration'], 'template' => $m['id'], 'customer' => $customer, 'key' => $event . ':' . $m['channel'] . ':' . $key]);
+        queue_message($t, $m['channel'], $to, $m['subject'] === null ? null : fill_text($m['subject'], $all), fill_text($m['body'], $all), ['template' => $m['id'], 'customer' => $customer, 'key' => $event . ':' . $m['channel'] . ':' . $key]);
     }
 }
 /** Tells customers that a receipt was taken back. $who: [customer, amount with currency, account or loan number] for each of them. */
 function tell_cancelled(int $t, string $receipt, string $by, array $who): void { foreach ($who as [$customer, $amount, $account]) { tell_customer($t, 'receipt.cancelled', (int) $customer, ['amount' => $amount, 'receipt' => $receipt, 'account' => $account], "$by:$customer"); } }
-/** The institution's working SMS connection, and whether staff notices also go out by SMS. */
+/** Ways a message can leave KUDIX now. The Super Admin sets both up once for all institutions. */
+function message_ways(): array
+{
+    static $w = null; if ($w === null) { $s = q("SELECT setting_key, setting_value FROM platform_settings WHERE setting_key IN ('sms_on','mail_server')")->fetchAll(PDO::FETCH_KEY_PAIR); $w = [...(($s['sms_on'] ?? '') === '1' ? ['sms'] : []), ...(!empty($GLOBALS['config']['mail']['host']) || ($s['mail_server'] ?? '') !== '' ? ['email'] : [])]; } return $w;
+}
+/** What an institution sends for an event, or null when it is switched off. An SMS goes out with the usual wording until the institution changes it. An email must be switched on first. */
+function message_text(int $t, string $event, string $way): ?array
+{
+    $m = one("SELECT id, subject, body, is_active FROM message_templates WHERE tenant_id = ? AND event_code = ? AND channel = ? AND locale = 'en'", [$t, $event, $way]);
+    if ($m === null) { return $way === 'sms' ? ['id' => null, 'subject' => null, 'body' => MESSAGE_EVENTS[$event][2]] : null; } return $m['is_active'] ? $m : null;
+}
+/** Whether SMS can be sent, and whether the institution also wants the notices at the bell sent by SMS. Null while SMS is off. */
 function sms_route(int $t): ?array
 {
-    static $r = []; if (!array_key_exists($t, $r)) { $i = one("SELECT i.id, i.settings FROM tenant_integrations i JOIN payment_providers p ON p.id = i.provider_id AND p.code = 'sms_http' WHERE i.tenant_id = ? AND i.is_active = 1 ORDER BY i.id LIMIT 1", [$t]); $r[$t] = $i === null ? null : ['id' => (int) $i['id'], 'staff' => (json_decode((string) $i['settings'], true)['staff'] ?? '') === '1']; } return $r[$t];
+    static $r = []; if (!array_key_exists($t, $r)) { $r[$t] = !in_array('sms', message_ways(), true) ? null : ['staff' => (int) q("SELECT is_active FROM message_templates WHERE tenant_id = ? AND event_code = 'staff.notice' AND channel = 'sms' AND locale = 'en'", [$t])->fetchColumn() === 1]; } return $r[$t];
 }
 /** Writes one message to the queue. $o: integration, template, customer, user, key. Returns false when the same message was queued before. */
 function queue_message(int $t, string $channel, string $to, ?string $subject, string $body, array $o): bool
 {
     return q("INSERT INTO message_logs (tenant_id, integration_id, template_id, customer_id, user_id, channel, recipient, subject, body, status, next_attempt_at, dedupe_key) VALUES (?,?,?,?,?,?,?,?,?, 'queued', UTC_TIMESTAMP(), ?) ON DUPLICATE KEY UPDATE id = id", [$t, $o['integration'] ?? null, $o['template'] ?? null, $o['customer'] ?? null, $o['user'] ?? null, $channel, $to, $subject === null ? null : mb_substr($subject, 0, 190), mb_substr($body, 0, 4000), isset($o['key']) ? substr($o['key'], 0, 120) : null])->rowCount() === 1;
 }
-/** A notice for one staff member, shown at the bell. It also goes to their phone when the institution chose that under SMS settings. */
+/** A notice for one staff member, shown at the bell. It also goes to their phone when the institution chose that under SMS. */
 function notify_user(int $t, int $user, string $title, string $body, ?string $link = null): void
 {
     q('INSERT INTO notifications (tenant_id, user_id, title, body, link) VALUES (?,?,?,?,?)', [$t, $user, mb_substr($title, 0, 190), mb_substr($body, 0, 500), $link]); $sms = sms_route($t); if ($sms === null || !$sms['staff']) { return; }
-    $u = one("SELECT u.phone, n.name FROM users u JOIN tenants n ON n.id = u.tenant_id WHERE u.tenant_id = ? AND u.id = ? AND u.status = 'active'", [$t, $user]); if ((string) ($u['phone'] ?? '') !== '') { queue_message($t, 'sms', $u['phone'], null, mb_substr($u['name'] . ': ' . $title . '. ' . $body, 0, 300), ['integration' => $sms['id'], 'user' => $user]); }
+    $u = one("SELECT u.phone, n.name FROM users u JOIN tenants n ON n.id = u.tenant_id WHERE u.tenant_id = ? AND u.id = ? AND u.status = 'active'", [$t, $user]); if ((string) ($u['phone'] ?? '') !== '') { queue_message($t, 'sms', $u['phone'], null, mb_substr($u['name'] . ': ' . $title . '. ' . $body, 0, 300), ['user' => $user]); }
 }
 /** A notice for everyone who holds all these permissions for the branch, except one person. No branch means whole-institution reach only. */
 function notify_holders(int $t, array $permissions, ?int $branch, string $title, string $body, ?string $link = null, ?int $except = null): void
@@ -504,6 +516,40 @@ function send_sms(array $i, string $to, string $text, string $id): array
 }
 // KUDIX:BLOCK PROVIDERS END
 
+// KUDIX:BLOCK SMS START
+// The one SMS connection of KUDIX. The Super Admin sets it up once, and every institution sends through it under its own name.
+
+/** The connection as saved, with its key, or null when none was saved. 'on' says whether it is in use. */
+function sms_gateway(): ?array
+{
+    $v = q("SELECT setting_value FROM platform_settings WHERE setting_key = 'sms_gateway'")->fetchColumn(); if (!is_string($v) || $v === '') { return null; } $on = q("SELECT setting_value FROM platform_settings WHERE setting_key = 'sms_on'")->fetchColumn() === '1';
+    try { $x = json_decode(decrypt_secret($v, 'platform_sms'), true); } catch (Throwable) { $x = null; }
+    if (!is_array($x) || !is_array($x['set'] ?? null)) { kudix_log('error', 'The saved SMS key can no longer be read. The Super Admin must enter it again.'); return ['id' => null, 'set' => [], 'secret' => [], 'unreadable' => true, 'on' => false, 'notice' => '', 'tested_at' => null, 'result' => null]; }
+    return $x + ['id' => null, 'secret' => [], 'unreadable' => false, 'on' => $on, 'notice' => '', 'tested_at' => null, 'result' => null];
+}
+/**
+ * The name an institution's SMS come from: as the Super Admin wrote it, otherwise made from the institution's own name.
+ * Phone networks show at most 11 letters and numbers. A longer name loses words such as Microfinance and Limited first, then keeps the whole words that fit.
+ */
+function sms_name(string $name, ?string $own = null): string
+{
+    if (trim((string) $own) !== '') { return trim((string) $own); }
+    $tidy = static fn(string $v): string => trim((string) preg_replace('/\s+/', ' ', $v)); $n = $tidy((string) preg_replace('/[^A-Za-z0-9]+/', ' ', str_replace(["'", '’'], '', strtr($name, ['é' => 'e', 'è' => 'e', 'É' => 'E', 'ɛ' => 'e', 'Ɛ' => 'E', 'ɔ' => 'o', 'Ɔ' => 'O', 'ŋ' => 'n', 'á' => 'a', 'ó' => 'o', 'ö' => 'o', 'ü' => 'u', 'í' => 'i', 'ñ' => 'n']))));
+    if (strlen($n) > 11) { $short = $tidy((string) preg_replace('/\b(micro|finance|microfinance|financial|services?|savings|loans?|credit|susu|union|cooperative|company|co|limited|ltd|plc|enterprises?|ventures?|institution|group|ghana|the|and|of)\b/i', ' ', $n)); if (strlen($short) >= 3) { $n = $short; } }
+    if (strlen($n) > 11) { $fit = ''; foreach (explode(' ', $n) as $w) { if (strlen(trim("$fit $w")) > 11) { break; } $fit = trim("$fit $w"); } $n = strlen($fit) >= 3 ? $fit : substr($n, 0, 11); }
+    return strlen($n) >= 3 && preg_match('/[A-Za-z]/', $n) === 1 ? trim($n) : 'Institution';
+}
+/** Whether a name can stand as the sender of an SMS: 3 to 11 letters, numbers and simple signs, with at least one letter. */
+function sms_name_good(string $v): bool { return preg_match('/^(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9 .&_-]{1,9}[A-Za-z0-9.]$/', $v) === 1; }
+/** The connection ready to send for one institution, or null while SMS is off. */
+function sms_for(int $t): ?array
+{
+    static $g = false, $names = []; if ($g === false) { $g = sms_gateway(); } if ($g === null || !$g['on']) { return null; }
+    if (!isset($names[$t])) { $x = one('SELECT t.name, s.sms_sender FROM tenants t JOIN tenant_settings s ON s.tenant_id = t.id WHERE t.id = ?', [$t]); $names[$t] = sms_name((string) ($x['name'] ?? ''), $x['sms_sender'] ?? null); }
+    return ['set' => ['sender' => $names[$t]] + $g['set']] + $g;
+}
+// KUDIX:BLOCK SMS END
+
 // KUDIX:BLOCK MAIL START
 // Email through a mail server (SMTP), without other software.
 
@@ -559,7 +605,7 @@ function answer_then(string $page, callable $work): never
 // KUDIX:BLOCK MAIL END
 
 // KUDIX:BLOCK OUTBOX START
-// Sends waiting SMS and email. Used by the messages job, and by the button under SMS settings.
+// Sends waiting SMS and email. Used by the messages job, and by the button under SMS. SMS leave through the connection of the Super Admin, under the name of the institution; email through the platform's mail server.
 
 /** Sends what is waiting, for one institution or for all. Stops after $seconds. Returns [sent, not sent, true when another run is busy]. */
 function send_waiting(?int $only, int $seconds, int $most = 500): array
@@ -576,11 +622,11 @@ function send_waiting(?int $only, int $seconds, int $most = 500): array
             try {
                 if (q("UPDATE message_logs SET status = 'sending', attempts = attempts + 1 WHERE tenant_id = ? AND id = ? AND status = 'queued'", [$t, $id])->rowCount() !== 1) { continue; } $m = one('SELECT * FROM message_logs WHERE tenant_id = ? AND id = ?', [$t, $id]);
                 if ($m['customer_id'] !== null && !agreed_to($t, (int) $m['customer_id'], $m['channel'])) { q("UPDATE message_logs SET status = 'suppressed', provider_response = 'The customer no longer agrees.' WHERE tenant_id = ? AND id = ?", [$t, $id]); continue; }
-                $k = $t . $m['channel']; if (!array_key_exists($k, $routes)) { $x = q("SELECT i.id FROM tenant_integrations i JOIN payment_providers p ON p.id = i.provider_id AND p.category = ? WHERE i.tenant_id = ? AND i.is_active = 1 ORDER BY i.id LIMIT 1", [$m['channel'], $t])->fetchColumn(); $routes[$k] = $x === false ? null : integration($t, (int) $x, true); } $i = $routes[$k];
-                if ($i === null) { q("UPDATE message_logs SET status = 'queued', attempts = attempts - 1, next_attempt_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 MINUTE), provider_response = 'No connection is switched on.' WHERE tenant_id = ? AND id = ?", [$t, $id]); continue; }
-                [$ok, $number, $said, $again] = $m['channel'] === 'email' ? (static function () use ($i, $m, $t, $id): array { [$ok, $said, $again] = $i['unreadable'] ? [false, UNREADABLE, true] : smtp_send($i['set'] + $i['secret'], $m['recipient'], $m['subject'] ?? 'Message', $m['body'], "kudix-$t-$id"); return [$ok, null, $said, $again]; })() : send_sms($i, $m['recipient'], $m['body'], "$t-$id");
-                if ($ok) { q("UPDATE message_logs SET status = 'sent', integration_id = ?, provider_message_id = ?, provider_response = ?, sent_at = UTC_TIMESTAMP() WHERE tenant_id = ? AND id = ?", [$i['id'], $number === null ? null : mb_substr($number, 0, 120), mb_substr($said, 0, 500), $t, $id]); $done++; continue; }
-                $try = (int) $m['attempts']; $next = $again && $try < 5; q("UPDATE message_logs SET status = ?, integration_id = ?, next_attempt_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? MINUTE), provider_response = ? WHERE tenant_id = ? AND id = ?", [$next ? 'queued' : 'failed', $i['id'], [1, 5, 30, 120, 360][min($try, 5) - 1], mb_substr($said, 0, 500), $t, $id]); $failed++;
+                $k = $t . $m['channel']; if (!array_key_exists($k, $routes)) { $routes[$k] = $m['channel'] === 'sms' ? sms_for($t) : (($x = mail_server()) === null ? null : ['from_name' => (string) q('SELECT name FROM tenants WHERE id = ?', [$t])->fetchColumn()] + $x); } $i = $routes[$k];
+                if ($i === null) { q("UPDATE message_logs SET status = 'queued', attempts = attempts - 1, next_attempt_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 MINUTE), provider_response = 'KUDIX has not switched this on yet.' WHERE tenant_id = ? AND id = ?", [$t, $id]); continue; }
+                [$ok, $number, $said, $again] = $m['channel'] === 'email' ? (static function () use ($i, $m, $t, $id): array { [$ok, $said, $again] = smtp_send($i, $m['recipient'], $m['subject'] ?? 'Message', $m['body'], "kudix-$t-$id"); return [$ok, null, $said, $again]; })() : send_sms($i, $m['recipient'], $m['body'], "$t-$id");
+                if ($ok) { q("UPDATE message_logs SET status = 'sent', provider_message_id = ?, provider_response = ?, sent_at = UTC_TIMESTAMP() WHERE tenant_id = ? AND id = ?", [$number === null ? null : mb_substr($number, 0, 120), mb_substr($said, 0, 500), $t, $id]); $done++; continue; }
+                $try = (int) $m['attempts']; $next = $again && $try < 5; q("UPDATE message_logs SET status = ?, next_attempt_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? MINUTE), provider_response = ? WHERE tenant_id = ? AND id = ?", [$next ? 'queued' : 'failed', [1, 5, 30, 120, 360][min($try, 5) - 1], mb_substr($said, 0, 500), $t, $id]); $failed++;
             } catch (Throwable $x) { $failed++; kudix_log('error', "Tenant $t, message $id: " . get_class($x) . ': ' . $x->getMessage()); }
         }
     } finally { q("SELECT RELEASE_LOCK(CONCAT('kudix_messages_', MD5(DATABASE())))"); }
@@ -632,10 +678,10 @@ function write_birthdays(): int
             $now = new DateTimeImmutable('now', new DateTimeZone($r['timezone'])); if ($now->format('G') < 8 || $now->format('G') >= 20) { continue; }
             $year = $now->format('Y'); $days = [$now->format('m-d')]; if ($days[0] === '02-28' && $now->format('L') === '0') { $days[] = '02-29'; } $in = implode(',', array_fill(0, count($days), '?'));
             foreach (q("SELECT c.id FROM customers c JOIN customer_individuals i ON i.tenant_id = c.tenant_id AND i.customer_id = c.id WHERE c.tenant_id = ? AND c.status = 'active' AND DATE_FORMAT(i.date_of_birth, '%m-%d') IN ($in) AND YEAR(i.date_of_birth) < ? ORDER BY c.id", [$t, ...$days, $year])->fetchAll(PDO::FETCH_COLUMN) as $c) { tell_customer($t, 'customer.birthday', (int) $c, [], "$c:$year"); $n++; }
-            $sms = sms_route($t); $text = $sms === null ? null : one("SELECT id, body FROM message_templates WHERE tenant_id = ? AND event_code = 'staff.birthday' AND channel = 'sms' AND is_active = 1", [$t]);
+            $text = sms_route($t) === null ? null : message_text($t, 'staff.birthday', 'sms');
             foreach (q("SELECT id, full_name, phone FROM users WHERE tenant_id = ? AND status = 'active' AND DATE_FORMAT(date_of_birth, '%m-%d') IN ($in) AND YEAR(date_of_birth) < ? ORDER BY id", [$t, ...$days, $year])->fetchAll() as $u) {
                 if (one("SELECT id FROM notifications WHERE tenant_id = ? AND user_id = ? AND title = 'Happy birthday' AND created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 90 DAY)", [$t, $u['id']]) === null) { q("INSERT INTO notifications (tenant_id, user_id, title, body) VALUES (?,?, 'Happy birthday', ?)", [$t, $u['id'], 'Best wishes from everyone at ' . $r['name'] . '.']); }
-                if ($text !== null && (string) $u['phone'] !== '') { queue_message($t, 'sms', $u['phone'], null, fill_text($text['body'], ['name' => $u['full_name'], 'institution' => $r['name'], 'date' => $now->format(date_style())]), ['integration' => $sms['id'], 'template' => $text['id'], 'user' => (int) $u['id'], 'key' => "staff.birthday:sms:{$u['id']}:$year"]); } $n++;
+                if ($text !== null && (string) $u['phone'] !== '') { queue_message($t, 'sms', $u['phone'], null, fill_text($text['body'], ['name' => $u['full_name'], 'institution' => $r['name'], 'date' => $now->format(date_style())]), ['template' => $text['id'], 'user' => (int) $u['id'], 'key' => "staff.birthday:sms:{$u['id']}:$year"]); } $n++;
             }
         } catch (Throwable $x) { if ($x->getCode() !== '42S22') { kudix_log('error', "Birthdays of tenant $t: " . get_class($x) . ': ' . $x->getMessage()); } } // staff have no date of birth before schema 1.2.0
     }

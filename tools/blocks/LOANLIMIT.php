@@ -1,6 +1,6 @@
 
-// How many loans a customer may have at the same time, whatever is in the guaranteed fund. One must be finished before the next.
-const LOANS_AT_ONCE = 2;
+// A customer or group has one loan at a time, whatever is in the guaranteed fund. It must be fully repaid before the next is processed.
+const LOANS_AT_ONCE = 1;
 /**
  * What takes up a place, by customer id: loans that are not fully repaid, also when written off, and applications sent for approval.
  * A draft takes no place. $but is an application that is left out, with its loan: the one being worked on.
@@ -14,8 +14,8 @@ function loan_places(int $t, array $ids, int $but = 0): array
     foreach ($rows as $r) { $out[(int) $r['customer_id']][] = $r['name']; } return $out;
 }
 /** Says why there is no place for another loan. */
-function loan_limit_text(array $has): string { $last = array_pop($has); return 'This customer already has ' . (count($has) === 1 ? 'two' : count($has) + 1) . ' loans: ' . implode(', ', $has) . " and $last. One of them must be finished before another loan can be processed."; }
-/** Stops a third loan. Call inside attempt(): the customer is locked, so two people cannot take the last place at once. */
+function loan_limit_text(array $has): string { $one = count($has) === 1; return 'This customer already has ' . ($one ? (str_starts_with($has[0], 'application') ? 'an ' : 'loan ') . $has[0] : count($has) . ' loans: ' . implode(', ', $has)) . '. ' . ($one ? (str_starts_with($has[0], 'application') ? 'It must be finished or withdrawn' : 'It must be fully repaid') : 'All of them must be fully repaid') . ' before another loan can be processed.'; }
+/** Stops a second loan. Call inside attempt(): the customer is locked, so two people cannot take the place at once. */
 function need_loan_place(int $t, int $customer, int $but = 0): void
 {
     q('SELECT id FROM customers WHERE tenant_id = ? AND id = ? FOR UPDATE', [$t, $customer]); $has = loan_places($t, [$customer], $but)[$customer] ?? []; need(count($has) < LOANS_AT_ONCE, loan_limit_text($has));

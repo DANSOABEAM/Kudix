@@ -164,7 +164,11 @@ erDiagram
 | `teller_cash_counts` | Count by denomination | T |
 | `teller_exceptions` | Authorised shortages and overages | T I |
 | `cash_transactions` | All cash movements | T B I |
-| `cash_transfers` | Two-sided vault and till transfers | T B |
+| `cash_transfers` | Transfers between bank accounts, vaults and tills, with each step and its person | T B |
+| `cash_counts` | Counts of vaults and tills, with what should have been there | T B I |
+| `cash_count_lines` | Notes and coins of a count | T I |
+| `cash_cases` | Shortages and overages that are looked into | T B |
+| `cash_case_notes` | What was explained, found, proposed and decided | T I |
 | `agents` | Agent registration, territory and limits | T B |
 | `agent_wallets` | Agent balances | T |
 | `agent_transactions` | Agent activity | T B I |
@@ -241,7 +245,7 @@ The mail server and the switches for institution emails are rows in `platform_se
 ### Changed in version 1.3.0 (guaranteed fund, areas, reconciliation)
 | Change | Reason |
 |---|---|
-| Table `areas` | The areas of an institution, each with a branch and a cashier |
+| Table `areas` | The areas of an institution, each with a branch and an officer |
 | Table `customer_guarantors` | The guarantor of a customer with picture, ID, phone, work and address |
 | Table `deposit_reconciliations` | Who checked a guaranteed fund deposit or a loan repayment, with the result. Rows cannot be changed or removed |
 | `customers.loan_account_number`, `customers.area_id` | The loan repayment account number and the area |
@@ -252,7 +256,7 @@ The mail server and the switches for institution emails are rows in `platform_se
 ### Changed in version 1.3.1 (call over report)
 | Change | Reason |
 |---|---|
-| Table `cashier_bankings` | What each cashier sent to the bank for a day |
+| Table `cashier_bankings` | What each officer sent to the bank for a day |
 
 ### Changed in version 1.3.2 (cash sent to the bank)
 | Change | Reason |
@@ -276,7 +280,7 @@ The mail server and the switches for institution emails are rows in `platform_se
 |---|---|
 | `areas.agent_user_id` | A second person who may receive the cash of customers in the area |
 | `cashier_bankings` now records cash handed in | No column changed. Rows are written once, as received, with the journal from till to vault. Bank account and slip stay empty; older rows keep theirs |
-| `kyc.review` for the roles Accountant and Cashier | KYC is approved on the page where the documents are added |
+| `kyc.review` for the roles Accountant and Officer | KYC is approved on the page where the documents are added |
 
 ### Changed in version 1.3.6 (missing cash)
 | Change | Reason |
@@ -307,9 +311,43 @@ No table or column changed.
 | `fee_required` and `fee_used` on `loan_applications` and `group_loans` | How much of the paid fee an application uses. Empty `fee_required`: not asked yet |
 | Collection `before_application` in `fee_definitions` | The fee is not taken from the loan |
 | Table `fund_transfers`; method `transfer` in `loan_repayments`; mapping `transfer.clearing` (account 1350) | Money of a wrong entry that was moved to the right account. The clearing account ends at nothing after every transfer |
-| `cashier_bankings.fee_amount` | Fees are part of the cash that a cashier hands in |
+| `cashier_bankings.fee_amount` | Fees are part of the cash that an officer hands in |
 | Permission `fund_transfers.create` | For the General Manager alone |
 | `idempotency_keys.result_reference` holds 4,000 characters | One sheet of a group has a receipt for each member |
+
+### Changed in version 1.5.0 (SMS for every institution)
+| Change | Reason |
+|---|---|
+| `tenant_settings.sms_sender` | The name of the institution on an SMS, at most 11 characters. Empty: KUDIX shortens the institution's name |
+| Platform settings `sms_gateway` (encrypted) and `sms_on` | The Super Admin sets SMS up once. Connections of kind SMS and email in `tenant_integrations` are switched off and no longer used |
+
+### Changed in version 1.6.0 (Treasury)
+| Change | Reason |
+|---|---|
+| `cash_transfers`: kinds for every way between bank, vault and till; states pending approval, approved, dispatched, posted, rejected, cancelled, reversed; purpose, approver, sender, carrier, receiver, bank slip, who closed it and why | One record for the whole way of a transfer. A trigger allows only the valid next state, and refuses a receiver who sent the cash or added the slip |
+| `bank_accounts.branch_id` | A bank account may belong to one branch. Empty: all branches use it |
+| `cash_accounts.deputy_user_id` | A second officer of a vault, beside `custodian_user_id` |
+| Tables `cash_counts` and `cash_count_lines` | Counts during the day. Rows cannot be changed or removed |
+| Tables `cash_cases` and `cash_case_notes` | Every difference is explained, looked into and decided. Notes cannot be changed or removed |
+| Rules `cash.case_stop` and `cash.vault_count` | Off until an institution switches them on |
+| `approval_policies` is now used | Up to three approvals for a kind of transfer, by branch and amount. Empty: one approval |
+| Existing rows | A transfer that was on its way becomes `approved`; shortages and overages that nobody has cleared become open cases |
+
+### Changed in version 1.7.0 (disbursement record)
+| Change | Reason |
+|---|---|
+| `loan_disbursements`: `cash_account_id`, `bank_account_id`, `bank_reference` | The till, vault or bank account that the money left, to compare with the accounting and the bank statement |
+| `loan_disbursements`: `officer_user_id`, `received_by`, `received_id` | The officer in charge on that day, who took the money and the ID that was shown |
+| Trigger `trg_loan_disbursements_bu` | A posted record allows only the step to `reversed` |
+| Older payouts | Till, bank account, reference and officer are filled in from the entries that exist. Who received the money stays empty, because nobody wrote it down |
+| Role template General Manager gets `loans.disburse` | To pay out loans that somebody else approved |
+| The role `cashier` is now called **Officer** | Only the name changed. The code `cashier` and columns such as `cashier_user_id` stay |
+
+### Changed in version 1.7.1 (deposits by managers, tills close with the day)
+| Change | Reason |
+|---|---|
+| `cashier_bankings`: the checks on amounts allow a row where all amounts are negative or zero | An entry reversed after its cash was confirmed takes the cash out of the vault again. Mixed signs stay refused, and rows still cannot be changed or removed |
+| Role templates and existing roles of institutions with the three roles | General Manager and accountant may take deposits and loan repayments; the accountant may enter and pay guaranteed fund withdrawals; officers no longer close tills. Other institutions keep their roles |
 
 ## 4. Key constraints
 

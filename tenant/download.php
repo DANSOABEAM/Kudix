@@ -3,7 +3,7 @@ declare(strict_types=1);
 /**
  * KUDIX MICRO BANKING: tenant/download.php
  * Serves private files after an authorization check.
- * Permission: any signed-in account (logo); kyc.view (customer_document); expenses.view (expense_receipt)
+ * Permission: any signed-in account (logo); kyc.view (customer_document); expenses.view (expense_receipt); vault staff of the branch, and the person who made it (transfer_slip, case_file)
  *
  * Complete page. Blocks marked KUDIX:BLOCK are identical in every page; edit them in
  * tools/blocks/ and run "php tools/sync_blocks.php --write".
@@ -37,7 +37,7 @@ function kudix_stop(int $status, string $title, string $message): never
 {
     while (ob_get_level() > 0) { ob_end_clean(); }
     if (!headers_sent()) { http_response_code($status); header('Content-Type: text/html; charset=UTF-8'); }
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . e($title) . ' | KUDIX</title><link rel="icon" type="image/png" href="../assets/images/icon-48.png"><link rel="stylesheet" href="../assets/vendor/bootstrap/bootstrap.min.css"><link rel="stylesheet" href="../assets/css/kudix.css?v=' . (int) @filemtime(dirname(__DIR__) . '/assets/css/kudix.css') . '"></head><body class="k-stop"><main><span class="k-plate is-kudix"><span class="k-logo"><img src="../assets/images/logo.png" width="880" height="323" alt="KUDIX Micro Banking"></span></span><h1>' . e($title) . '</h1><p>' . e($message) . '</p><p class="k-ref">Reference ' . KUDIX_REQUEST_ID . '</p><a class="btn btn-primary" href="dashboard.php">Go to dashboard</a></main></body></html>';
+    echo '<!doctype html><html lang="en"' . (($_COOKIE['kudix_theme'] ?? '') === 'dark' ? ' data-theme="dark"' : '') . '><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . e($title) . ' | KUDIX</title><link rel="icon" type="image/png" href="../assets/images/icon-48.png"><link rel="stylesheet" href="../assets/vendor/bootstrap/bootstrap.min.css"><link rel="stylesheet" href="../assets/css/kudix.css?v=' . (int) @filemtime(dirname(__DIR__) . '/assets/css/kudix.css') . '"></head><body class="k-stop"><main><span class="k-plate is-kudix"><span class="k-logo"><img src="../assets/images/logo.png" width="880" height="323" alt="KUDIX Micro Banking"></span></span><h1>' . e($title) . '</h1><p>' . e($message) . '</p><p class="k-ref">Reference ' . KUDIX_REQUEST_ID . '</p><a class="btn btn-primary" href="dashboard.php">Go to dashboard</a></main></body></html>';
     exit;
 }
 
@@ -336,6 +336,12 @@ if ($type === 'logo') {
     $file = one('SELECT receipt_path AS storage_path, reference AS original_name, branch_id, created_by FROM expenses WHERE tenant_id = ? AND id = ? AND receipt_path IS NOT NULL', [$me['tenant_id'], $id]);
     if ($file !== null && !($scope === 'tenant' || ($scope === 'branch' && in_array((int) $file['branch_id'], array_map('intval', $me['branch_ids']), true)) || ($scope === 'own' && (int) $file['created_by'] === (int) $me['id']))) { $file = null; }
     if ($file !== null) { $file['original_name'] .= '.' . pathinfo($file['storage_path'], PATHINFO_EXTENSION); }
+} elseif ($type === 'transfer_slip') {
+    $file = one('SELECT x.slip_path AS storage_path, x.slip_name AS original_name, x.slip_sha256 AS sha256, x.branch_id, x.created_by, x.slip_by, z.branch_id AS to_branch FROM cash_transfers x LEFT JOIN cash_accounts z ON z.tenant_id = x.tenant_id AND z.id = x.to_cash_account_id WHERE x.tenant_id = ? AND x.id = ? AND x.slip_path IS NOT NULL', [$me['tenant_id'], $id]);
+    if ($file !== null) { $allowed = ((($me['permissions']['cash.view'] ?? '') === 'tenant' || (($me['permissions']['cash.view'] ?? '') === 'branch' && array_intersect([(int) $file['branch_id'], (int) ($file['to_branch'] ?? 0)], array_map('intval', $me['branch_ids'])) !== [])) && (can('cash.transfer') || can('cash.approve') || can('reports_cash.view'))) || in_array((int) $me['id'], [(int) $file['created_by'], (int) $file['slip_by']], true); audit('cash_transfer.slip_viewed', $allowed ? 'success' : 'denied', ['branch_id' => $file['branch_id'], 'target_type' => 'cash_transfer', 'target_id' => $id]); if (!$allowed) { $file = null; } }
+} elseif ($type === 'case_file') {
+    $file = one('SELECT n.file_path AS storage_path, n.file_name AS original_name, n.file_sha256 AS sha256, n.created_by, k.branch_id FROM cash_case_notes n JOIN cash_cases k ON k.tenant_id = n.tenant_id AND k.id = n.cash_case_id WHERE n.tenant_id = ? AND n.id = ? AND n.file_path IS NOT NULL', [$me['tenant_id'], $id]);
+    if ($file !== null) { $allowed = ((($me['permissions']['cash.view'] ?? '') === 'tenant' || (($me['permissions']['cash.view'] ?? '') === 'branch' && array_intersect([(int) $file['branch_id'], (int) ($file['to_branch'] ?? 0)], array_map('intval', $me['branch_ids'])) !== [])) && (can('cash.transfer') || can('cash.approve') || can('reports_cash.view'))) || (int) $file['created_by'] === (int) $me['id']; audit('cash_case.file_viewed', $allowed ? 'success' : 'denied', ['branch_id' => $file['branch_id'], 'target_type' => 'cash_case_note', 'target_id' => $id]); if (!$allowed) { $file = null; } }
 } elseif ($type === 'guarantor') {
     // Guarantors are seen by the people who may see the customer they stand for.
     $c = one('SELECT g.photo_path, c.branch_id, c.assigned_officer_id, c.created_by FROM customer_guarantors g JOIN customers c ON c.tenant_id = g.tenant_id AND c.id = g.customer_id WHERE g.tenant_id = ? AND g.id = ? AND g.photo_path IS NOT NULL', [$me['tenant_id'], $id]); $scope = $me['permissions']['customers.view'] ?? '';

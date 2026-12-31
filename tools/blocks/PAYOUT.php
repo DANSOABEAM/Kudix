@@ -11,6 +11,21 @@ function loan_payers(int $t, array $l): array
     }
     return array_column(q('SELECT u.id, u.full_name FROM users u JOIN customers c ON c.tenant_id = u.tenant_id AND c.id = ? WHERE u.tenant_id = ? AND u.id IN (' . implode(',', $ids) . ') AND NOT (COALESCE(u.phone IN (c.phone, c.alt_phone), 0) OR COALESCE(u.email = c.email, 0)) ORDER BY u.full_name', [$l['customer_id'], $t])->fetchAll(), 'full_name', 'id');
 }
+/** Where the money for loans of a branch can come from: [value => label]. The own till, a vault for whoever also moves or approves cash, and the bank accounts. */
+function payout_sources(int $t, int $branch, ?array $teller): array
+{
+    $o = $teller !== null && bccomp((string) ($teller['withdrawal_limit'] ?? '1'), '0', 4) > 0 ? ['cash' => 'Cash from my till'] : []; $wide = static fn(string $p): bool => ($s = $GLOBALS['kudixAccount']['permissions'][$p] ?? null) === 'tenant' || ($s === 'branch' && in_array($branch, my_branches(), true));
+    if ($wide('cash.transfer') || $wide('cash.approve')) { foreach (q("SELECT id, name, balance, currency FROM cash_accounts WHERE tenant_id = ? AND branch_id = ? AND cash_type = 'vault' AND is_active = 1 ORDER BY name", [$t, $branch]) as $v) { $o['vault:' . $v['id']] = 'Cash from ' . $v['name'] . ', holds ' . money($v['balance'], $v['currency']); } }
+    foreach (q('SELECT id, bank_name, account_number FROM bank_accounts WHERE tenant_id = ? AND is_active = 1 AND (branch_id IS NULL OR branch_id = ?) ORDER BY bank_name, id', [$t, $branch]) as $b) { $o['bank:' . $b['id']] = 'Bank transfer from ' . $b['bank_name'] . ' ' . mask_account($b['account_number']); }
+    return isset($b) ? $o : $o + ['bank' => 'Bank transfer'];
+}
+/** Reads the chosen source. Returns [method, till or locked vault or null, bank account ID]. Call it inside the transaction, before the loan is locked. */
+function payout_from(int $t, array $day, int $branch, ?array $teller, string $choice): array
+{
+    if ($choice === 'savings') { return ['savings', null, 0]; } if ($choice === 'cash') { return ['cash', my_till($t, $day), 0]; } if ($choice === 'bank') { return ['bank', null, 0]; }
+    need(isset(payout_sources($t, $branch, $teller)[$choice]), 'Choose where the money comes from.'); [$kind, $id] = explode(':', $choice . ':');
+    return $kind === 'vault' ? ['cash', ['cash' => lock_cash($t, (int) $id), 'session' => null, 'teller' => null], 0] : ['bank', null, (int) $id];
+}
 /** Who can do it, in words: up to four names, for more people their roles. */
 function payer_names(int $t, array $who): string
 {

@@ -24,7 +24,7 @@
     [4, 7].forEach(rows => { const p = doc.createElement('div'); p.className = 'k-panel'; for (let n = 0; n < rows; n++) { p.append(doc.createElement('i')); } s.append(p); });
     content.append(s);
   }
-  const isFile = text => /csv|export|download/i.test(text);
+  const isFile = text => /csv|excel|export|download/i.test(text);
 
   /* A form shows a spinner on the button that was used, and is sent only once. What was typed stays visible. */
   function busy(form, button) {
@@ -93,18 +93,38 @@
     }
   }
 
+  /* ---------- Light or dark ----------
+     The choice is kept in this browser for a year, for every page of KUDIX. */
+  const theme = doc.getElementById('theme');
+  if (theme) {
+    theme.addEventListener('click', () => {
+      const dark = root.dataset.theme !== 'dark'; if (dark) { root.dataset.theme = 'dark'; } else { delete root.dataset.theme; }
+      theme.setAttribute('aria-pressed', String(dark));
+      doc.cookie = 'kudix_theme=' + (dark ? 'dark' : 'light') + '; path=' + new URL('..', location.href).pathname + '; max-age=31536000; samesite=lax' + (location.protocol === 'https:' ? '; secure' : '');
+      doc.dispatchEvent(new Event('kudix:theme'));
+    });
+  }
+
   /* ---------- Menus ---------- */
   doc.addEventListener('shown.bs.dropdown', ev => {
     const m = ev.target.parentElement.querySelector('.dropdown-menu');
     if (m && m.closest('.k-nav') && innerWidth >= 992 && m.getBoundingClientRect().right > root.clientWidth - 8) { m.classList.add('dropdown-menu-end'); }
   });
-  /* With one menu open, pointing at another opens that one. The click that follows leaves it open. */
-  let pointed = null;
-  window.addEventListener('click', ev => { const t = ev.target.closest && ev.target.closest('.k-nav .dropdown-toggle'); if (t && t === pointed && t.classList.contains('show')) { ev.preventDefault(); ev.stopImmediatePropagation(); } pointed = null; }, true);
-  doc.querySelectorAll('.k-nav .dropdown-toggle').forEach(t => t.addEventListener('pointerenter', ev => {
-    const open = ev.pointerType === 'mouse' && innerWidth >= 992 && doc.querySelector('.k-nav .dropdown-toggle.show');
-    if (open && open !== t) { bootstrap.Dropdown.getOrCreateInstance(open).hide(); bootstrap.Dropdown.getOrCreateInstance(t).show(); t.focus({ preventScroll: true }); pointed = t; } else { pointed = null; }
-  }));
+  /* Pointing at a menu opens it, and leaving it closes it. The click that follows leaves it open. The keyboard and a finger open menus by pressing, as before. */
+  let pointed = null, turn = 0;
+  const menus = [...doc.querySelectorAll('.k-nav .dropdown, .k-tools .dropdown')].map(box => [box, box.querySelector('.dropdown-toggle')]), fold = t => { if (t.classList.contains('show')) { bootstrap.Dropdown.getOrCreateInstance(t).hide(); } if (pointed === t) { pointed = null; } };
+  const unfold = t => {
+    if (t.classList.contains('show')) { return; } menus.forEach(([, x]) => { if (x !== t) { fold(x); } });
+    /* Bootstrap puts the keyboard on the button it opens. By mouse the keyboard stays where the person is typing. */
+    t.focus = () => {}; try { bootstrap.Dropdown.getOrCreateInstance(t).show(); } finally { delete t.focus; } pointed = t;
+  };
+  menus.forEach(([box, t]) => {
+    const wide = () => innerWidth >= 992 || !box.closest('.k-nav');
+    box.addEventListener('pointerenter', ev => { if (ev.pointerType !== 'mouse' || !wide()) { return; } clearTimeout(turn); turn = setTimeout(() => unfold(t), 90); });
+    box.addEventListener('pointerleave', ev => { if (ev.pointerType !== 'mouse' || !wide()) { return; } clearTimeout(turn); turn = setTimeout(() => fold(t), 240); });
+  });
+  window.addEventListener('click', ev => { const t = ev.target.closest && ev.target.closest('.dropdown-toggle'); if (t && t === pointed && t.classList.contains('show')) { ev.preventDefault(); ev.stopImmediatePropagation(); pointed = null; } }, true);
+  doc.addEventListener('keydown', ev => { if (ev.key === 'Escape' && pointed) { fold(pointed); } });
   const drawer = doc.getElementById('menu');
   if (drawer) { drawer.addEventListener('shown.bs.offcanvas', () => { const g = drawer.querySelector('.dropdown-toggle.active'); if (g) { bootstrap.Dropdown.getOrCreateInstance(g).show(); } }); }
 
@@ -147,11 +167,12 @@
     doc.addEventListener('keydown', ev => { if (ev.key === '/' && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.target.closest('input,textarea,select,[contenteditable]') && seek.offsetParent) { ev.preventDefault(); seek.focus(); seek.select(); } });
   }
 
-  /* ---------- An area brings its cashier and branch ---------- */
+  /* ---------- An area brings its officer and branch ---------- */
   doc.querySelectorAll('[data-areas]').forEach(box => {
     const map = JSON.parse(box.dataset.areas), area = box.querySelector('[name=area_id]'), who = box.querySelector('[name=officer]'), branch = box.closest('form').querySelector('select[name=branch_id]');
     const set = (list, v) => { if ([...list.options].some(o => o.value === String(v))) { list.value = String(v); } };
     area.addEventListener('change', () => { const a = map[area.value]; if (!a) { return; } set(who, a[0] || ''); if (branch) { set(branch, a[1]); } });
+    who.addEventListener('change', () => { if (area.value !== '' || who.value === '') { return; } const k = Object.keys(map).find(x => String(map[x][0]) === who.value); if (k) { set(area, k); if (branch) { set(branch, map[k][1]); } } });
   });
 
   /* ---------- Loan application: dates, instalments and the guaranteed fund follow each other. The server checks everything again. ---------- */
@@ -341,7 +362,7 @@
       try {
         const r = await ask('pulse.php'); if (r.status === 401) { ended(); return; } if (!r.ok) { throw new Error(); }
         const said = Date.parse(r.headers.get('Date')); if (said && Math.abs(said - Date.now() - ahead) > 3000) { ahead = said - Date.now(); }
-        const now = (await r.json()).mark; if (spots.length && (now !== mark || Date.now() - drawn > 60000)) { await draw(); mark = now; }
+        const said2 = await r.json(), now = said2.mark, day = badge.querySelector('.k-live-day'); if (day && said2.day) { day.textContent = 'Business date ' + said2.day; } if (spots.length && (now !== mark || Date.now() - drawn > 60000)) { await draw(); mark = now; }
         if (!over) { state('on'); }
       } catch (e) { state('off', 'Not live. Trying again'); next = 15000; } finally { asking = false; if (!over) { timer = setTimeout(tick, next); } }
     }

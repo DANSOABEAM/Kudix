@@ -12,7 +12,7 @@ const EXPENSE_EVERY = ['weekly' => 'Every week', 'monthly' => 'Every month', 'qu
 function expense_filter(string $scope, string $x = 'x'): array { return $scope === 'own' ? ["$x.created_by = ?", [(int) $GLOBALS['kudixAccount']['id']]] : branch_filter($scope, "$x.branch_id"); }
 /** Cash that an expense can be paid from: vaults and petty cash of the branch, and the signed-in person's own open till. */
 function expense_cash(int $t, int $branch): array { $me = (int) $GLOBALS['kudixAccount']['id']; return q("SELECT c.id, c.name, c.balance, c.cash_type FROM cash_accounts c WHERE c.tenant_id = ? AND c.branch_id = ? AND c.is_active = 1 AND (c.cash_type IN ('vault','petty_cash') OR (c.cash_type = 'till' AND EXISTS (SELECT 1 FROM tellers l JOIN teller_sessions s ON s.tenant_id = l.tenant_id AND s.teller_id = l.id AND s.status = 'open' WHERE l.tenant_id = c.tenant_id AND l.cash_account_id = c.id AND l.user_id = ?))) ORDER BY c.cash_type, c.name", [$t, $branch, $me])->fetchAll(); }
-function expense_banks(int $t): array { return array_column(q('SELECT id, CONCAT(bank_name, \', \', account_number) AS name FROM bank_accounts WHERE tenant_id = ? AND is_active = 1 ORDER BY bank_name, account_number', [$t])->fetchAll(), 'name', 'id'); }
+function expense_banks(int $t): array { return array_column(q('SELECT id, CONCAT(bank_name, \' •••• \', RIGHT(account_number, 4)) AS name FROM bank_accounts WHERE tenant_id = ? AND is_active = 1 ORDER BY bank_name, account_number', [$t])->fetchAll(), 'name', 'id'); }
 /** Locks and checks where money comes from or goes to. Returns way, cash account, till session, and the ledger line without its amount. */
 function money_place(int $t, array $day, int $branch, string $way, int $cash, int $bank): array
 {

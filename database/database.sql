@@ -231,6 +231,7 @@ CREATE TABLE `tenant_settings` (
   `brand_accent` VARCHAR(7) NULL DEFAULT NULL,
   `receipt_header` VARCHAR(255) NULL DEFAULT NULL,
   `receipt_footer` VARCHAR(255) NULL DEFAULT NULL,
+  `sms_sender` VARCHAR(11) NULL DEFAULT NULL COMMENT 'Name shown on SMS; empty: made from the name of the institution',
   `allow_interbranch` TINYINT(1) NOT NULL DEFAULT 1,
   `allow_self_approval` TINYINT(1) NOT NULL DEFAULT 0,
   `self_approval_max` DECIMAL(19,4) NULL DEFAULT NULL,
@@ -812,7 +813,7 @@ CREATE TABLE `areas` (
   CONSTRAINT `fk_areas_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_areas_cashier_user_id` FOREIGN KEY (`tenant_id`,`cashier_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_areas_agent_user_id` FOREIGN KEY (`tenant_id`,`agent_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Areas where the institution works, each with its cashier and agent';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Areas where the institution works, each with its officer and agent';
 
 CREATE TABLE `customers` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -1492,6 +1493,7 @@ CREATE TABLE `cash_accounts` (
   `cash_type` ENUM('till','vault','collector','petty_cash') NOT NULL DEFAULT 'till',
   `gl_account_id` BIGINT UNSIGNED NOT NULL,
   `custodian_user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `deputy_user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `currency` CHAR(3) NOT NULL,
   `balance` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `max_balance` DECIMAL(19,4) NULL DEFAULT NULL,
@@ -1505,6 +1507,7 @@ CREATE TABLE `cash_accounts` (
   CONSTRAINT `fk_cash_accounts_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_cash_accounts_gl_account_id` FOREIGN KEY (`tenant_id`,`gl_account_id`) REFERENCES `gl_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_cash_accounts_custodian_user_id` FOREIGN KEY (`tenant_id`,`custodian_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_accounts_deputy_user_id` FOREIGN KEY (`tenant_id`,`deputy_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `ck_cash_accounts_balance` CHECK (balance >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Vaults, tills and collector cash';
 
@@ -1583,6 +1586,27 @@ CREATE TABLE `teller_cash_counts` (
   CONSTRAINT `ck_teller_cash_counts_total` CHECK (line_total = denomination * quantity)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Count by denomination';
 
+CREATE TABLE `bank_accounts` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `bank_name` VARCHAR(150) NOT NULL,
+  `branch_name` VARCHAR(150) NULL DEFAULT NULL,
+  `branch_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `account_name` VARCHAR(190) NOT NULL,
+  `account_number` VARCHAR(60) NOT NULL,
+  `currency` CHAR(3) NOT NULL,
+  `gl_account_id` BIGINT UNSIGNED NOT NULL,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_bank_accounts_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_bank_accounts_bank_name_account_number` (`tenant_id`,`bank_name`,`account_number`),
+  CONSTRAINT `fk_bank_accounts_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_bank_accounts_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_bank_accounts_gl_account_id` FOREIGN KEY (`tenant_id`,`gl_account_id`) REFERENCES `gl_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Institution bank accounts';
+
 CREATE TABLE `cash_transfers` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `tenant_id` BIGINT UNSIGNED NOT NULL,
@@ -1591,7 +1615,7 @@ CREATE TABLE `cash_transfers` (
   `txn_date` DATE NOT NULL,
   `currency` CHAR(3) NOT NULL,
   `amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
-  `status` ENUM('initiated','pending_approval','approved','processing','posted','failed','reversed','cancelled') NOT NULL DEFAULT 'initiated',
+  `status` ENUM('initiated','pending_approval','approved','processing','posted','failed','reversed','cancelled','dispatched','rejected') NOT NULL DEFAULT 'pending_approval',
   `channel` ENUM('branch','field','agent','portal','mobile_money','bank','system') NOT NULL DEFAULT 'branch',
   `journal_entry_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `reversal_of_id` BIGINT UNSIGNED NULL DEFAULT NULL,
@@ -1602,10 +1626,25 @@ CREATE TABLE `cash_transfers` (
   `posted_by` BIGINT UNSIGNED NULL DEFAULT NULL,
   `posted_at` DATETIME NULL DEFAULT NULL,
   `notes` VARCHAR(500) NULL DEFAULT NULL,
-  `from_cash_account_id` BIGINT UNSIGNED NOT NULL,
-  `to_cash_account_id` BIGINT UNSIGNED NOT NULL,
+  `from_cash_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `to_cash_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `teller_session_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `transfer_type` ENUM('vault_to_till','till_to_vault','till_to_till','branch_transfer','bank_deposit','bank_withdrawal') NOT NULL DEFAULT 'vault_to_till',
+  `transfer_type` ENUM('vault_to_till','till_to_vault','till_to_till','branch_transfer','bank_deposit','bank_withdrawal','vault_to_vault') NOT NULL DEFAULT 'vault_to_till',
+  `from_bank_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `to_bank_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `purpose` VARCHAR(200) NULL DEFAULT NULL,
+  `carrier` VARCHAR(120) NULL DEFAULT NULL,
+  `dispatched_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `dispatched_at` DATETIME NULL DEFAULT NULL,
+  `bank_reference` VARCHAR(80) NULL DEFAULT NULL,
+  `bank_date` DATE NULL DEFAULT NULL,
+  `slip_path` VARCHAR(255) NULL DEFAULT NULL,
+  `slip_name` VARCHAR(255) NULL DEFAULT NULL,
+  `slip_sha256` CHAR(64) NULL DEFAULT NULL,
+  `slip_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `closed_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `closed_at` DATETIME NULL DEFAULT NULL,
+  `closed_reason` VARCHAR(500) NULL DEFAULT NULL,
   `received_by` BIGINT UNSIGNED NULL DEFAULT NULL,
   `received_at` DATETIME NULL DEFAULT NULL,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1615,6 +1654,9 @@ CREATE TABLE `cash_transfers` (
   UNIQUE KEY `uq_cash_transfers_reference` (`tenant_id`,`reference`),
   UNIQUE KEY `uq_cash_transfers_reversal_of_id` (`tenant_id`,`reversal_of_id`),
   KEY `ix_cash_transfers_status_txn_date` (`tenant_id`,`status`,`txn_date`),
+  KEY `ix_cash_transfers_from_status` (`tenant_id`,`from_cash_account_id`,`status`),
+  KEY `ix_cash_transfers_to_status` (`tenant_id`,`to_cash_account_id`,`status`),
+  KEY `ix_cash_transfers_from_bank` (`tenant_id`,`from_bank_account_id`,`status`),
   CONSTRAINT `fk_cash_transfers_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_cash_transfers_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_cash_transfers_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
@@ -1626,10 +1668,15 @@ CREATE TABLE `cash_transfers` (
   CONSTRAINT `fk_cash_transfers_to_cash_account_id` FOREIGN KEY (`tenant_id`,`to_cash_account_id`) REFERENCES `cash_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_cash_transfers_teller_session_id` FOREIGN KEY (`tenant_id`,`teller_session_id`) REFERENCES `teller_sessions` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_cash_transfers_received_by` FOREIGN KEY (`tenant_id`,`received_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_transfers_from_bank_account_id` FOREIGN KEY (`tenant_id`,`from_bank_account_id`) REFERENCES `bank_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_transfers_to_bank_account_id` FOREIGN KEY (`tenant_id`,`to_bank_account_id`) REFERENCES `bank_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_transfers_dispatched_by` FOREIGN KEY (`tenant_id`,`dispatched_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_transfers_slip_by` FOREIGN KEY (`tenant_id`,`slip_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_transfers_closed_by` FOREIGN KEY (`tenant_id`,`closed_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `ck_cash_transfers_reversal` CHECK (reversal_of_id IS NULL OR reversal_reason IS NOT NULL),
   CONSTRAINT `ck_cash_transfers_posted` CHECK (status NOT IN ('posted','reversed') OR (journal_entry_id IS NOT NULL AND posted_at IS NOT NULL)),
   CONSTRAINT `ck_cash_transfers_amount` CHECK (amount > 0),
-  CONSTRAINT `ck_cash_transfers_accounts` CHECK (from_cash_account_id <> to_cash_account_id)
+  CONSTRAINT `ck_cash_transfers_accounts` CHECK ((from_cash_account_id IS NULL) <> (from_bank_account_id IS NULL) AND (to_cash_account_id IS NULL) <> (to_bank_account_id IS NULL) AND (from_cash_account_id IS NOT NULL OR to_cash_account_id IS NOT NULL) AND (from_cash_account_id IS NULL OR to_cash_account_id IS NULL OR from_cash_account_id <> to_cash_account_id))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Vault, till and custodian transfers';
 
 CREATE TABLE `cash_transactions` (
@@ -1702,6 +1749,113 @@ CREATE TABLE `teller_exceptions` (
   CONSTRAINT `fk_teller_exceptions_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `ck_teller_exceptions_amount` CHECK (amount > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Authorised shortages and overages';
+
+CREATE TABLE `cash_counts` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `reference` VARCHAR(40) NOT NULL,
+  `cash_account_id` BIGINT UNSIGNED NOT NULL,
+  `teller_session_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `business_date` DATE NOT NULL,
+  `currency` CHAR(3) NOT NULL,
+  `opening` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `received` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `paid` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `on_the_way` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `expected` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `counted` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `difference` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `note` VARCHAR(500) NULL DEFAULT NULL,
+  `counted_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cash_counts_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_cash_counts_reference` (`tenant_id`,`reference`),
+  KEY `ix_cash_counts_account_date` (`tenant_id`,`cash_account_id`,`business_date`),
+  CONSTRAINT `fk_cash_counts_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_counts_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_counts_cash_account_id` FOREIGN KEY (`tenant_id`,`cash_account_id`) REFERENCES `cash_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_counts_teller_session_id` FOREIGN KEY (`tenant_id`,`teller_session_id`) REFERENCES `teller_sessions` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_counts_counted_by` FOREIGN KEY (`tenant_id`,`counted_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_cash_counts_expected` CHECK (expected = opening + received - paid - on_the_way),
+  CONSTRAINT `ck_cash_counts_difference` CHECK (difference = counted - expected)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Counts of vaults and tills during the day';
+
+CREATE TABLE `cash_count_lines` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `cash_count_id` BIGINT UNSIGNED NOT NULL,
+  `denomination` DECIMAL(19,4) NOT NULL,
+  `quantity` INT UNSIGNED NOT NULL,
+  `line_total` DECIMAL(19,4) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cash_count_lines_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_cash_count_lines_note` (`tenant_id`,`cash_count_id`,`denomination`),
+  CONSTRAINT `fk_cash_count_lines_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_count_lines_cash_count_id` FOREIGN KEY (`tenant_id`,`cash_count_id`) REFERENCES `cash_counts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_cash_count_lines_total` CHECK (line_total = denomination * quantity)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Notes and coins of a count';
+
+CREATE TABLE `cash_cases` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `reference` VARCHAR(40) NOT NULL,
+  `cash_account_id` BIGINT UNSIGNED NOT NULL,
+  `teller_session_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `cash_count_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `journal_entry_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `business_date` DATE NOT NULL,
+  `kind` ENUM('shortage','overage') NOT NULL,
+  `amount` DECIMAL(19,4) NOT NULL,
+  `staff_user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `status` ENUM('open','proposed','resolved') NOT NULL DEFAULT 'open',
+  `proposal` ENUM('written_off','recovered','found','kept','returned','entry') NULL DEFAULT NULL,
+  `proposed_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `proposed_at` DATETIME NULL DEFAULT NULL,
+  `decided_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `decided_at` DATETIME NULL DEFAULT NULL,
+  `created_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cash_cases_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_cash_cases_reference` (`tenant_id`,`reference`),
+  UNIQUE KEY `uq_cash_cases_cash_count_id` (`tenant_id`,`cash_count_id`),
+  UNIQUE KEY `uq_cash_cases_journal_entry_id` (`tenant_id`,`journal_entry_id`),
+  KEY `ix_cash_cases_status` (`tenant_id`,`status`,`cash_account_id`),
+  CONSTRAINT `fk_cash_cases_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_cash_account_id` FOREIGN KEY (`tenant_id`,`cash_account_id`) REFERENCES `cash_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_teller_session_id` FOREIGN KEY (`tenant_id`,`teller_session_id`) REFERENCES `teller_sessions` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_cash_count_id` FOREIGN KEY (`tenant_id`,`cash_count_id`) REFERENCES `cash_counts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_staff_user_id` FOREIGN KEY (`tenant_id`,`staff_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_proposed_by` FOREIGN KEY (`tenant_id`,`proposed_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_decided_by` FOREIGN KEY (`tenant_id`,`decided_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_cases_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_cash_cases_amount` CHECK (amount > 0),
+  CONSTRAINT `ck_cash_cases_decided` CHECK (status <> 'resolved' OR (decided_by IS NOT NULL AND proposal IS NOT NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Cash shortages and overages under investigation';
+
+CREATE TABLE `cash_case_notes` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `cash_case_id` BIGINT UNSIGNED NOT NULL,
+  `kind` ENUM('explanation','note','finding','proposal','sent_back','decision','adjustment') NOT NULL,
+  `body` VARCHAR(1000) NOT NULL,
+  `file_path` VARCHAR(255) NULL DEFAULT NULL,
+  `file_name` VARCHAR(255) NULL DEFAULT NULL,
+  `file_sha256` CHAR(64) NULL DEFAULT NULL,
+  `created_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cash_case_notes_tenant_row` (`tenant_id`,`id`),
+  KEY `ix_cash_case_notes_case` (`tenant_id`,`cash_case_id`,`id`),
+  CONSTRAINT `fk_cash_case_notes_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_case_notes_cash_case_id` FOREIGN KEY (`tenant_id`,`cash_case_id`) REFERENCES `cash_cases` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_cash_case_notes_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='What was said, found and decided about a cash difference';
 
 -- --------------------------------------------------------------------
 -- SAVINGS AND SUSU
@@ -2479,6 +2633,12 @@ CREATE TABLE `loan_disbursements` (
   `net_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `savings_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `teller_session_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `cash_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `bank_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `bank_reference` VARCHAR(100) NULL DEFAULT NULL,
+  `officer_user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `received_by` VARCHAR(150) NULL DEFAULT NULL,
+  `received_id` VARCHAR(100) NULL DEFAULT NULL,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -2497,6 +2657,9 @@ CREATE TABLE `loan_disbursements` (
   CONSTRAINT `fk_loan_disbursements_loan_id` FOREIGN KEY (`tenant_id`,`loan_id`) REFERENCES `loans` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_disbursements_savings_account_id` FOREIGN KEY (`tenant_id`,`savings_account_id`) REFERENCES `savings_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_disbursements_teller_session_id` FOREIGN KEY (`tenant_id`,`teller_session_id`) REFERENCES `teller_sessions` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_disbursements_cash_account_id` FOREIGN KEY (`tenant_id`,`cash_account_id`) REFERENCES `cash_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_disbursements_bank_account_id` FOREIGN KEY (`tenant_id`,`bank_account_id`) REFERENCES `bank_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_loan_disbursements_officer_user_id` FOREIGN KEY (`tenant_id`,`officer_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `ck_loan_disbursements_reversal` CHECK (reversal_of_id IS NULL OR reversal_reason IS NOT NULL),
   CONSTRAINT `ck_loan_disbursements_posted` CHECK (status NOT IN ('posted','reversed') OR (journal_entry_id IS NOT NULL AND posted_at IS NOT NULL)),
   CONSTRAINT `ck_loan_disbursements_amount` CHECK (amount > 0),
@@ -3158,25 +3321,6 @@ CREATE TABLE `agent_commissions` (
 -- BANKING, EXPENSES AND FIXED DEPOSITS
 -- --------------------------------------------------------------------
 
-CREATE TABLE `bank_accounts` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `tenant_id` BIGINT UNSIGNED NOT NULL,
-  `bank_name` VARCHAR(150) NOT NULL,
-  `branch_name` VARCHAR(150) NULL DEFAULT NULL,
-  `account_name` VARCHAR(190) NOT NULL,
-  `account_number` VARCHAR(60) NOT NULL,
-  `currency` CHAR(3) NOT NULL,
-  `gl_account_id` BIGINT UNSIGNED NOT NULL,
-  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_bank_accounts_tenant_row` (`tenant_id`,`id`),
-  UNIQUE KEY `uq_bank_accounts_bank_name_account_number` (`tenant_id`,`bank_name`,`account_number`),
-  CONSTRAINT `fk_bank_accounts_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_bank_accounts_gl_account_id` FOREIGN KEY (`tenant_id`,`gl_account_id`) REFERENCES `gl_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Institution bank accounts';
-
 CREATE TABLE `cashier_bankings` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `tenant_id` BIGINT UNSIGNED NOT NULL,
@@ -3214,10 +3358,10 @@ CREATE TABLE `cashier_bankings` (
   CONSTRAINT `fk_cashier_bankings_bank_account_id` FOREIGN KEY (`tenant_id`,`bank_account_id`) REFERENCES `bank_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_cashier_bankings_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_cashier_bankings_decided_by` FOREIGN KEY (`tenant_id`,`decided_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `ck_cashier_bankings_parts` CHECK (gf_amount IS NULL OR (gf_amount >= 0 AND loan_amount >= 0 AND fee_amount >= 0 AND amount = gf_amount + loan_amount + fee_amount)),
-  CONSTRAINT `ck_cashier_bankings_amount` CHECK (amount >= 0),
-  CONSTRAINT `ck_cashier_bankings_shortage` CHECK (shortage >= 0 AND shortage <= amount AND (shortage = 0 OR decision_note IS NOT NULL))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Collections a cashier handed in: guaranteed fund, loan repayments and fees. The accountant confirmed them against the entries of the day. Older rows may be bank slips';
+  CONSTRAINT `ck_cashier_bankings_parts` CHECK (gf_amount IS NULL OR (amount = gf_amount + loan_amount + fee_amount AND ((gf_amount >= 0 AND loan_amount >= 0 AND fee_amount >= 0) OR (gf_amount <= 0 AND loan_amount <= 0 AND fee_amount <= 0)))),
+  CONSTRAINT `ck_cashier_bankings_amount` CHECK (amount >= 0 OR shortage = 0),
+  CONSTRAINT `ck_cashier_bankings_shortage` CHECK (shortage >= 0 AND (shortage = 0 OR (shortage <= amount AND decision_note IS NOT NULL)))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Collections an officer handed in: guaranteed fund, loan repayments and fees. The accountant confirmed them against the entries of the day. Older rows may be bank slips';
 
 CREATE TABLE `bank_statement_lines` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -3935,14 +4079,14 @@ END$$
 
 CREATE TRIGGER trg_cash_transfers_bi BEFORE INSERT ON `cash_transfers` FOR EACH ROW
 BEGIN
-  IF NEW.status = 'reversed' THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a transaction cannot be created as reversed';
+  IF NEW.status NOT IN ('pending_approval','posted') OR (NEW.status = 'posted' AND NEW.reversal_of_id IS NULL) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a cash transfer starts as a request';
   END IF;
   IF NEW.status = 'posted' THEN
     IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
     END IF;
-    IF NEW.reversal_of_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `cash_transfers` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
+    IF NOT EXISTS (SELECT 1 FROM `cash_transfers` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: reversal does not match an original posted transaction';
     END IF;
     SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
@@ -3951,47 +4095,75 @@ END$$
 
 CREATE TRIGGER trg_cash_transfers_bu BEFORE UPDATE ON `cash_transfers` FOR EACH ROW
 BEGIN
-  IF OLD.status IN ('posted','reversed') THEN
-    IF NOT (OLD.`id` <=> NEW.`id`
+  IF NOT (OLD.`id` <=> NEW.`id`
         AND OLD.`tenant_id` <=> NEW.`tenant_id`
         AND OLD.`branch_id` <=> NEW.`branch_id`
         AND CAST(OLD.`reference` AS BINARY) <=> CAST(NEW.`reference` AS BINARY)
-        AND OLD.`txn_date` <=> NEW.`txn_date`
         AND CAST(OLD.`currency` AS BINARY) <=> CAST(NEW.`currency` AS BINARY)
         AND OLD.`amount` <=> NEW.`amount`
         AND OLD.`channel` <=> NEW.`channel`
+        AND OLD.`created_by` <=> NEW.`created_by`
+        AND OLD.`created_at` <=> NEW.`created_at`
+        AND OLD.`from_cash_account_id` <=> NEW.`from_cash_account_id`
+        AND OLD.`to_cash_account_id` <=> NEW.`to_cash_account_id`
+        AND OLD.`from_bank_account_id` <=> NEW.`from_bank_account_id`
+        AND OLD.`to_bank_account_id` <=> NEW.`to_bank_account_id`
+        AND OLD.`transfer_type` <=> NEW.`transfer_type`
+        AND CAST(OLD.`purpose` AS BINARY) <=> CAST(NEW.`purpose` AS BINARY)
+        AND CAST(OLD.`notes` AS BINARY) <=> CAST(NEW.`notes` AS BINARY)) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: the amount, places and purpose of a cash transfer cannot be changed';
+  END IF;
+  IF OLD.status IN ('posted','reversed','cancelled','rejected','failed') THEN
+    IF NOT (OLD.`txn_date` <=> NEW.`txn_date`
         AND OLD.`journal_entry_id` <=> NEW.`journal_entry_id`
         AND OLD.`reversal_of_id` <=> NEW.`reversal_of_id`
         AND CAST(OLD.`reversal_reason` AS BINARY) <=> CAST(NEW.`reversal_reason` AS BINARY)
-        AND OLD.`created_by` <=> NEW.`created_by`
         AND OLD.`approved_by` <=> NEW.`approved_by`
         AND OLD.`approved_at` <=> NEW.`approved_at`
         AND OLD.`posted_by` <=> NEW.`posted_by`
         AND OLD.`posted_at` <=> NEW.`posted_at`
-        AND CAST(OLD.`notes` AS BINARY) <=> CAST(NEW.`notes` AS BINARY)
-        AND OLD.`from_cash_account_id` <=> NEW.`from_cash_account_id`
-        AND OLD.`to_cash_account_id` <=> NEW.`to_cash_account_id`
         AND OLD.`teller_session_id` <=> NEW.`teller_session_id`
-        AND OLD.`transfer_type` <=> NEW.`transfer_type`
         AND OLD.`received_by` <=> NEW.`received_by`
         AND OLD.`received_at` <=> NEW.`received_at`
-        AND OLD.`created_at` <=> NEW.`created_at`) THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: posted transactions cannot be changed';
+        AND CAST(OLD.`carrier` AS BINARY) <=> CAST(NEW.`carrier` AS BINARY)
+        AND OLD.`dispatched_by` <=> NEW.`dispatched_by`
+        AND OLD.`dispatched_at` <=> NEW.`dispatched_at`
+        AND CAST(OLD.`bank_reference` AS BINARY) <=> CAST(NEW.`bank_reference` AS BINARY)
+        AND OLD.`bank_date` <=> NEW.`bank_date`
+        AND CAST(OLD.`slip_path` AS BINARY) <=> CAST(NEW.`slip_path` AS BINARY)
+        AND CAST(OLD.`slip_name` AS BINARY) <=> CAST(NEW.`slip_name` AS BINARY)
+        AND CAST(OLD.`slip_sha256` AS BINARY) <=> CAST(NEW.`slip_sha256` AS BINARY)
+        AND OLD.`slip_by` <=> NEW.`slip_by`
+        AND OLD.`closed_by` <=> NEW.`closed_by`
+        AND OLD.`closed_at` <=> NEW.`closed_at`
+        AND CAST(OLD.`closed_reason` AS BINARY) <=> CAST(NEW.`closed_reason` AS BINARY)) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: finished cash transfers cannot be changed';
     END IF;
     IF NEW.status <> OLD.status AND NOT (OLD.status = 'posted' AND NEW.status = 'reversed'
         AND EXISTS (SELECT 1 FROM `cash_transfers` WHERE tenant_id = OLD.tenant_id AND reversal_of_id = OLD.id AND status = 'posted')) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction can only change through a posted reversal';
     END IF;
-  ELSE
-    IF OLD.status IN ('failed','cancelled') OR NEW.status = 'reversed' THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: transaction status change is not allowed';
+  ELSEIF NEW.status <> OLD.status THEN
+    IF NOT ((OLD.status = 'pending_approval' AND NEW.status IN ('approved','rejected','cancelled'))
+        OR (OLD.status = 'approved' AND NEW.status IN ('dispatched','cancelled'))
+        OR (OLD.status = 'dispatched' AND NEW.status IN ('posted','cancelled'))) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a cash transfer cannot skip a step';
+    END IF;
+    IF NEW.status = 'approved' AND (NEW.approved_by IS NULL OR NEW.approved_by <=> NEW.created_by) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: someone else must approve a cash transfer';
+    END IF;
+    IF NEW.status = 'dispatched' AND (NEW.dispatched_by IS NULL OR NEW.dispatched_at IS NULL) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: say who sent the cash';
     END IF;
     IF NEW.status = 'posted' THEN
       IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
       END IF;
-      IF NEW.reversal_of_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `cash_transfers` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: reversal does not match an original posted transaction';
+      IF NEW.received_by IS NULL OR NEW.received_by <=> NEW.dispatched_by OR NEW.received_by <=> NEW.slip_by THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: someone else must receive the cash';
+      END IF;
+      IF NEW.transfer_type IN ('bank_deposit','bank_withdrawal') AND (NEW.bank_reference IS NULL OR NEW.bank_date IS NULL OR NEW.slip_path IS NULL) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a bank movement needs its bank slip';
       END IF;
       SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
     END IF;
@@ -4001,6 +4173,64 @@ END$$
 CREATE TRIGGER trg_cash_transfers_bd BEFORE DELETE ON `cash_transfers` FOR EACH ROW
 BEGIN
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: financial transactions cannot be deleted';
+END$$
+
+CREATE TRIGGER trg_cash_counts_bu BEFORE UPDATE ON `cash_counts` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash_counts is append-only';
+END$$
+
+CREATE TRIGGER trg_cash_counts_bd BEFORE DELETE ON `cash_counts` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash_counts is append-only';
+END$$
+
+CREATE TRIGGER trg_cash_count_lines_bu BEFORE UPDATE ON `cash_count_lines` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash_count_lines is append-only';
+END$$
+
+CREATE TRIGGER trg_cash_count_lines_bd BEFORE DELETE ON `cash_count_lines` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash_count_lines is append-only';
+END$$
+
+CREATE TRIGGER trg_cash_case_notes_bu BEFORE UPDATE ON `cash_case_notes` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash_case_notes is append-only';
+END$$
+
+CREATE TRIGGER trg_cash_case_notes_bd BEFORE DELETE ON `cash_case_notes` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash_case_notes is append-only';
+END$$
+
+CREATE TRIGGER trg_cash_cases_bu BEFORE UPDATE ON `cash_cases` FOR EACH ROW
+BEGIN
+  IF OLD.status = 'resolved' OR NOT (OLD.`id` <=> NEW.`id`
+        AND OLD.`tenant_id` <=> NEW.`tenant_id`
+        AND OLD.`branch_id` <=> NEW.`branch_id`
+        AND CAST(OLD.`reference` AS BINARY) <=> CAST(NEW.`reference` AS BINARY)
+        AND OLD.`cash_account_id` <=> NEW.`cash_account_id`
+        AND OLD.`teller_session_id` <=> NEW.`teller_session_id`
+        AND OLD.`cash_count_id` <=> NEW.`cash_count_id`
+        AND OLD.`business_date` <=> NEW.`business_date`
+        AND OLD.`kind` <=> NEW.`kind`
+        AND OLD.`amount` <=> NEW.`amount`
+        AND OLD.`staff_user_id` <=> NEW.`staff_user_id`
+        AND OLD.`created_by` <=> NEW.`created_by`
+        AND OLD.`created_at` <=> NEW.`created_at`
+        AND (OLD.journal_entry_id IS NULL OR OLD.journal_entry_id <=> NEW.journal_entry_id)) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: what was found in a cash difference cannot be changed';
+  END IF;
+  IF NEW.status = 'resolved' AND (OLD.status <> 'proposed' OR NEW.decided_by <=> OLD.proposed_by OR NEW.decided_by <=> OLD.staff_user_id) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: someone else must decide a cash difference';
+  END IF;
+END$$
+
+CREATE TRIGGER trg_cash_cases_bd BEFORE DELETE ON `cash_cases` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: cash differences cannot be deleted';
 END$$
 
 CREATE TRIGGER trg_cash_transactions_bi BEFORE INSERT ON `cash_transactions` FOR EACH ROW
@@ -4448,6 +4678,12 @@ BEGIN
         AND OLD.`net_amount` <=> NEW.`net_amount`
         AND OLD.`savings_account_id` <=> NEW.`savings_account_id`
         AND OLD.`teller_session_id` <=> NEW.`teller_session_id`
+        AND OLD.`cash_account_id` <=> NEW.`cash_account_id`
+        AND OLD.`bank_account_id` <=> NEW.`bank_account_id`
+        AND CAST(OLD.`bank_reference` AS BINARY) <=> CAST(NEW.`bank_reference` AS BINARY)
+        AND OLD.`officer_user_id` <=> NEW.`officer_user_id`
+        AND CAST(OLD.`received_by` AS BINARY) <=> CAST(NEW.`received_by` AS BINARY)
+        AND CAST(OLD.`received_id` AS BINARY) <=> CAST(NEW.`received_id` AS BINARY)
         AND OLD.`created_at` <=> NEW.`created_at`) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: posted transactions cannot be changed';
     END IF;
@@ -5625,19 +5861,19 @@ WHERE r.code = 'platform_billing';
 INSERT INTO `role_templates` (`code`,`name`,`description`,`default_scope`) VALUES
 ('general_manager','General Manager','Customers, loan applications and approvals, accounting requests; manages areas, staff and settings','tenant'),
 ('accountant','Accountant','Customers, loan applications and approvals, accounts, journals, periods, statements, cash funding and reconciliation','tenant'),
-('cashier','Cashier','Customers, loan applications, guaranteed fund deposits, loan repayments, own PAR and deposit reconciliation','tenant');
+('cashier','Officer','Customers, loan applications, guaranteed fund deposits, loan repayments, own PAR and deposit reconciliation','tenant');
 
 INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
 SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.scope = 'tenant' AND p.module NOT IN ('savings_products','savings_interest','susu_products','susu_accounts','susu_collections','susu_payouts','routes','remittances','fixed_deposits','agents','agent_services','agent_settlements')
- AND p.code NOT IN ('savings_accounts.create','savings_accounts.close','savings_transactions.deposit','savings_transactions.withdraw','savings_transactions.transfer','savings_transactions.charge','loans.repay','loans.disburse','teller_sessions.open','teller_sessions.close','loans.charge','loans.restructure','loans.write_off','cash.transfer','cash.reverse','expenses.create','expenses.post','expenses.reverse','other_income.create','other_income.post','other_income.reverse','budgets.create','budgets.edit','payments.create','journals.create','journals.post','journals.reverse')
+ AND p.code NOT IN ('savings_accounts.create','savings_accounts.close','savings_transactions.withdraw','savings_transactions.transfer','savings_transactions.charge','teller_sessions.open','teller_sessions.close','loans.charge','loans.restructure','loans.write_off','cash.transfer','cash.reverse','expenses.create','expenses.post','expenses.reverse','other_income.create','other_income.post','other_income.reverse','budgets.create','budgets.edit','payments.create','journals.create','journals.post','journals.reverse')
 WHERE r.code = 'general_manager';
 
 INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','approvals.view','approvals.approve','customers.view','customers.create','customers.edit','kyc.view','kyc.upload','kyc.review','customer_notes.view','customer_notes.create','savings_accounts.view','savings_transactions.view','loan_products.view','loan_applications.view','loan_applications.create','loan_applications.edit','loan_applications.assess','loan_applications.approve','loan_collateral.view','loan_collateral.create','loan_collateral.edit','loan_recovery.view','loan_recovery.create','loans.view','loans.approve','loans.disburse','loans.charge','loans.restructure','loans.write_off','loans.reverse','savings_transactions.reverse','tellers.view','teller_sessions.view','teller_sessions.approve','cash.view','cash.transfer','accounts.view','accounts.create','accounts.edit','gl_mappings.view','gl_mappings.edit','journals.view','journals.create','journals.approve','journals.post','journals.reverse','journals.export','periods.view','periods.create','periods.close','bank_accounts.view','bank_accounts.create','bank_accounts.edit','reconciliations.view','reconciliations.create','reconciliations.approve','expenses.view','expenses.create','expenses.post','expenses.reverse','expenses.export','other_income.view','other_income.create','other_income.post','other_income.reverse','budgets.view','budgets.create','budgets.edit','payments.view','payments.create','payments.reconcile','payments.export','deposit_checks.view','deposit_checks.create','reports_customers.view','reports_customers.export','reports_savings.view','reports_savings.export','reports_loans.view','reports_loans.export','reports_cash.view','reports_cash.export','reports_financial.view','reports_financial.export','support.view')
+SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','approvals.view','approvals.approve','customers.view','customers.create','customers.edit','kyc.view','kyc.upload','kyc.review','customer_notes.view','customer_notes.create','savings_accounts.view','savings_transactions.view','savings_transactions.deposit','savings_transactions.withdraw','loans.repay','loan_products.view','loan_applications.view','loan_applications.create','loan_applications.edit','loan_applications.assess','loan_applications.approve','loan_collateral.view','loan_collateral.create','loan_collateral.edit','loan_recovery.view','loan_recovery.create','loans.view','loans.approve','loans.disburse','loans.charge','loans.restructure','loans.write_off','loans.reverse','savings_transactions.reverse','tellers.view','teller_sessions.view','teller_sessions.approve','cash.view','cash.transfer','accounts.view','accounts.create','accounts.edit','gl_mappings.view','gl_mappings.edit','journals.view','journals.create','journals.approve','journals.post','journals.reverse','journals.export','periods.view','periods.create','periods.close','bank_accounts.view','bank_accounts.create','bank_accounts.edit','reconciliations.view','reconciliations.create','reconciliations.approve','expenses.view','expenses.create','expenses.post','expenses.reverse','expenses.export','other_income.view','other_income.create','other_income.post','other_income.reverse','budgets.view','budgets.create','budgets.edit','payments.view','payments.create','payments.reconcile','payments.export','deposit_checks.view','deposit_checks.create','reports_customers.view','customers.export','savings_accounts.export','savings_transactions.export','loan_applications.export','loans.export','reports_customers.export','reports_savings.view','reports_savings.export','reports_loans.view','reports_loans.export','reports_cash.view','reports_cash.export','reports_financial.view','reports_financial.export','support.view')
 WHERE r.code = 'accountant';
 
 INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','customers.view','customers.create','customers.edit','kyc.view','kyc.upload','kyc.review','customer_notes.view','customer_notes.create','loan_products.view','loan_applications.view','loan_applications.create','loan_applications.edit','loan_applications.assess','loans.view','loans.repay','loans.disburse','loan_collateral.view','loan_collateral.create','loan_collateral.edit','loan_recovery.view','loan_recovery.create','savings_accounts.view','savings_transactions.view','savings_transactions.deposit','savings_transactions.withdraw','savings_transactions.reverse','loans.reverse','teller_sessions.view','teller_sessions.open','teller_sessions.close','cash.view','payments.view','payments.create','deposit_checks.view','deposit_checks.create','reports_loans.view','reports_loans.export','support.view')
+SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','customers.view','customers.create','customers.edit','kyc.view','kyc.upload','kyc.review','customer_notes.view','customer_notes.create','loan_products.view','loan_applications.view','loan_applications.create','loan_applications.edit','loan_applications.assess','loans.view','loans.repay','loans.disburse','loan_collateral.view','loan_collateral.create','loan_collateral.edit','loan_recovery.view','loan_recovery.create','savings_accounts.view','savings_transactions.view','savings_transactions.deposit','savings_transactions.withdraw','savings_transactions.reverse','loans.reverse','teller_sessions.view','teller_sessions.open','cash.view','payments.view','payments.create','deposit_checks.view','deposit_checks.create','reports_loans.view','reports_loans.export','support.view')
 WHERE r.code = 'cashier';
 
 -- Starter chart of accounts: an editable template that needs accountant review.
@@ -5794,12 +6030,16 @@ INSERT INTO `schema_versions` (`version`,`description`) VALUES
 ('1.1.0','PIN for phone banking'),
 ('1.2.0','Emails to institutions and staff birthdays'),
 ('1.3.0','Guaranteed fund, areas, guarantors and deposit reconciliation'),
-('1.3.1','Call over report: what each cashier sent to the bank'),
-('1.3.2','Cash that cashiers take to the bank, with the slip for the accountant'),
+('1.3.1','Call over report: what each officer sent to the bank'),
+('1.3.2','Cash that officers take to the bank, with the slip for the accountant'),
 ('1.3.3','Bank slips show guaranteed fund and loan repayments, to compare with the entries of the day'),
 ('1.3.4','Customer balances reconciled with their cards; the accountant approves loans too'),
-('1.3.5','Collections in cash only, by the cashier or agent of the area; everyone approves KYC'),
-('1.3.6','Missing cash of a cashier, accepted by the General Manager with a reason'),
+('1.3.5','Collections in cash only, by the officer or agent of the area; everyone approves KYC'),
+('1.3.6','Missing cash of an officer, accepted by the General Manager with a reason'),
 ('1.3.7','No online access for customers; customers get an SMS on their birthday only'),
 ('1.3.8','The guarantee fund is called guaranteed fund'),
-('1.4.0','Loans to groups with a loan for each member; fee paid before a loan is applied for; transfer of wrong entries by the General Manager');
+('1.4.0','Loans to groups with a loan for each member; fee paid before a loan is applied for; transfer of wrong entries by the General Manager'),
+('1.5.0','SMS set up once by the Super Admin, sent under the name of each institution'),
+('1.6.0','Treasury: cash transfers with approval, sending and receipt, bank slips, counts of vaults and tills, and investigation of cash differences'),
+('1.7.0','Loans paid out: place the money came from, bank reference, officer in charge and who received it; the role Cashier is called Officer'),
+('1.7.1','The General Manager and the accountant take deposits too; tills close with the business day; a reversal can bring cash back from the vault');

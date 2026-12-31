@@ -23,20 +23,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check(); require_permission("$prefix.export");
     $rows = q("SELECT created_at, actor_name, action, target_type, target_id, result, reason, ip_address, request_id FROM audit_logs WHERE $cond ORDER BY id DESC LIMIT 10000", $params)->fetchAll();
     $db->beginTransaction();
-    if (KUDIX_IS_TENANT) { q('INSERT INTO export_logs (tenant_id, user_id, report_code, format, filters, row_count, ip_address) VALUES (?,?,?,?,?,?,?)', [$me['tenant_id'], $me['id'], 'audit_logs', 'csv', json_encode($f), count($rows), client_ip()]); }
+    if (KUDIX_IS_TENANT) { q('INSERT INTO export_logs (tenant_id, user_id, report_code, format, filters, row_count, ip_address) VALUES (?,?,?,?,?,?,?)', [$me['tenant_id'], $me['id'], 'audit_logs', 'xlsx', json_encode($f), count($rows), client_ip()]); }
     audit('audit.exported', 'success', ['after' => ['filters' => $f, 'rows' => count($rows)]]);
     $db->commit();
-    while (ob_get_level() > 0) { ob_end_clean(); }
-    header('Content-Type: text/csv; charset=UTF-8'); header('Content-Disposition: attachment; filename="audit-log-' . gmdate('Ymd-His') . '.csv"');
-    $out = fopen('php://output', 'w'); fwrite($out, "\xEF\xBB\xBF");
-    // A leading quote stops spreadsheet programs running a cell as a formula.
-    $cell = static fn($v) => preg_match('/^[=+\-@\t\r]/', (string) $v) ? "'" . $v : (string) $v;
-    $line = static fn(array $r) => fputcsv($out, array_map($cell, $r), ',', '"', '');
-    $line([KUDIX_IS_TENANT ? $me['tenant_name'] : 'KUDIX platform', 'Audit log', 'Generated ' . local_time(gmdate('Y-m-d H:i:s')) . ' ' . $me['timezone']]);
-    $line(['Filters', 'From: ' . ($f['from'] ?: 'any'), 'To: ' . ($f['to'] ?: 'any'), 'Action: ' . ($f['action'] ?: 'any'), 'Result: ' . ($f['result'] ?: 'any')]);
-    $line(['Time', 'Person', 'Action', 'Target', 'Target ID', 'Result', 'Reason', 'Address', 'Reference']);
-    foreach ($rows as $r) { $r['created_at'] = local_time($r['created_at'], 'Y-m-d H:i:s'); $line(array_values($r)); }
-    fclose($out); exit;
+    foreach ($rows as &$r) { $r['created_at'] = local_time($r['created_at'], 'Y-m-d H:i:s'); } unset($r);
+    send_excel('audit-log', [KUDIX_IS_TENANT ? $me['tenant_name'] : 'KUDIX platform', 'Audit log', 'Generated ' . local_time(gmdate('Y-m-d H:i:s')) . ' ' . $me['timezone'], 'From: ' . ($f['from'] ?: 'any') . ', to: ' . ($f['to'] ?: 'any'), 'Action: ' . ($f['action'] ?: 'any') . ', result: ' . ($f['result'] ?: 'any')], ['Time', 'Person', 'Action', 'Target', 'Target ID', 'Result', 'Reason', 'Address', 'Reference'], $rows);
 }
 
 $per = 50; $total = (int) q("SELECT COUNT(*) FROM audit_logs WHERE $cond", $params)->fetchColumn();
@@ -52,7 +43,7 @@ page_start('Audit log', 'A permanent record of sign-ins and changes. Entries can
   <div><label class="form-label" for="result">Result</label><select class="form-select" id="result" name="result"><option value="">Any</option><?php foreach (['success' => 'Success', 'denied' => 'Denied', 'failed' => 'Failed'] as $k => $v): ?><option value="<?= $k ?>"<?= $f['result'] === $k ? ' selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select></div>
   <button class="btn btn-primary">Apply</button><a class="btn btn-link" href="audit_logs.php">Clear</a>
 </form>
-<section class="k-panel" data-live="list"><div class="k-panel-head"><h2><?= number_format($total) ?> <?= $total === 1 ? 'entry' : 'entries' ?></h2><?php if ($total > 0 && can("$prefix.export")): ?><form method="post" action="<?= $query() ?>"><?= csrf_field() ?><button class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-file-csv" aria-hidden="true"></i> Export CSV</button></form><?php endif; ?></div>
+<section class="k-panel" data-live="list"><div class="k-panel-head"><h2><?= number_format($total) ?> <?= $total === 1 ? 'entry' : 'entries' ?></h2><?php if ($total > 0 && can("$prefix.export")): ?><form method="post" action="<?= $query() ?>"><?= csrf_field() ?><button class="k-xls" title="Download this list for Excel"><i class="fa-solid fa-file-excel" aria-hidden="true"></i><span>Excel</span></button></form><?php endif; ?></div>
 <?php if ($rows === []): ?><p class="k-empty">No entries match these filters. Clear them to see everything.</p><?php else: ?>
 <div class="table-responsive"><table class="table"><thead><tr><th>Time</th><th>Person</th><th>Action</th><th>Target</th><th>Result</th><th>Address</th></tr></thead><tbody>
 <?php foreach ($rows as $r): ?><tr><td class="text-nowrap"><?= e(local_time($r['created_at'], date_style() . ', H:i:s')) ?></td><td><?= e($r['actor_name'] ?? ucfirst($r['actor_type'])) ?></td><td><?= e($r['action']) ?></td><td><?= e(trim(($r['target_type'] ?? '') . ' ' . ($r['target_id'] ?? ''))) ?></td><td><span class="k-status <?= $r['result'] === 'success' ? 'is-good' : 'is-bad' ?>"><?= e(ucfirst($r['result'])) ?></span></td><td><?= e($r['ip_address']) ?></td></tr><?php endforeach; ?>

@@ -15,14 +15,16 @@ function mark_slot(int $n, ?int $session): void
 function free_slot(): ?int { if (!KUDIX_SLOTS) { return null; } $open = open_slots(); foreach ([1, 2, 3, 4, 5] as $n) { if ($n !== KUDIX_SLOT && !isset($open[$n])) { return $n; } } return null; }
 
 mark_slot(KUDIX_SLOT, $kudixAccount === null ? null : (int) $kudixAccount['session_id']);
+$beside = $kudixAccount !== null && free_slot() !== null;
 if ($kudixAccount !== null && $_SERVER['REQUEST_METHOD'] !== 'POST' && !isset($_SESSION['pending'])) {
-    // Nobody is moved into an account by accident: the person chooses.
+    // Nobody is moved into an account by accident: the person chooses. With a free place in this browser the form below opens a second account beside the first.
     $free = free_slot(); if (isset($_GET['other']) && $free !== null) { redirect(slot_path($free) . 'login.php?i=' . rawurlencode((string) $kudixAccount['tenant_code'])); }
+    if ($free === null) {
     auth_start('You are signed in', 'as ' . $kudixAccount['full_name'] . (KUDIX_PORTAL === 'platform' ? '' : ', ' . $kudixAccount['tenant_name']) . '.'); ?>
 <a class="btn btn-primary btn-lg w-100" href="dashboard.php" autofocus>Continue as <?= e($kudixAccount['full_name']) ?></a>
-<?php if ($free !== null): ?><a class="btn btn-outline-primary btn-lg w-100 mt-2" href="login.php?other=1">Open another account</a><?php elseif (KUDIX_SLOTS): ?><p class="mt-3 mb-0 text-center">Five accounts are open in this browser. Sign out of one before you open another.</p><?php endif; ?>
+<?php if (KUDIX_SLOTS): ?><p class="mt-3 mb-0 text-center">Five accounts are open in this browser. Sign out of one before you open another.</p><?php endif; ?>
 <form method="post" action="logout.php" class="mt-2"><?= csrf_field() ?><button class="btn btn-link w-100">Sign out</button></form>
-<?php auth_end(); exit;
+<?php auth_end(); exit; }
 }
 const DUMMY_HASH = '$2y$10$zBXFZUF5NrZWfzqFxIZXvei36XbALycH4JJTi1ZbEowaoyh8DGzrm';
 $badLogin = 'Those details are not correct, or the account is temporarily locked. Check them and try again.';
@@ -129,7 +131,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $second = isset($_SESSION['pending']);
 $second ? auth_start('Enter your code', 'Open your authenticator app and enter the 6-digit code. You can also use a recovery code.')
         : auth_start('Sign in', KUDIX_IS_TENANT ? 'Use the institution code your administrator gave you.' : 'For authorised KUDIX staff only.');
-if ($kudixAccount !== null) { echo '<p class="text-center">' . e($kudixAccount['full_name']) . ' stays signed in.</p>'; }
+if ($beside && !$second) { echo '<div class="k-beside"><a class="btn btn-outline-primary w-100" href="dashboard.php">Continue as ' . e($kudixAccount['full_name']) . '</a><p>or sign in with another account. ' . e($kudixAccount['full_name']) . ' stays signed in.</p></div>'; }
+elseif ($kudixAccount !== null) { echo '<p class="text-center">' . e($kudixAccount['full_name']) . ' stays signed in.</p>'; }
 if ($problem !== null) { echo '<div class="alert alert-danger" role="alert"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span>' . e($problem) . '</span></div>'; }
 ?>
 <?php if ($second): ?>
@@ -152,8 +155,9 @@ if ($problem !== null) { echo '<div class="alert alert-danger" role="alert"><i c
     <div class="input-group"><input class="form-control form-control-lg" id="password" name="password" type="password" autocomplete="current-password" required><button class="btn btn-outline-secondary" type="button" id="showPassword" aria-label="Show password" aria-pressed="false"><i class="fa-solid fa-eye" aria-hidden="true"></i></button></div></div>
   <button class="btn btn-primary btn-lg w-100">Sign in</button>
   <p class="mt-3 text-center"><a href="forgot_password.php">Forgot your password?</a></p>
-  <?php if (KUDIX_IS_TENANT): ?><p class="text-center mb-0">Managing all institutions? <a href="../super_admin/login.php">Platform sign-in</a></p><?php endif; ?>
+  <?php if (KUDIX_IS_TENANT && !$beside): ?><p class="text-center mb-0">Managing all institutions? <a href="../super_admin/login.php">Platform sign-in</a></p><?php endif; ?>
 </form>
+<?php if ($beside): ?><form method="post" action="logout.php"><?= csrf_field() ?><button class="btn btn-link w-100">Sign out <?= e($kudixAccount['full_name']) ?></button></form><?php endif; ?>
 <script nonce="<?= KUDIX_NONCE ?>">
 document.getElementById('showPassword').addEventListener('click', function () {
   const p = document.getElementById('password'), show = p.type === 'password';

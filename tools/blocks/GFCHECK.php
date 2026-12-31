@@ -35,7 +35,7 @@ function gf_checks(int $t, array $ids): array
         }
         $covered = bccomp($r['needed'], '0', 4) > 0 && bccomp($r['balance'], $r['needed'], 4) >= 0; $places = $has[(int) $r['id']] ?? []; $state = $r['customer_type'] === 'group' && gf_only() && bccomp($r['needed'], '0', 4) === 0 ? 'group' : (count($places) >= LOANS_AT_ONCE ? 'full' : ($most !== null ? 'good' : ($covered ? 'held' : 'low'))); $share = $share === null ? null : rtrim(rtrim(bcadd($share, '0', 2), '0'), '.') . '%';
         $out[(int) $r['id']] = ['state' => $state, 'balance' => $r['balance'], 'free' => $r['free'], 'needed' => $r['needed'], 'covered' => $covered, 'places' => $places, 'most' => $most, 'least' => $least, 'share' => $share, 'account' => $r['status'] === 'active' ? $r['account_number'] : null,
-            'says' => match (true) { $state === 'group' => 'Each member has their own', $state === 'full' => 'Has ' . (count($places) === 2 ? 'two' : count($places)) . ' loans, no new one', $state === 'good' => 'Loan up to ' . money($most), $state === 'held' => 'Held for a loan', $r['account_number'] === null => 'No guaranteed fund account', $share === null => 'No loan product ready', default => "Below $share, no loan" }];
+            'says' => match (true) { $state === 'group' => 'Each member has their own', $state === 'full' => (str_starts_with($places[0], 'application') ? 'Has an application' : 'Has a loan') . ', no new one', $state === 'good' => 'Loan up to ' . money($most), $state === 'held' => 'Held for a loan', $r['account_number'] === null => 'No guaranteed fund account', $share === null => 'No loan product ready', default => "Below $share, no loan" }];
     }
     return $out;
 }

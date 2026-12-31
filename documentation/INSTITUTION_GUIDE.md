@@ -35,7 +35,7 @@ Choose where the person can work, their home branch and their role. You then rec
 
 | Situation | What to do on the person's page |
 |---|---|
-| Forgot their password | **Create password reset link**, valid for 1 hour |
+| Forgot their password | They choose **Forgot password** on the sign-in page and get a link by email. Or press **Email a password reset link**, valid for 1 hour. Both need their email address: enter it under **Details**, or let them enter it under **My security** |
 | Locked after wrong passwords | **Unlock now**, or wait for the lock to end |
 | Lost the phone used for two-factor | Confirm who they are, then **Turn off two-factor sign-in** |
 | Covering for a colleague | Give the role with an **Until** date; it stops by itself |
@@ -74,8 +74,8 @@ An administrator can appoint a teller without being able to handle money. For th
 - **Sign-in security** applies to all your staff.
 - **Approving your own entries** is off. Normally one person enters and another approves. If you are too small for that, you can allow one person to do both up to an amount you choose. The page counts how often it has been used.
 - **Customers and transactions** decides whether customers need approved KYC before opening an account, and whether they may use any branch.
-- **SMS settings**, its own page under **Administration** and under your name, takes the API key, URL and sender ID of your SMS provider. Customers get an SMS on their birthday and at no other time
-- **Birthday wishes** go by SMS to customers who agreed to SMS and to staff. Enter the date of birth and phone number of your staff under **Staff**. Untick the wishes under **SMS settings** if you do not want them
+- **SMS** is set up by KUDIX for every institution. Customers see the name of your institution as the sender. The page **SMS**, under your name, shows whether it is on and lets you choose what goes out. Customers get an SMS on their birthday and at no other time
+- **Birthday wishes** go by SMS to customers who agreed to SMS and to staff. Enter the date of birth and phone number of your staff under **Staff**. Untick the wishes under **SMS** if you do not want them
 - **Emails from KUDIX** about your plan, invoices, support, staff changes and announcements go to the email address in your **Institution profile**. Use an address that someone reads every day
 - **Rules**, its own page under **Administration**, holds your public holidays, who may pay out a loan, and the wording of loan agreements
 - **Business date** is shown on the dashboard. It moves forward when someone with permission uses **Day close**.

@@ -26,6 +26,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ?? ($new === $_POST['current'] ? 'Choose a password you are not already using.' : null);
         if ($problem !== null) { flash('danger', $problem); }
         else { $db->beginTransaction(); save_password($me, $new, $me['session_id']); audit('password.changed'); tell_owner($me, 'Your password was changed', 'From ' . device_name(client_agent()) . ', address ' . client_ip() . '. If this was not you, tell ' . 'your administrator' . ' at once.'); $db->commit(); session_regenerate_id(true); flash('success', 'Password changed. Your other sessions were signed out.'); }
+    } elseif ($action === 'email' && KUDIX_IS_TENANT && confirm_password($me)) {
+        // The link for a forgotten password goes to this address, so the password is asked for first and older links stop working.
+        $email = strtolower(input('email', 190)); $was = $me['email'];
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) { flash('danger', 'Enter a valid email address.'); }
+        elseif (one('SELECT id FROM users WHERE tenant_id = ? AND (email = ? OR username = ?) AND id <> ?', [$me['tenant_id'], $email, $email, $me['id']]) !== null) { flash('danger', 'Someone in your institution already uses that email address.'); }
+        elseif ($email !== $was) {
+            $db->beginTransaction(); q('UPDATE users SET email = ? WHERE tenant_id = ? AND id = ?', [$email, $me['tenant_id'], $me['id']]); q("UPDATE auth_tokens SET used_at = UTC_TIMESTAMP() WHERE account_type = 'tenant_user' AND account_id = ? AND used_at IS NULL", [$me['id']]);
+            audit('email.changed', 'success', ['before' => ['email' => $was], 'after' => ['email' => $email]]); tell_owner($me, 'Your email address was changed', 'Links for a forgotten password now go to ' . $email . '. If this was not you, tell your administrator at once.'); $db->commit(); flash('success', 'Email address saved.');
+        }
     } elseif ($action === '2fa_start' && !$me['two_factor'] && confirm_password($me)) {
         $_SESSION['new_2fa'] = encrypt_secret(random_bytes(20), $context);
     } elseif ($action === '2fa_cancel') {
@@ -80,7 +89,11 @@ if ($needed !== null) { echo '<div class="alert alert-warning" role="alert"><i c
       <div class="mb-3"><label class="form-label" for="current">Current password</label><input class="form-control" id="current" name="current" type="password" autocomplete="current-password" required></div>
       <div class="mb-3"><label class="form-label" for="new">New password</label><input class="form-control" id="new" name="password" type="password" autocomplete="new-password" minlength="<?= (int) $me['password_min_length'] ?>" maxlength="72" aria-describedby="newHelp" required><div class="form-text" id="newHelp">At least <?= (int) $me['password_min_length'] ?> characters.</div></div>
       <div class="mb-3"><label class="form-label" for="repeat">Repeat new password</label><input class="form-control" id="repeat" name="repeat" type="password" autocomplete="new-password" maxlength="72" required></div>
-      <button class="btn btn-primary">Change password</button></form></section></div>
+      <button class="btn btn-primary">Change password</button></form>
+    <?php if (KUDIX_IS_TENANT): ?><details class="mt-3"<?= $me['email'] === null ? ' open' : '' ?>><summary>Email for a forgotten password: <?= $me['email'] === null ? 'not recorded' : e($me['email']) ?></summary><form method="post" class="mt-2"><?= csrf_field() ?><input type="hidden" name="action" value="email">
+      <div class="mb-3"><label class="form-label" for="email">Your email address</label><input class="form-control" id="email" name="email" type="email" maxlength="190" autocomplete="email" value="<?= e($me['email'] ?? '') ?>" aria-describedby="emailHelp" required><div class="form-text" id="emailHelp">If you forget your password, KUDIX sends a link to this address.</div></div>
+      <div class="mb-3"><label class="form-label" for="emailNow">Current password</label><input class="form-control" id="emailNow" name="current" type="password" autocomplete="current-password" required></div>
+      <button class="btn btn-outline-secondary">Save email address</button></form></details><?php endif; ?></section></div>
   <div class="col-xl-6"><section class="k-panel h-100"><h2>Two-factor sign-in <span class="k-status <?= $me['two_factor'] ? 'is-good' : 'is-off' ?>"><?= $me['two_factor'] ? 'On' : 'Off' ?></span></h2>
   <?php if (isset($_SESSION['new_2fa']) && !$me['two_factor']): $key = base32(decrypt_secret($_SESSION['new_2fa'], $context)); ?>
     <p>Open an authenticator app on your phone, such as Google Authenticator, and scan this code.</p><div class="qr" data-qr="<?= e('otpauth://totp/' . rawurlencode('KUDIX:' . $me['username']) . "?secret=$key&issuer=KUDIX") ?>" data-qr-label="Code to scan with your authenticator app" hidden></div>

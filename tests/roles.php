@@ -19,7 +19,7 @@ INSERT INTO `role_templates` (`code`,`name`,`description`,`default_scope`) VALUE
 ('operations_manager','Operations Manager','Operational approvals and oversight','tenant'),
 ('branch_manager','Branch Manager','Branch approvals and performance','branch'),
 ('accountant','Accountant','Chart of accounts, journals, periods and statements','tenant'),
-('cashier','Cashier','Vault and till funding','branch'),
+('cashier','Officer','Vault and till funding','branch'),
 ('teller','Teller','Deposits, withdrawals and repayments within limits','own'),
 ('loan_officer','Loan Officer','Applications, assessment and follow-up','own'),
 ('credit_manager','Credit Manager','Loan approval, restructuring and recovery','tenant'),

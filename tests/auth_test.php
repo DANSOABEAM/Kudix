@@ -112,8 +112,8 @@ try {
 
     // ------------------------------------------------------------ Export
     $aud->post('/tenant/audit_logs.php?action=test.marker', []);
-    check('Export contains filters and tenant', str_contains($aud->head, 'text/csv') && $aud->has('Action: test.marker') && $aud->has('Alpha'));
-    check('Export neutralises spreadsheet formulas', $aud->has("'=SECRET-A") && !$aud->has('SECRET-B'));
+    check('Export contains filters and tenant', $aud->isExcel() && $aud->has('Action: test.marker') && $aud->has('Alpha'));
+    check('Export holds formulas as plain text, and nothing of another institution', $aud->has('=SECRET-A') && !str_contains($aud->sheet(true), '<f>') && !$aud->has('SECRET-B'));
     check('Export is logged', value('SELECT COUNT(*) FROM export_logs WHERE tenant_id = ?', [$t['A']['id']]) == 1);
     check('Export needs its own permission', $bm->get('/tenant/audit_logs.php')->status === 403);
 
