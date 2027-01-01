@@ -46,13 +46,13 @@ Run each command once by hand to check it. The platform dashboard warns when the
 
 ## 3. Add an institution
 
-The form takes the institution's details and, if you have it, its logo (PNG or JPG, up to 2 MB). It creates the institution, its head office, standard roles, starter chart of accounts, first administrator and subscription. If any part fails, nothing is saved.
+The form takes the institution's details and, if you have it, its logo (PNG or JPG, up to 2 MB). It creates the institution, its head office, standard roles, starter chart of accounts, the 25 standard loan products, first administrator and subscription. If any part fails, nothing is saved.
 
 An invitation link for the administrator is shown **once**. Send it through a channel you trust. If it is lost or expires, open the institution and create a new one. This works only until the administrator has activated the account.
 
-The institution code cannot be changed later, because staff use it to sign in.
+KUDIX gives the institution code by itself: 100 for the first institution, then 200, 300 and so on. It is shown when the institution is created, and cannot be changed later, because staff use it to sign in. An email address, a phone number, a registration number and a licence number belong to one institution only.
 
-To change anything else, open the institution. The first panel is its **Institution profile**: correct the details, choose a new logo or remove it, then **Update institution**. The institution can do the same under its own **Settings**. The panel also shows the sign-in addresses for its staff and customers. Whoever opens them sees the institution's logo beside the KUDIX logo.
+To change anything else, open the institution. The first panel is its **Institution profile**: correct the details, choose a new logo or remove it, then **Update institution**. The institution chooses its colour itself. Every other change under its own **Settings** comes to you first: open **Change requests** in the top bar (the number shows how many wait), compare **Now** with **After approval**, then **Approve**, or **Refuse** with a reason. The institution sees the reason. The panel also shows the sign-in addresses for its staff and customers. Whoever opens them sees the institution's logo beside the KUDIX logo.
 
 Send the administrator [INSTITUTION_GUIDE.md](INSTITUTION_GUIDE.md) with the link.
 
@@ -106,7 +106,7 @@ The available areas are institution setup and the audit log. Later phases add ot
 
 ## 8. Platform team
 
-Invite each person separately; never share accounts. Nobody can suspend themselves, give someone more access than they have, or manage a more powerful account. The last Super Admin cannot be removed.
+Invite each person separately; never share accounts. Passwords last three months here too. Nobody can suspend themselves, give someone more access than they have, or manage a more powerful account. The last Super Admin cannot be removed.
 
 ## 9. Maintenance mode
 
@@ -173,5 +173,7 @@ KUDIX writes to the email address in the institution's profile. Correct it there
 **Set it up once:** open **Support**, then **Emails to institutions**. Enter the server, username and password of your email provider and choose **Save and test**. Password links use the same server. A mail server in `kudix.json` comes first; then the page only shows it.
 
 The page lists every email with its status. **Send again** repeats one that failed. **Stop** keeps a waiting one from leaving. You can switch off each kind; the reminders before a period ends have their own switch under **Settings**.
+
+**The contact form** on About KUDIX uses the same mail server. Open **Support**, then **Contact messages**, and enter the address that should get every message; KUDIX sends a test there. Choosing **Reply** in your mail program answers the visitor if an email address was given. Messages wait on that page until both the address and the mail server are entered. **Mark answered** takes a message out of the red count.
 
 Without a mail server, a practice copy saves emails in the private `outbox` folder and marks them **Saved only**. In production they wait up to three days, then fail. **System health** shows late and failed ones.

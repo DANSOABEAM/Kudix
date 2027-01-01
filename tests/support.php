@@ -10,6 +10,11 @@ function add(string $t, array $r): int { global $db; run("INSERT INTO `$t` (`" .
 function remove_tree(string $d): void { foreach (scandir($d) as $f) { if ($f === '.' || $f === '..') { continue; } is_dir("$d/$f") ? remove_tree("$d/$f") : unlink("$d/$f"); } for ($i = 0; $i < 20 && !@rmdir($d); $i++) { usleep(50000); clearstatcache(); } }
 
 /** A small browser: keeps cookies and sends the page's CSRF token. */
+/** The platform team approves every change that institutions asked for, on its own page. Returns how many. */
+function approve_changes(Browser $sa): int
+{
+    $n = 0; foreach ($GLOBALS['db']->query("SELECT id FROM institution_changes WHERE status = 'pending' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN) as $id) { $sa->post('/super_admin/institution_changes.php', ['do' => 'approve', 'row' => (string) $id]); $n += value('SELECT status FROM institution_changes WHERE id = ?', [$id]) === 'approved' ? 1 : 0; } return $n;
+}
 final class Browser
 {
     public int $status = 0; public string $body = ''; public string $head = ''; public string $place = ''; private CurlHandle $ch;

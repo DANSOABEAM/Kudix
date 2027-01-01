@@ -10,7 +10,7 @@ For staff of an institution that uses KUDIX. Since version 1.3.0 a new instituti
 |---|---|
 | **General Manager** | Opens the tills; approves loans, every use of the guaranteed fund and accounting requests; pays out loans that somebody else approved; creates officer accounts, adds areas, sets the loan products |
 | **Accountant** | Opens the tills; approves loans; counts and confirms the cash of every officer, counts tills and closes the day; pays guaranteed fund back from the vault; accounting, expenses, the vault, loan payouts from the vault or the bank |
-| **Officer** | Takes guaranteed fund deposits and loan repayments in cash, hands the cash in, pays out loans and guaranteed fund in cash |
+| **Officer** | Takes guaranteed fund deposits and loan repayments in cash, hands the cash in |
 
 ### Two accounts for every customer
 
@@ -23,20 +23,20 @@ KUDIX opens both when a customer is registered. The last digits are the same.
 
 ### Set up once (General Manager)
 
-1. **New**, then **Staff member**: choose the role **Officer**. Enter the till limits and tick the areas. Give the person the link; they choose their own password.
-2. **Settings**, then **Areas**: add each area, with its branch, its officer and, if you have one, its agent. The agent is a second person with an officer account. They look after the customers of the area; any officer can receive their money. For somebody new, choose **New officer: make the account next** as the officer; KUDIX opens the page for the account with the area already ticked. Everything of the area then goes under that officer's name.
-3. **Loans**, then **Loan products**: set **Guaranteed fund needed, percent of the loan**. No loan can be sent for approval before this is set. Your rule is 10%.
+1. **New**, then **Staff member**: choose the role **Officer**. Enter the ID card, the till limits and the areas, and give a username (one of their names) and a password. They sign in with the email address of the institution, and choose their own password the first time.
+2. **Settings**, then **Areas**: add each area, with its branch and its officer. The officer looks after the customers of the area; any officer can receive their money. For somebody new, choose **New officer: make the account next** as the officer; KUDIX opens the page for the account with the area already ticked. Everything of the area then goes under that officer's name.
+3. **Loans**, then **Loan products**: 25 products are there from the first day. Change them as you need. Check **Guaranteed fund needed, percent of the loan**. No loan can be sent for approval before this is set. Your rule is 10%. There is no smallest or largest loan. **Grace period before the first repayment** is 14 days, and **Usual number of months** is filled in on each application. Leave **Rate, percent** empty when the interest rate differs from loan to loan: it is then entered on each application.
 
 ### From customer to loan
 
 The steps marked **Anyone** can be done by an officer, the accountant or the General Manager.
 
-1. **Anyone: New, then Customer.** Choose the area; its officer is chosen for you. Enter the guarantor with picture, ID, phone, work and address.
+1. **Anyone: New, then Customer.** Add a picture of the customer and choose the title (Mr., Mrs., Dr., Nana and many more) from the list; both can wait. Choose the area; its officer is chosen for you. Enter the guarantor with picture, ID, phone, work and address.
 2. **Anyone:** press **Finish KYC** on the customer. Add the ID document, choose the risk rating and press **Approve KYC**, all on the same page. The page lists what is still missing.
 3. **Officer: Deposit.** Type the guaranteed fund account number and take the customer's guaranteed fund. In the box **Processing and application fee** take the fee. Both are needed before a loan can be applied for. The fee is no longer taken from the loan: the customer receives the full amount.
-4. **Anyone: New, then Loan application.** Find the customer by name, phone number or account number. Enter the date, amount, how often it is repaid (daily, weekly, every two weeks, monthly), the start date and the end date. Save it, then send it for approval. If the free guaranteed fund is below 10% of the amount, KUDIX shows it in red, says how much is missing and refuses the application. At exactly 10% or more it can go on. **A customer or group has one loan at a time**, whatever is in the guaranteed fund. No new loan is processed while anything is still owed, while a loan waits for payout, or while an application waits for a decision. KUDIX names that loan and refuses the new one. For a group, a loan of any member counts too.
+4. **Anyone: New, then Loan application.** Find the customer by name, phone number or account number. Enter the date, amount, the **interest rate** when the product has none of its own, how often it is repaid (daily from Monday to Friday, weekly, every two weeks, monthly) and the **number of months**. KUDIX fills in the rest: the repayment start date (two weeks after the date of application), the repayment end date and the number of instalments. Change any of them and the others follow. If you know what the customer can pay each time, enter it under **Can pay each time**, and KUDIX works out the instalments from the loan and its interest. KUDIX shows the interest and the whole amount to pay back while you type. Save it, then send it for approval. If the free guaranteed fund is below 10% of the amount, KUDIX shows it in red, says how much is missing and refuses the application. At exactly 10% or more it can go on. **A customer or group has one loan at a time**, whatever is in the guaranteed fund. No new loan is processed while anything is still owed, while a loan waits for payout, or while an application waits for a decision. KUDIX names that loan and refuses the new one. For a group, a loan of any member counts too.
 5. **General Manager or accountant: More, then Approvals.** Waiting loans are at the top. Approve, return or refuse. One approval is enough; nobody approves their own application.
-6. **Payout:** **Loans**, then **Disbursement**, lists every approved loan. Another officer pays from their till; the accountant or the General Manager pays from the vault or a bank account. They get a notice when the loan is approved. They press **Pay out**, there or on the customer's page, choose where the money comes from, write who receives it and the ID that was shown, tick that they checked the customer's identity, and confirm. Everyone else reads there who can do it. The person who approved cannot pay out. The officer who applied cannot either, unless the General Manager allows it under **Rules**, **Loan payout**.
+6. **Payout:** **Loans**, then **Disbursement**, lists every approved loan. The accountant or the General Manager pays, from the vault or a bank account; from their own open till only if that till may pay out. Officers do not pay out loans. They get a notice when the loan is approved. They press **Pay out**, there or on the customer's page, choose where the money comes from, write who receives it and the ID that was shown, tick that they checked the customer's identity, and confirm. Everyone else reads there who can do it. The person who approved cannot pay out. Who entered the application may, unless the General Manager switches that off under **Rules**, **Loan payout**.
 7. **Any officer: Deposit.** Type the loan repayment account number and enter the repayment. The new balance shows at once.
 7. **Disbursement record:** the same page keeps every payout: customer, officer, who applied, approved and paid out, till, vault or bank account, reference, receiver, amounts and accounting entry. KUDIX compares each line with the books. Compare **Totals by source** with the bank statement, the vault and the tills. Print it or save it as Excel for an audit.
 
@@ -50,7 +50,7 @@ A group is made of customers. Each member who borrows has a loan of their own, s
 
 1. **Groups** (the General Manager and the accountant find it under **Customers**), then **New group**: enter the name and phone of the group. Its page opens. Search a customer under **Add a member** and press **Add**. **Remove** takes someone out; a member who still owes on the loan of the group cannot be removed.
 2. **Deposit:** type the loan repayment account number of the group. Take the **processing and application fee** for the whole group. In the list of members, enter the guaranteed fund of each one. Press **Save** once for the whole list.
-3. On the page of the group press **Apply for a group loan**. Enter an amount for each member who takes part. KUDIX shows beside each whether the guaranteed fund is enough, and the fee that is needed. Without them the application is refused.
+3. On the page of the group press **Apply for a group loan**. Enter the **interest rate** (one rate for the whole group) when the product has none of its own, and an amount for each member who takes part. KUDIX shows beside each whether the guaranteed fund is enough, and the fee that is needed. Without them the application is refused.
 4. **General Manager or accountant: More, then Approvals.** One decision for the whole group. An amount can be lowered, and an empty box leaves that member out.
 5. **Payout:** open the group loan, choose the members and press **Pay out**. Each member gets a receipt.
 6. **Repayments:** **Deposit** with the number of the group shows all members with what is due. **Fill in what is due** fills the list; correct what is different and save. A member can also pay alone, with their own number.
@@ -61,13 +61,13 @@ A group cannot apply again while any member still owes. KUDIX names the members.
 
 ### A wrong entry, found after the day was closed (General Manager)
 
-On the same day a wrong entry is reversed under **Call over**. After the day is closed only the General Manager can correct it: **Cash**, then **Transfer a wrong entry**.
+On the same day a wrong entry is reversed under **Call over**. It is then shown nowhere any more: not in the lists, statements, reports or Excel files. The balances are right at once. The General Manager and the accountant get a notice, and the audit log keeps who reversed it and why. After the day is closed only the General Manager can correct it: **Cash**, then **Transfer a wrong entry**.
 
-The page lists the transfers of the present week, Monday to Sunday, and starts empty every week. Every transfer stays under **Reconcile** of both customers, under **Wrong entries moved**: the date, from whom, to whom, the amount and the reason.
+The page lists the transfers of the present week, Monday to Sunday, and starts empty every week. **The date is the closed business day on which the wrong entry was made**, not the day of the transfer; beside the live light stands the last closed business day. Every transfer stays under **Reconcile** of both customers, under **Wrong entries moved**: the date, from whom, to whom, the amount and the reason.
 
 1. Find the entry by the customer's name, account number or receipt number, and press **Move**.
 2. Type the right account number. The owner of the account is shown. Choose where the money belongs: guaranteed fund, loan repayment or fee.
-3. Enter the amount and what went wrong, and press **Move the money**. Both accounts are corrected today, the old entry stays visible, and the accountant and the officer are told.
+3. Enter the amount and what went wrong, and press **Move the money**. Both accounts are corrected at once, and under **Reconcile** the money stands on the closed business day. In the accounting the correction has the date of today, because a closed day does not change. The old loan repayment or fee is not shown any more; a guaranteed fund deposit stays, with the transfer out of the account beside it. The accountant and the officer are told.
 
 ### Opening the tills in the morning
 
@@ -99,6 +99,8 @@ An amount above your till's limit goes for approval first. Finish it on the same
 
 If cash is missing, look first for a wrong entry to reverse. If it is really missing, **the General Manager** presses **Cash is short** beside the officer (in **Call over** or **Day close**), enters what was counted and writes the reason. The day can then close, and the missing part waits under **Shortages and overages**. Until then the day stays open. A wrong entry can still be reversed after the confirmation, until the day is closed.
 
+**Closing**, then **Closed days**, keeps every day that was closed: what came in, what was paid out, shortages and overages, what the vault held at the end, and who closed it. Choose a day to see all of its entries, the vaults and the cash each officer handed in. Both lists can be printed or saved as Excel.
+
 **Call over** shows the current business day only. At the top are the totals of every officer, below them a table of all entries: time, customer, account paid into (guaranteed fund or loan repayment), officer and amount. The account number is a link that opens the account under **Reconcile**. Choose an officer to see only their entries. An open page draws itself again after each new entry. After every day close the page starts empty. Older entries stay under **Reconcile**, on their receipts and in the reports.
 
 The General Manager and the accountant can also press **Reverse** beside any entry of today. The officer gets a notice. It does not matter whether the officer's till is open.
@@ -111,11 +113,11 @@ Choose your name at the top right, then **Open another account**. It opens in a 
 
 ### When the customer cannot pay
 
-Open **More**, then **Pay a loan from the guaranteed fund**, and find the loan. Enter the amount and write why. **The General Manager must approve it.** Then the guaranteed fund and the loan repayment still to be paid go down by the same amount, and both stand in one line under **Reconcile**: **Loan paid from the guaranteed fund**. What the General Manager enters counts at once. The entry stands in the **Call over** as paid from the guaranteed fund, without cash, and a wrong one is reversed there on the same day.
+Open **More**, then **Pay a loan from the guaranteed fund**, and find the loan. Enter the amount and write why. **The General Manager must approve it.** Then the guaranteed fund and the loan repayment still to be paid go down by the same amount, and both stand in one line under **Reconcile**: **Loan paid from the guaranteed fund**. What the General Manager enters counts at once. The entry is not in the **Call over**, because no cash moved. A wrong one is reversed on the same day: open its receipt from **Reconcile** and choose **Reverse this payment**.
 
 ### When the loan is repaid
 
-The guaranteed fund is free again. Open **Guaranteed fund withdrawal** (officers: **Withdrawal** on the top bar; the accountant: under **Customers**), find the customer and enter the amount. **The customer must have no loan to pay**; KUDIX checks it when it is entered, when it is approved and when the cash is paid. The General Manager approves it. Then an officer pays the cash from the till, or the accountant from the vault. Who approved it cannot pay it.
+The guaranteed fund is free again. **Only the General Manager pays it back.** Open **Customers**, then **Guaranteed fund withdrawal**, find the customer, enter the amount, choose the vault (or your own open till) and press **Pay out**. It counts at once, without a request, and the accountant gets a notice. **The customer must have no loan to pay.** A wrong payment of the same day is taken back on its receipt with **Reverse this payment**. Officers and the accountant do not have this page.
 
 ### The General Manager and the accountant take money too
 
@@ -128,7 +130,7 @@ Open **Deposit** and enter it like an officer. A till opens by itself with the f
 - **When the customer's card shows another balance**: go through the same list with the customer's receipts. A receipt that is not listed was never entered: enter it under **Deposit**. An entry that does not belong there is reversed. There is no button that simply changes a balance.
 - **Can this customer get a new loan?** is on the same page. Enter the amount wanted: KUDIX says **Allowed** or **Not allowed**, and how much guaranteed fund is missing.
 - **The guaranteed fund in red or green**, wherever you find a customer (the search at the top, Customers, Reconcile, Deposit and New loan application): red means below 10%, so no loan. Green shows the largest loan the guaranteed fund covers. Grey, "Held for a loan", means the guaranteed fund is enough for the loan the customer has, but another loan needs its own 10%.
-- **PAR** (officers: on the top bar; the General Manager and the accountant: **Loans**, then **Officers and PAR**): everybody sees the PAR and the late customers of all officers.
+- **PAR** (officers: on the top bar; the General Manager and the accountant: **Loans**, then **Officers and PAR**): everybody sees the PAR and the late customers of all officers, in two tables: **Officers** and **Late customers**. The lists above them choose an officer, an area or a branch.
 - **Cash, then Deposit reconciliation**: every guaranteed fund deposit and loan repayment of all areas. Compare with the receipt and the cash, tick, and **Mark ticked as checked**, or **Report a problem**. Open to every officer, the accountant and the General Manager.
 
 ### Handing an area to another officer
@@ -139,7 +141,7 @@ Open **Areas**, choose **Edit**, choose the new officer and keep the box ticked 
 
 Do these in order. The person's standard role is in brackets.
 
-1. **Settings** (Tenant Administrator): under **Customers and transactions**, choose whether customers need approved KYC before opening an account, and whether they may use any branch.
+1. **Settings** (Tenant Administrator): under **Customers and transactions**, choose whether customers need approved KYC before opening an account, and whether they may use any branch. KUDIX approves the change.
 2. **Savings products** (Tenant Administrator): add a product with its limits, interest rate, dormancy period and branches. Then add its fees.
 3. **Tills and vaults** (Tenant Administrator): add a vault for each branch and a till for each teller. Every till needs a deposit limit and a withdrawal limit above zero. KUDIX suggests no amounts; your management must decide them.
 4. **Tills and vaults** (Officer): use **Enter cash we already held when we started using KUDIX** to record the cash you already hold. A branch or operations manager approves it. The same page names the officer, the deputy and the limit of each vault.
@@ -161,9 +163,6 @@ No standard role can do the following. Decide who should, then add the permissio
 | Export susu accounts, statements and the report | `susu_collections.export` |
 | Let a teller take susu contributions at the till | `susu_collections.create` |
 | Pay out approved loans | `loans.disburse` |
-| Register agents | `agents.create` |
-| Change agents, their limits and commission | `agents.edit`, for the whole institution to set commission |
-| Settle with agents, and ask to pay their commission | `agent_settlements.create` |
 
 ## 2. Each day
 
@@ -189,11 +188,11 @@ The date on every receipt is the **business date**. It moves only when someone c
 | Add a customer | **New**, then **Customer**; or **Customers** | Customer Service, Loan Officer, Field Officer |
 | Change a customer's details | **Customers**, then **Edit** in the row | Customer Service |
 | Start a loan application | **New**, then **Loan application**; or **Loans** | Loan Officer |
-| Approve a waiting deposit, withdrawal or transfer | **Approvals**, or the dashboard | Branch Manager, Operations Manager |
-| Approve a waiting loan repayment | **Approvals**, or the dashboard | Credit Manager, Operations Manager |
+| Approve a waiting deposit, withdrawal or transfer | **Approvals** | Branch Manager, Operations Manager |
+| Approve a waiting loan repayment | **Approvals** | Credit Manager, Operations Manager |
 | Finish the work after approval | **Counter** or **Take repayment**, under **Your requests** | The person who asked |
 | See late customers of each officer | **Loans**, then **Officers and PAR** | Loan Officer (own), managers |
-| Watch collectors and agents during the day | **Susu** or **Agents**, then **Field monitor** | Managers; a Field Officer sees only their own work |
+| Watch collectors during the day | **Susu**, then **Field monitor** | Managers; a Field Officer sees only their own work |
 | See profit, balances and accounting work | **Accounting**, then **Accounting overview** | Accountant; managers and administrators can look |
 
 The **General Manager** role can do all of these. A menu that is missing is either outside your role or not in the institution's plan; **Find a task** says which.
@@ -211,13 +210,13 @@ The round button at the bottom right of every page opens the **KUDIX assistant**
 
 ### Finding things, and live figures
 
-The search box at the top finds customers, accounts, loans, receipts, agents and staff by name, number or phone. Press `/` to reach it. You find only what your role and branches let you see. Long lists have their own search box.
+The search box at the top finds customers, accounts, loans, receipts and staff by name, number or phone. Press `/` to reach it. You find only what your role and branches let you see. Long lists have their own search box.
 
 Every page shows **Live** and the time in the coloured band at the top, with your name and area under it. On the dashboard and the busiest lists the figures also renew themselves. New transactions appear within a few seconds without reloading the page. Choose **Today** on the chart to follow the day hour by hour. Leaving a page open does not keep you signed in.
 
 ## 3. Customers and KYC
 
-1. Customer service adds the customer, under **New** or **Customers**. KUDIX warns about possible duplicates by ID number, phone, or name and date of birth.
+1. Customer service adds the customer, under **New** or **Customers**. A phone number, an email address and an ID number belong to one customer only, so KUDIX refuses one that is already in use. A group or a business may use the phone of its leader or owner. For the same name and date of birth KUDIX warns first.
 2. On the customer's page, add what is missing: address, next of kin, at least one document and consent to keep their data. Then submit the KYC for review. The page lists any gaps.
 3. A branch manager approves it or returns it with a reason. The person who submitted it cannot approve it.
 
@@ -270,7 +269,7 @@ Choose the next working date and close. KUDIX then:
 - cancels counter and charge requests that were not used;
 - marks missed susu contributions;
 - counts loan interest, updates overdue days and adds penalties;
-- compares savings, susu, loan, agent, cash and interest records with the ledger.
+- compares savings, susu, loan, cash and interest records with the ledger.
 
 If anything fails, nothing changes and the same date can be closed again. **If the comparison shows a difference, stop and ask your accountant before the next day starts.**
 
@@ -311,7 +310,7 @@ The teller opens **Pay out** and enters the susu account number. KUDIX shows wha
 
 ### Following up
 
-**Field monitor** shows the day as it happens: which collectors and agents are working, how many customers they have served, what they took, the cash they hold against their limit, and the latest entries. **Quiet** means no entry for two hours.
+**Field monitor** shows the day as it happens: which collectors are working, how many customers they have served, what they took, the cash they hold against their limit, and the latest entries. **Quiet** means no entry for two hours.
 
 **Susu report** compares what was due with what was paid, shows each collector's shortages and cash held, and lists who is furthest behind.
 
@@ -322,7 +321,7 @@ KUDIX must include Loans in your plan.
 ### Set up once
 
 1. **Loan products** (Tenant Administrator, with your accountant): set the amounts, interest, repayment, penalties and who qualifies. Then add the fees and at least one approval stage.
-2. Decide who pays out approved loans and add `loans.disburse` to their role. With the three roles, everyone has it; other standard roles do not.
+2. Decide who pays out approved loans and add `loans.disburse` to their role. With the three roles, the accountant and the General Manager have it; officers do not.
 
 ### From application to payout
 
@@ -333,7 +332,7 @@ KUDIX must include Loans in your plan.
 | 3. Assess income, costs and other debts | Loan officer or credit manager | **Assessment and decisions** |
 | 4. Decide each stage | The role named in the product | **Applications**, show **Waiting for my role** |
 | 5. Take any upfront fee | Teller | **Take repayment**, enter the loan number |
-| 6. Check identity and pay out | Someone with `loans.disburse`, not the applicant or last approver | The loan |
+| 6. Check identity and pay out | The accountant or the General Manager, not the last approver | The loan |
 
 **Agreement** on the loan prints the agreement: borrower, terms, schedule, guarantors, your own wording and places to sign. Write your wording under **Rules**.
 
@@ -343,7 +342,7 @@ The teller opens **Take repayment** and finds the loan. KUDIX suggests what is d
 
 ### When a customer falls behind
 
-- **Officers and PAR** lists every officer with their portfolio at risk. Choose an officer to see each late customer with days late, amount overdue, start and end of the repayment, loan repayment (principal and interest in one figure, red), guaranteed fund (green), phone, address and guarantors. Follow-ups are recorded on the loan itself. Filter by days late, print the list or download it for Excel. With the three roles every officer sees all officers; in institutions with wider roles, officers see only their own customers.
+- **Officers and PAR** lists every officer with their portfolio at risk. The table shows loans, customers late, principal owed, the principal of late loans by days late (1-7, 8-30, 31-60, 61-90, over 90; press an amount to see the customers), amount overdue, PAR 1, PAR 30 and PAR 90; its Excel file adds the phone and the longest delay. Choose an officer to see each late customer with account number, days late, start and end of the repayment, **principal** (the loan that was given to the customer), loan repayment (what is still to pay, principal and interest in one figure, red), amount overdue, guaranteed fund (green) and phone, the longest delay first. Press the name to open the loan, or a category of days above the list to see only those customers. The Excel file also has the second phone, address, officer and guarantors. Follow-ups are recorded on the loan itself. Filter by days late, print the list or download it for Excel. With the three roles every officer sees all officers; in institutions with wider roles, officers see only their own customers.
 - **Loans** can be filtered by days overdue, and **Loan report** shows the portfolio at risk.
 - Record each call, visit and promise on the loan under **Follow-up**.
 - The credit manager can ask for a charge, a new schedule or a write-off. The operations manager approves.
@@ -354,29 +353,7 @@ The loan closes by itself and its guarantors are released. The credit manager re
 
 ## 11. Agents
 
-KUDIX must include Agency banking in your plan.
-
-### Set up once
-
-1. **Roles** (Tenant Administrator): add the agent permissions from the table in section 1. A good split is: branch managers register, the operations manager sets commission and approves, tellers settle.
-2. **Agent services** (operations manager): set a commission for each service you want agents to offer. Use 0 for none.
-3. **Staff** (Tenant Administrator): add the agent as a person with the **Agent** role.
-4. **Agents** (branch manager): register the agent with their ID and limits. The operations manager approves.
-5. **Settle with agent** (teller): take the agent's first cash into their wallet.
-
-### What the agent does
-
-The agent signs in on a phone and opens **Serve customers**. They choose the service, enter the customer's number, check the name and record the amount. The customer gets a receipt with the agent's name and phone.
-
-For a withdrawal, the agent asks first and **pays only after the page says Approved**.
-
-### Approving an agent's withdrawal
-
-Open the request under **Approvals**, call the customer on the number shown, and ask whether they are at the agent and for how much. Reject it if you cannot reach them. Requests that are not used expire at day close.
-
-### Following up
-
-**Agent report** lists agents who owe money, come close to their daily limit, serve the same customer many times in a day, have several reversals, or have been quiet for 14 days. These are reasons to look, not proof of wrongdoing.
+There are no agents any more. Officers receive the money and look after the areas.
 
 ## 12. Cash between tills and branches
 
@@ -400,6 +377,18 @@ Cash moves the same way everywhere: **ask, approve, send, receive**. The person 
 - **Reports**, group cash: branch cash, transfers, bank accounts, vaults, tills, loans paid out, counts, shortages and overages. Each can be printed or saved as Excel.
 - **Cash book**: every movement of one till, vault or collector, with opening and closing balances. Tellers see their own.
 
+## 12a. Salaries
+
+**Accounts**, then **Salaries**. Only the accountant and the General Manager see it.
+
+1. **Add a staff member** once, with the monthly pay. Somebody without a sign-in, such as a cleaner, is added by name. SSNIT and income tax are amounts that you type. Somebody else enters your own salary.
+2. The accountant presses **Send for approval**. Each branch becomes one expense.
+3. The General Manager approves it under **Approvals**.
+4. The accountant presses **Pay** and chooses the bank or the vault.
+5. Each person then has a **Payslip** to print. For several months, choose the person or **All staff**, **From month** and **To month**, and **Show payslips**: each person gets one sheet with every month and a total. SSNIT and tax stay owed until you pay them over with an accounting entry.
+
+A mistake after payment is corrected by reversing the expense; the month can then be sent again.
+
 ## 13. Accounting
 
 For accountants. The institution's plan must include **Accounting**. Read `02_FINANCIAL_POLICIES.md` section 10 first.
@@ -411,14 +400,14 @@ Start at **Accounting overview**. It shows this month's income and expenses, wha
 1. **A second approver.** At first only the Accountant role can approve entries, and nobody approves their own unless **Settings** allows it up to an amount. Add a second accountant, or give `journals.approve` to another role.
 2. **Chart of accounts**: check the starter accounts and add your own. An account can be added inside a group, and takes the type of that group.
 3. **Posting accounts**: check which account each kind of transaction uses. Give a product its own account before its first customer, because the account behind customer balances cannot change afterwards.
-4. **Bank accounts**: add one for each account at a bank. Each needs its own ledger account, with its cash flow set to **Cash or bank**.
+4. **Accounts**, then **Bank reconciliation**: press **Add bank account** for each account at a bank. Each needs its own ledger account, with its cash flow set to **Cash or bank**.
 5. **Opening balances**: under **Journals**, choose **New entry** and the kind **Opening balance**. If they belong to an earlier month, add that month under **Periods** first; this works only until the first month is closed. Customer and loan balances cannot be entered this way.
 6. **Loan provisions**: enter the classes, days and percentages from your own policy or your regulator. KUDIX gives none.
 
 ### During the month
 
-- **Journals**: enter bank charges, bills, salaries and other things no transaction records. An entry with many lines can be filled from an Excel file; it only fills the form, and you check it before sending. A second person approves each one under **Approvals**. To correct an entry, open it, ask for a reversal, and make a new one.
-- **Bank accounts**: import the bank's Excel or CSV file, start a reconciliation with the balance on the statement, and match. Enter charges that are missing from the ledger. Then send it for approval. The first time, add the balance the account started with as a statement line.
+- **Journals**: enter bank charges, SSNIT and tax paid over, and other things no transaction records. An entry with many lines can be filled from an Excel file; it only fills the form, and you check it before sending. A second person approves each one under **Approvals**. To correct an entry, open it, ask for a reversal, and make a new one.
+- **Accounts**, then **Bank reconciliation**: choose the bank account, import the bank's Excel or CSV file, start a reconciliation with the balance on the statement, and match. Enter charges that are missing from the ledger. Then send it for approval. The first time, add the balance the account started with as a statement line.
 - **Reconciliations**: record that customer, loan and cash records equal the ledger; someone else approves.
 - **Shortages and overages**: decide who bears each difference and send the entry for approval.
 - **Interest corrections**: change interest that was worked out wrongly and has not been paid yet.

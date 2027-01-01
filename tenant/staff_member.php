@@ -202,7 +202,7 @@ function load_account(): ?array
                  [$s['account_id'], $s['tenant_id']]);
     } else {
         $a = one("SELECT a.id, NULL AS tenant_id, a.email AS username, a.full_name, a.email, a.must_change_password, a.password_changed_at, a.platform_role_id,
-                         r.name AS role_name, 'Africa/Accra' AS timezone, 20 AS session_idle_minutes, (SELECT setting_value FROM platform_settings WHERE setting_key = 'platform_two_factor') AS require_two_factor, 12 AS password_min_length, 0 AS password_expiry_days
+                         r.name AS role_name, 'Africa/Accra' AS timezone, 20 AS session_idle_minutes, (SELECT setting_value FROM platform_settings WHERE setting_key = 'platform_two_factor') AS require_two_factor, 12 AS password_min_length, 90 AS password_expiry_days
                   FROM platform_admins a JOIN platform_roles r ON r.id = a.platform_role_id AND r.is_active = 1
                   WHERE a.id = ? AND a.status = 'active'", [$s['account_id']]);
         // These accounts reach every institution, so a live system asks for a second step unless the platform chose otherwise.
@@ -254,7 +254,8 @@ function require_login(bool $allowIncomplete = false): array
 function security_step_needed(array $a): ?string
 {
     $expired = $a['password_expiry_days'] > 0 && $a['password_changed_at'] !== null && strtotime($a['password_changed_at'] . ' UTC') < time() - $a['password_expiry_days'] * 86400;
-    if ($a['must_change_password'] || $expired) { return 'Change your password to continue.'; }
+    if ($expired) { $d = (int) $a['password_expiry_days']; return 'Your password is ' . ($d === 90 ? 'three months' : $d . ' days') . ' old. Choose a new one to continue.'; }
+    if ($a['must_change_password']) { return 'Choose your own password to continue.'; }
     if ($a['require_two_factor'] && !$a['two_factor']) { return (KUDIX_IS_TENANT ? 'Your institution requires' : 'Platform accounts need') . ' two-factor sign-in. Set it up to continue.'; }
     return null;
 }
@@ -275,18 +276,22 @@ function photo_visible(array $c): bool
     // A collector sees the customers of the routes they walk now.
     return can('susu_collections.create') && one('SELECT s.id FROM susu_accounts s JOIN collector_assignments z ON z.tenant_id = s.tenant_id AND z.route_id = s.route_id AND z.collector_user_id = ? AND z.assigned_to IS NULL WHERE s.tenant_id = ? AND s.customer_id = ? LIMIT 1', [$me, $a['tenant_id'], $c['id']]) !== null;
 }
+/** Whether the person at the computer proved who they are in the last 15 minutes, now or with the password in the field "kudix_password". */
+function proved(): bool
+{
+    if (time() - (int) ($_SESSION['proved_at'] ?? 0) < 900) { return true; } if (!is_string($_POST['kudix_password'] ?? null)) { return false; } $a = $GLOBALS['kudixAccount'];
+    if (password_verify($_POST['kudix_password'], (string) q('SELECT password_hash FROM ' . (KUDIX_IS_TENANT ? 'users' : 'platform_admins') . ' WHERE id = ?', [$a['id']])->fetchColumn())) { $_SESSION['proved_at'] = time(); unset($_SESSION['confirm_fails'], $_POST['kudix_password']); return true; }
+    audit('password.confirm_failed', 'denied');
+    if (($_SESSION['confirm_fails'] = ($_SESSION['confirm_fails'] ?? 0) + 1) >= 5) { q("UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(), revoke_reason = 'password checks failed' WHERE id = ?", [$a['session_id']]); redirect('login.php'); }
+    return false;
+}
 /**
  * Asks for the password again before a sensitive change, such as staff access, roles or provider keys. It guards a computer that was left open.
  * One answer counts for 15 minutes, and signing in counts as an answer. What was filled in is kept and sent on. Call it after csrf_check(), and not on forms that send files.
  */
 function confirm_person(): void
 {
-    global $db; $a = $GLOBALS['kudixAccount']; if (time() - (int) ($_SESSION['proved_at'] ?? 0) < 900) { return; } $wrong = false;
-    if (is_string($_POST['kudix_password'] ?? null)) {
-        if (password_verify($_POST['kudix_password'], (string) q('SELECT password_hash FROM ' . (KUDIX_IS_TENANT ? 'users' : 'platform_admins') . ' WHERE id = ?', [$a['id']])->fetchColumn())) { $_SESSION['proved_at'] = time(); unset($_SESSION['confirm_fails'], $_POST['kudix_password']); return; }
-        $wrong = true; audit('password.confirm_failed', 'denied');
-        if (($_SESSION['confirm_fails'] = ($_SESSION['confirm_fails'] ?? 0) + 1) >= 5) { q("UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(), revoke_reason = 'password checks failed' WHERE id = ?", [$a['session_id']]); redirect('login.php'); }
-    }
+    if (proved()) { return; } $wrong = is_string($_POST['kudix_password'] ?? null);
     $keep = ''; $add = static function (string $name, mixed $v) use (&$add, &$keep): void { if (is_array($v)) { foreach ($v as $k => $x) { $add($name . '[' . $k . ']', $x); } } else { $keep .= '<input type="hidden" name="' . e($name) . '" value="' . e($v) . '">'; } };
     foreach ($_POST as $k => $v) { if (!in_array($k, ['kudix_password', 'csrf'], true)) { $add((string) $k, $v); } }
     http_response_code($wrong ? 422 : 200); page_start('Is it you?', 'This change affects security, so enter your password to go on.');
@@ -505,8 +510,8 @@ function holders(int $t, array $permissions, ?int $branch): array
 // KUDIX:BLOCK MAIL START
 // Email through a mail server (SMTP), without other software.
 
-/** Sends one plain-text email. $s: host, port, security (tls, ssl or none), username, password, from, from_name. Returns [sent, what the server said, worth trying again]. */
-function smtp_send(array $s, string $to, string $subject, string $body, string $id = '', bool $testOnly = false): array
+/** Sends one plain-text email. $s: host, port, security (tls, ssl or none), username, password, from, from_name. $reply is the address that an answer goes to, when it is not the sender's. Returns [sent, what the server said, worth trying again]. */
+function smtp_send(array $s, string $to, string $subject, string $body, string $id = '', bool $testOnly = false, string $reply = ''): array
 {
     $line = static fn(string $v): string => trim(str_replace(["\r", "\n", "\0"], ' ', $v)); $host = (string) ($s['host'] ?? ''); $port = (int) ($s['port'] ?? 0); $mode = $s['security'] ?? 'tls'; $from = (string) ($s['from'] ?? '');
     if (filter_var($to, FILTER_VALIDATE_EMAIL) === false || filter_var($from, FILTER_VALIDATE_EMAIL) === false) { return [false, 'The sender or receiver address is not valid.', false]; }
@@ -528,7 +533,7 @@ function smtp_send(array $s, string $to, string $subject, string $body, string $
     if ($testOnly) { return $end(true, 'The mail server accepted the connection' . (($s['username'] ?? '') !== '' ? ' and the sign-in.' : '.'), false); }
     [$n, $said] = $say("MAIL FROM:<$from>"); if ($n !== 250) { return $end(false, $said, $n < 500); } [$n, $said] = $say("RCPT TO:<$to>"); if ($n !== 250 && $n !== 251) { return $end(false, $said, $n < 500); } [$n, $said] = $say('DATA'); if ($n !== 354) { return $end(false, $said, $n < 500); }
     $word = static fn(string $v): string => preg_match('/^[\x20-\x7e]*$/', $v = $line($v)) ? $v : implode("\r\n ", array_map(static fn($p) => '=?UTF-8?B?' . base64_encode($p) . '?=', mb_str_split($v, 14))); $name = $line((string) ($s['from_name'] ?? ''));
-    $mail = 'Date: ' . gmdate('D, d M Y H:i:s') . " +0000\r\nFrom: " . ($name !== '' ? (preg_match('/^[\x20-\x7e]*$/', $name) ? '"' . addcslashes($name, '"\\') . '"' : $word($name)) . ' ' : '') . "<$from>\r\nTo: <$to>\r\nSubject: " . $word($subject) . "\r\nMessage-ID: <" . ($id !== '' ? preg_replace('/[^A-Za-z0-9.-]/', '', $id) : bin2hex(random_bytes(12))) . '@' . substr((string) strrchr($from, '@'), 1) . ">\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($body), 76, "\r\n");
+    $mail = 'Date: ' . gmdate('D, d M Y H:i:s') . " +0000\r\nFrom: " . ($name !== '' ? (preg_match('/^[\x20-\x7e]*$/', $name) ? '"' . addcslashes($name, '"\\') . '"' : $word($name)) . ' ' : '') . "<$from>\r\n" . (filter_var($reply, FILTER_VALIDATE_EMAIL) !== false ? "Reply-To: <$reply>\r\n" : '') . "To: <$to>\r\nSubject: " . $word($subject) . "\r\nMessage-ID: <" . ($id !== '' ? preg_replace('/[^A-Za-z0-9.-]/', '', $id) : bin2hex(random_bytes(12))) . '@' . substr((string) strrchr($from, '@'), 1) . ">\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($body), 76, "\r\n");
     [$n, $said] = $say(preg_replace('/^\./m', '..', rtrim($mail, "\r\n")) . "\r\n."); return $end($n === 250, $said, $n >= 400 && $n < 500);
 }
 /** The platform's mail server: from the private configuration file, or as the platform team saved it (encrypted) under Emails to institutions. */
@@ -575,13 +580,16 @@ function letterhead(): string
     return '<div class="k-letter">' . ($o !== null ? '<img src="' . e($o) . '" alt="">' : '') . '<p>' . ($i === null ? '<strong>KUDIX platform</strong>' : '<strong>' . e($i['name']) . '</strong><br>' . e(implode(', ', array_filter([$i['address'], $i['city'], $i['phone']])))) . '</p><img src="' . asset('images/logo.png') . '" alt="KUDIX Micro Banking"></div>';
 }
 function logo_html(): string { return '<span class="k-logo"><img src="' . asset('images/logo.png') . '" width="880" height="323" alt="KUDIX Micro Banking"></span>'; }
-/** The institution's own colour for buttons, links and highlights. */
-function brand_style(): string
+/** The colour that the institution chose for the whole system, as six letters and digits, or '' for the KUDIX colour. A sign-in page takes that of the institution it is for. */
+function own_colour(): string
 {
-    $c = (string) ($GLOBALS['kudixAccount']['brand_primary'] ?? '');
-    if (!preg_match('/^#[0-9a-f]{6}$/i', $c)) { return ''; }
-    $rgb = array_map('hexdec', str_split(substr($c, 1), 2)); $dark = implode(',', array_map(static fn($v) => (int) ($v * .78), $rgb)); $light = static fn(float $x): string => implode(',', array_map(static fn($v) => (int) ($v + (255 - $v) * $x), $rgb));
-    return '<style nonce="' . KUDIX_NONCE . '">:root{--k-royal:' . $c . ';--k-royal-dark:rgb(' . $dark . ');--bs-link-color-rgb:' . implode(',', $rgb) . ';--bs-link-hover-color-rgb:' . $dark . '}@media screen{:root[data-theme=dark]{--k-royal:rgb(' . $light(.5) . ');--k-royal-dark:rgb(' . $light(.65) . ');--k-solid:' . $c . ';--k-solid-dark:rgb(' . $dark . ');--bs-link-color-rgb:' . $light(.5) . ';--bs-link-hover-color-rgb:' . $light(.65) . '}}</style>';
+    $a = $GLOBALS['kudixAccount'] ?? null; $c = strtolower(ltrim((string) ($a !== null ? ($a['brand_primary'] ?? '') : (function_exists('sign_in_place') ? (sign_in_place()['colour'] ?? '') : '')), '#'));
+    return preg_match('/^[0-9a-f]{6}$/', $c) === 1 ? $c : '';
+}
+/** Address of a shared style sheet, in the institution's own colour when it chose one. theme.php changes every shade of it. */
+function style_sheet(string $name): string
+{
+    $c = own_colour(); return $c === '' ? asset("css/$name") : "../theme.php?c=$c&amp;f=$name&amp;v=" . max((int) @filemtime(dirname(__DIR__) . "/assets/css/$name"), (int) @filemtime(dirname(__DIR__) . '/theme.php'));
 }
 /** Address of a shared static file. It changes when the file changes, so browsers never use an old copy. */
 function asset(string $path): string { return '../assets/' . $path . '?v=' . (int) @filemtime(dirname(__DIR__) . '/assets/' . $path); }
@@ -589,8 +597,8 @@ function asset(string $path): string { return '../assets/' . $path . '?v=' . (in
 function theme_mark(): string { return ($_COOKIE['kudix_theme'] ?? '') === 'dark' ? ' data-theme="dark"' : ''; }
 function html_head(string $title, bool $own = true): void
 {
-    echo '<!doctype html><html lang="en"' . ($own ? '' : theme_mark()) . '><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#003728"><title>' . e($title) . ' | KUDIX Micro Banking</title><link rel="icon" type="image/png" sizes="48x48" href="' . asset('images/icon-48.png') . '"><link rel="icon" type="image/png" sizes="192x192" href="' . asset('images/icon-192.png') . '"><link rel="apple-touch-icon" href="' . asset('images/icon-192.png') . '"><link rel="preload" href="../assets/vendor/onest/onest-latin.woff2" as="font" type="font/woff2" crossorigin>'
-        . '<link rel="stylesheet" href="../assets/vendor/bootstrap/bootstrap.min.css"><link rel="stylesheet" href="../assets/vendor/fontawesome/css/all.min.css"><link rel="stylesheet" href="' . asset('css/kudix.css') . '">' . brand_style() . '</head>';
+    echo '<!doctype html><html lang="en"' . ($own ? '' : theme_mark()) . '><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#' . (own_colour() ?: '003248') . '"><title>' . e($title) . ' | KUDIX Micro Banking</title><link rel="icon" type="image/png" sizes="48x48" href="' . asset('images/icon-48.png') . '"><link rel="icon" type="image/png" sizes="192x192" href="' . asset('images/icon-192.png') . '"><link rel="apple-touch-icon" href="' . asset('images/icon-192.png') . '"><link rel="preload" href="../assets/vendor/onest/onest-latin.woff2" as="font" type="font/woff2" crossorigin>'
+        . '<link rel="stylesheet" href="../assets/vendor/bootstrap/bootstrap.min.css"><link rel="stylesheet" href="../assets/vendor/fontawesome/css/all.min.css"><link rel="stylesheet" href="' . style_sheet('kudix.css') . '"></head>';
 }
 /** What the last action did. On signed-in pages kudix.js turns each line into a mark that pops up; sign-in pages, and browsers without scripts, show the line. */
 function show_flash(): void
@@ -656,7 +664,7 @@ function auth_end(): void { echo '</main>' . chat_box(sign_in_help()) . '<script
 function chat_box(?array $answers = null): string
 {
     $icon = static fn(string $n): string => '<i class="fa-solid fa-' . $n . '" aria-hidden="true"></i>';
-    return '<link rel="stylesheet" href="' . asset('css/chat.css') . '"><div class="k-chat k-noprint" id="chat"' . ($answers === null ? ' data-key="' . substr(hash('sha256', 'chat' . csrf_token()), 0, 16) . '"' : '') . ' hidden><button type="button" class="k-chat-open" id="chatOpen" aria-expanded="false" aria-controls="chatBox" aria-label="Ask the KUDIX assistant" title="Ask the KUDIX assistant">' . $icon('comment-dots') . '</button>'
+    return '<link rel="stylesheet" href="' . style_sheet('chat.css') . '"><div class="k-chat k-noprint" id="chat"' . ($answers === null ? ' data-key="' . substr(hash('sha256', 'chat' . csrf_token()), 0, 16) . '"' : '') . ' hidden><button type="button" class="k-chat-open" id="chatOpen" aria-expanded="false" aria-controls="chatBox" aria-label="Ask the KUDIX assistant" title="Ask the KUDIX assistant">' . $icon('comment-dots') . '</button>'
         . '<section class="k-chat-box" id="chatBox" role="dialog" aria-labelledby="chatName" hidden><header>' . $icon('comment-dots') . '<h2 id="chatName">KUDIX assistant</h2><button type="button" id="chatNew" aria-label="Start again" title="Start again">' . $icon('rotate-right') . '</button><button type="button" id="chatClose" aria-label="Close the assistant" title="Close">' . $icon('xmark') . '</button></header><div class="k-chat-talk" id="chatTalk" role="log" aria-live="polite" tabindex="0" aria-label="Conversation"></div>'
         . '<form id="chatForm" method="post" action="assistant.php">' . ($answers === null ? csrf_field() : '') . '<input type="text" name="q" maxlength="500" autocomplete="off" placeholder="Type your question" aria-label="Your question" required><button type="submit" aria-label="Send" title="Send">' . $icon('paper-plane') . '</button></form></section></div>'
         . ($answers === null ? '' : '<script type="application/json" id="chatAnswers">' . json_encode($answers, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . '</script>') . '<script src="' . asset('js/chat.js') . '"></script>';
@@ -669,8 +677,8 @@ function sign_in_help(): array
         ['I work at an institution', 'wrong page staff bank savings', 'This page is only for the KUDIX team. Staff of institutions have their own sign-in page.', [['Staff sign-in', '../tenant/login.php']]],
         ['My code is not accepted', 'two factor authenticator code phone wrong time', 'Check that the clock of your phone is set automatically, then use the newest code. Without your phone, ask a colleague of the platform team who manages accounts.', []]]]; }
     return ['hello' => 'Hello. I can help with signing in.', 'topics' => [
-        ['I forgot my password', 'reset lost password remember', 'Choose "Forgot your password?" and enter your institution code and your username or email address. KUDIX sends a link to your own email address, and you choose a new password with it. The link works for 30 minutes. If nothing arrives, look in the spam folder. If no email address is recorded for you, ask your administrator to add it to your staff record.', [['Forgot your password?', 'forgot_password.php']]],
-        ['What is the institution code?', 'institution code short name', 'It is the short code of your institution. Your administrator gave it to you with your username, and it is the same for all your colleagues.', []],
+        ['I forgot my password', 'reset lost password remember', 'Choose "Forgot your password?" and enter the email address or code of your institution and your username. KUDIX sends a link to your own email address, and you choose a new password with it. The link works for 30 minutes. If nothing arrives, look in the spam folder. If no email address is recorded for you, ask your manager to set a new password for you.', [['Forgot your password?', 'forgot_password.php']]],
+        ['What do I enter as the institution?', 'institution code email short name', 'The email address of your institution, or its short code. Both are the same for all your colleagues. Your manager gave them to you with your username.', []],
         ['I am locked out', 'locked blocked many wrong attempts unlock', 'After several wrong passwords the account is locked for a while. Wait and try again, or ask your administrator to unlock it.', []],
         ['My code is not accepted', 'two factor authenticator code phone wrong time lost', 'Check that the clock of your phone is set automatically, then use the newest code. If you lost the phone, your administrator can turn two-factor sign-in off after checking who you are.', []],
         ['Where do I manage all institutions?', 'platform super admin administrator owner add institution tenants several companies kudix team', 'That is done in the platform area, which has its own sign-in with an email address. An account of one institution cannot open it. After signing in there, choose Institutions in the menu.', [['Platform sign-in', '../super_admin/login.php']]],
@@ -695,15 +703,20 @@ function gf_only(): bool
 {
     static $only = null; return $only ??= !q("SELECT EXISTS (SELECT 1 FROM roles r JOIN role_permissions x ON x.tenant_id = r.tenant_id AND x.role_id = r.id JOIN permissions p ON p.id = x.permission_id AND p.code IN ('savings_products.view','savings_accounts.create','savings_transactions.transfer','susu_accounts.view','fixed_deposits.view') WHERE r.tenant_id = ? AND r.is_active = 1)", [(int) ($GLOBALS['kudixAccount']['tenant_id'] ?? 0)])->fetchColumn();
 }
+/** With the three roles, whether the signed-in person decides over the guaranteed fund of this branch: the General Manager. Only they pay it back to a customer, and their own entries need no request. */
+function gf_approver(int $branch): bool
+{
+    if (!gf_only()) { return false; } foreach (['approvals.approve', 'savings_transactions.approve'] as $k) { $s = $GLOBALS['kudixAccount']['permissions'][$k] ?? ''; if ($s !== 'tenant' && !($s === 'branch' && in_array($branch, array_map('intval', $GLOBALS['kudixAccount']['branch_ids']), true))) { return false; } } return true;
+}
 /** Whether the short menu is grouped by category, as for the General Manager and the accountant. An officer has few pages and sees them side by side. */
 function menu_grouped(): bool { return can('approvals.approve') || can('loan_applications.approve'); }
-/** Loan applications that the signed-in person may approve or refuse now, oldest first. Never those they made or assessed. The members of a group loan are one entry. */
+/** Loan applications that the signed-in person may approve or refuse now, oldest first. Never those they made. The members of a group loan are one entry. */
 function loans_to_decide(int $t): array
 {
     $a = $GLOBALS['kudixAccount']; $s = $a['permissions']['loan_applications.approve'] ?? null; if ($s === null || !in_array('loans', $a['modules'], true)) { return []; } $ids = $a['branch_ids'] ?: [0]; $me = $a['id'];
     return q("SELECT MIN(a.id) AS id, a.group_loan_id, MIN(COALESCE(g.reference, a.application_number)) AS application_number, SUM(a.requested_amount) AS requested_amount, MIN(a.submitted_at) AS submitted_at, MIN(COALESCE(g.customer_id, a.customer_id)) AS customer_id, MIN(COALESCE(y.display_name, c.display_name)) AS display_name, COUNT(*) AS members, MIN(p.name) AS product, MIN(u.full_name) AS maker FROM loan_applications a LEFT JOIN group_loans g ON g.tenant_id = a.tenant_id AND g.id = a.group_loan_id LEFT JOIN customers y ON y.tenant_id = g.tenant_id AND y.id = g.customer_id JOIN customers c ON c.tenant_id = a.tenant_id AND c.id = a.customer_id JOIN loan_products p ON p.tenant_id = a.tenant_id AND p.id = a.loan_product_id LEFT JOIN users u ON u.tenant_id = a.tenant_id AND u.id = a.created_by LEFT JOIN loan_product_stages s ON s.tenant_id = a.tenant_id AND s.id = a.current_stage_id
-        WHERE a.tenant_id = ? AND a.status = 'in_review' AND a.created_by <> ? AND (s.role_id IS NULL OR s.role_id IN (SELECT r.role_id FROM user_roles r WHERE r.tenant_id = a.tenant_id AND r.user_id = ? AND (r.valid_from IS NULL OR r.valid_from <= UTC_DATE()) AND (r.valid_to IS NULL OR r.valid_to >= UTC_DATE()))) AND NOT EXISTS (SELECT 1 FROM loan_assessments z WHERE z.tenant_id = a.tenant_id AND z.loan_application_id = a.id AND z.assessed_by = ? AND z.created_at >= a.submitted_at) AND NOT EXISTS (SELECT 1 FROM loan_approvals z WHERE z.tenant_id = a.tenant_id AND z.loan_application_id = a.id AND z.decided_by = ? AND z.decision = 'approved' AND z.created_at >= a.submitted_at)"
-        . ($s === 'tenant' ? '' : ' AND a.branch_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')') . ' GROUP BY a.group_loan_id, IF(a.group_loan_id IS NULL, a.id, 0) ORDER BY MIN(a.submitted_at), MIN(a.id) LIMIT 100', [$t, $me, $me, $me, $me, ...($s === 'tenant' ? [] : $ids)])->fetchAll();
+        WHERE a.tenant_id = ? AND a.status = 'in_review' AND a.created_by <> ? AND (s.role_id IS NULL OR s.role_id IN (SELECT r.role_id FROM user_roles r WHERE r.tenant_id = a.tenant_id AND r.user_id = ? AND (r.valid_from IS NULL OR r.valid_from <= UTC_DATE()) AND (r.valid_to IS NULL OR r.valid_to >= UTC_DATE()))) AND NOT EXISTS (SELECT 1 FROM loan_approvals z WHERE z.tenant_id = a.tenant_id AND z.loan_application_id = a.id AND z.decided_by = ? AND z.decision = 'approved' AND z.created_at >= a.submitted_at)"
+        . ($s === 'tenant' ? '' : ' AND a.branch_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')') . ' GROUP BY a.group_loan_id, IF(a.group_loan_id IS NULL, a.id, 0) ORDER BY MIN(a.submitted_at), MIN(a.id) LIMIT 100', [$t, $me, $me, $me, ...($s === 'tenant' ? [] : $ids)])->fetchAll();
 }
 /** Frame for signed-in pages: top bar with menus, then the page. A page about one customer passes [ID, name] to show the picture beside the title. Items before the first heading stand alone; the others open from their heading. */
 function page_start(string $title, string $lead = '', ?array $customer = null): void
@@ -712,30 +725,29 @@ function page_start(string $title, string $lead = '', ?array $customer = null): 
     $menu = KUDIX_IS_TENANT
         ? [['dashboard.php', 'Dashboard', 'gauge-high', 'dashboard.view'], $gf ? ['take_deposit.php', 'Deposits', 'money-bill-transfer', ['savings_transactions.deposit', 'loans.repay']] : ['counter.php', 'Counter', 'money-bill-transfer', ['savings_transactions.deposit', 'savings_transactions.withdraw', 'savings_transactions.transfer'], 'savings'], ['customers.php', 'Customers', 'address-book', 'customers.view'], ['balance.php', 'Balance check', 'scale-balanced', 'loans.view', 'loans'], ['approvals.php', 'Approvals', 'circle-check', 'approvals.view'],
             ['', $gf ? 'Guaranteed fund' : 'Savings'], ['savings_accounts.php', $gf ? 'Guaranteed fund accounts' : 'Savings accounts', $gf ? 'shield-halved' : 'piggy-bank', 'savings_accounts.view', 'savings'], ['savings_transactions.php', $gf ? 'Guaranteed fund transactions' : 'Transactions', 'receipt', 'savings_transactions.view', 'savings'], ...($gf ? [['counter.php', 'Guaranteed fund withdrawal', 'hand-holding-dollar', 'savings_transactions.withdraw', 'savings']] : []), ['fixed_deposits.php', 'Fixed deposits', 'vault', 'fixed_deposits.view', 'fixed_deposits'], ['savings_products.php', 'Savings products', 'sliders', 'savings_products.view', 'savings'], ['deposit_products.php', 'Deposit products', 'list-check', 'fixed_deposits.edit', 'fixed_deposits'],
-            ['', 'Cash'], ['till.php', 'My till', 'cash-register', 'teller_sessions.open', 'savings'], ...($gf ? [] : [['take_deposit.php', 'Guaranteed fund and loan deposits', 'money-bill-transfer', ['savings_transactions.deposit', 'loans.repay'], 'loans']]), ['call_over.php', 'Call over report', 'clipboard-check', 'deposit_checks.view'], ['cash.php', 'Tills and vaults', 'cash-register', ['tellers.view', 'cash.view', 'teller_sessions.view'], 'savings'], ['cash_book.php', 'Cash book', 'book', 'cash.view', 'savings'], ['deposit_reconcile.php', 'Deposit reconciliation', 'check-double', 'deposit_checks.view'], ['transfer.php', 'Transfer a wrong entry', 'right-left', 'fund_transfers.create'], ['day_close.php', 'Day close', 'calendar-check', 'periods.view'], ['payments.php', 'Payments', 'mobile-screen', 'payments.view', 'payments'], ['payment_reconcile.php', 'Provider reconciliation', 'right-left', 'payments.reconcile', 'payments'],
+            ['', 'Cash'], ['till.php', 'My till', 'cash-register', 'teller_sessions.open', 'savings'], ...($gf ? [] : [['take_deposit.php', 'Guaranteed fund and loan deposits', 'money-bill-transfer', ['savings_transactions.deposit', 'loans.repay'], 'loans']]), ['call_over.php', 'Call over report', 'clipboard-check', 'deposit_checks.view'], ['cash.php', 'Tills and vaults', 'cash-register', ['tellers.view', 'cash.view', 'teller_sessions.view'], 'savings'], ['cash_book.php', 'Cash book', 'book', 'cash.view', 'savings'], ['deposit_reconcile.php', 'Deposit reconciliation', 'check-double', 'deposit_checks.view'], ['transfer.php', 'Transfer a wrong entry', 'right-left', 'fund_transfers.create'], ['day_close.php', 'Day close', 'calendar-check', 'periods.view'], ['closed_days.php', 'Closed days', 'calendar-week', 'periods.view'], ['payments.php', 'Payments', 'mobile-screen', 'payments.view', 'payments'], ['payment_reconcile.php', 'Provider reconciliation', 'right-left', 'payments.reconcile', 'payments'],
             ['', 'Susu'], ['collect.php', 'Collect', 'hand-holding-dollar', 'susu_collections.create', 'susu'], ['susu_payout.php', 'Pay out', 'money-bill-wave', 'susu_payouts.create', 'susu'], ['susu_accounts.php', 'Susu accounts', 'book-open', 'susu_accounts.view', 'susu'], ['remittances.php', 'Collector cash', 'wallet', 'remittances.view', 'susu'], ['routes.php', 'Routes', 'route', 'routes.view', 'susu'], ['field_monitor.php', 'Field monitor', 'satellite-dish', 'susu_collections.view', 'susu'], ['susu_report.php', 'Susu report', 'chart-column', 'susu_collections.view', 'susu'], ['susu_products.php', 'Susu products', 'list-check', 'susu_products.view', 'susu'],
             ['', 'Loans'], ['loan_applications.php', 'Applications', 'file-signature', 'loan_applications.view', 'loans'], ...(can('loans.approve') || can('reports_cash.view') ? [['disbursements.php', 'Disbursement', 'money-check-dollar', 'loans.view', 'loans']] : []), ['loans.php', 'Loans', 'hand-holding-hand', 'loans.view', 'loans'], ['groups.php', 'Groups', 'people-group', 'customers.view', 'loans'], ['loan_repay.php', $gf ? 'Pay off from guaranteed fund' : 'Take repayment', 'coins', $gf ? ['loans.repay', 'loans.approve'] : 'loans.repay', 'loans'], ['credit_officers.php', 'Officers and PAR', 'user-tie', 'loans.view', 'loans'], ['loan_report.php', 'Loan report', 'chart-pie', 'loans.view', 'loans'], ['loan_products.php', 'Loan products', 'sliders', 'loan_products.view', 'loans'],
-            ['', 'Agents'], ['agent_desk.php', 'Serve customers', 'store', 'agent_services.create', 'agents'], ['agent_settle.php', 'Settle with agent', 'handshake', 'agent_settlements.create', 'agents'], ['agents.php', 'Agents', 'shop', 'agents.view', 'agents'], ['field_monitor.php', 'Field monitor', 'satellite-dish', 'agents.view', 'agents'], ['agent_report.php', 'Agent report', 'chart-line', 'agents.view', 'agents'], ['agent_rules.php', 'Agent services', 'percent', 'agents.view', 'agents'],
-            ['', 'Expenses'], ['expenses.php', 'Expenses', 'file-invoice-dollar', 'expenses.view', 'expenses'], ['other_income.php', 'Other income', 'circle-dollar-to-slot', 'other_income.view', 'expenses'], ['budgets.php', 'Budgets', 'bullseye', 'budgets.view', 'expenses'], ['expense_report.php', 'Spending report', 'chart-column', 'expenses.view', 'expenses'], ['expense_setup.php', 'Categories and suppliers', 'tags', 'expenses.view', 'expenses'],
-            ['', 'Accounting'], ['accounting.php', 'Accounting overview', 'scale-balanced', ['journals.view', 'accounts.view', 'reports_financial.view'], 'accounting'], ['journals.php', 'Journals', 'book-journal-whills', 'journals.view', 'accounting'], ['chart_of_accounts.php', 'Chart of accounts', 'sitemap', 'accounts.view', 'accounting'], ['financial_statements.php', 'Financial statements', 'file-lines', 'reports_financial.view', 'accounting'], ...(can('cash.transfer') || can('cash.approve') || can('reports_cash.view') ? [['vault.php', 'Vault', 'vault', 'cash.view', 'savings']] : []), ['bank_accounts.php', 'Bank accounts', 'building-columns', 'bank_accounts.view', 'accounting'], ['reconciliations.php', 'Reconciliations', 'check-double', 'reconciliations.view', 'accounting'], ['cash_differences.php', 'Shortages and overages', 'plus-minus', 'journals.view', 'accounting'], ['loan_provisions.php', 'Loan provisions', 'umbrella', 'journals.view', 'accounting'], ['interest_corrections.php', 'Interest corrections', 'pen-to-square', 'savings_interest.post', 'accounting'], ['periods.php', 'Periods', 'calendar-days', 'periods.view', 'accounting'], ['posting_accounts.php', 'Posting accounts', 'arrows-split-up-and-left', 'gl_mappings.view', 'accounting'],
+            ['', 'Expenses'], ['expenses.php', 'Expenses', 'file-invoice-dollar', 'expenses.view', 'expenses'], ['salaries.php', 'Salaries', 'sack-dollar', 'salaries.view', 'expenses'], ['other_income.php', 'Other income', 'circle-dollar-to-slot', 'other_income.view', 'expenses'], ['budgets.php', 'Budgets', 'bullseye', 'budgets.view', 'expenses'], ['expense_report.php', 'Spending report', 'chart-column', 'expenses.view', 'expenses'], ['expense_setup.php', 'Categories and suppliers', 'tags', 'expenses.view', 'expenses'],
+            ['', 'Accounting'], ['accounting.php', 'Accounting overview', 'scale-balanced', ['journals.view', 'accounts.view', 'reports_financial.view'], 'accounting'], ['journals.php', 'Journals', 'book-journal-whills', 'journals.view', 'accounting'], ['chart_of_accounts.php', 'Chart of accounts', 'sitemap', 'accounts.view', 'accounting'], ['financial_statements.php', 'Financial statements', 'file-lines', 'reports_financial.view', 'accounting'], ...(can('cash.transfer') || can('cash.approve') || can('reports_cash.view') ? [['vault.php', 'Vault', 'vault', 'cash.view', 'savings']] : []), ['bank_accounts.php', 'Bank reconciliation', 'building-columns', 'bank_accounts.view', 'accounting'], ['reconciliations.php', 'Reconciliations', 'check-double', 'reconciliations.view', 'accounting'], ['cash_differences.php', 'Shortages and overages', 'plus-minus', 'journals.view', 'accounting'], ['loan_provisions.php', 'Loan provisions', 'umbrella', 'journals.view', 'accounting'], ['interest_corrections.php', 'Interest corrections', 'pen-to-square', 'savings_interest.post', 'accounting'], ['periods.php', 'Periods', 'calendar-days', 'periods.view', 'accounting'], ['posting_accounts.php', 'Posting accounts', 'arrows-split-up-and-left', 'gl_mappings.view', 'accounting'],
             ['', 'Reports'], ['reports.php', 'All reports', 'chart-column', ['reports_customers.view', 'reports_savings.view', 'reports_loans.view', 'reports_cash.view', 'reports_financial.view']], ['analytics.php', '12-month trends', 'chart-line', ['reports_customers.view', 'reports_savings.view', 'reports_loans.view', 'reports_financial.view']],
             ['', 'Administration'], ['branches.php', 'Branches', 'code-branch', 'branches.view'], ['areas.php', 'Areas', 'map-location-dot', 'areas.view'], ['staff.php', 'Staff', 'users', 'staff.view'], ['security_check.php', 'Security check', 'shield-halved', ['staff.view', 'audit.view']], ['roles.php', 'Roles', 'user-shield', 'roles.view'], ['settings.php', 'Settings', 'gear', 'settings.view'], ['rules.php', 'Rules', 'list-check', 'settings.view'], ['subscription.php', 'Subscription', 'file-invoice', 'settings.view'], ['messages.php', 'Messages', 'message', 'messages.view'], ['sms_settings.php', 'SMS', 'comment-sms', 'integrations.view'], ['integrations.php', 'Connections', 'plug', 'integrations.view', 'payments'], ['support.php', 'Support', 'life-ring', 'support.view'], ['audit_logs.php', 'Audit log', 'clipboard-list', 'audit.view']]
-        : [['dashboard.php', 'Dashboard', 'gauge-high', 'platform_dashboard.view'], ['tenants.php', 'Institutions', 'building-columns', 'platform_tenants.view'],
+        : [['dashboard.php', 'Dashboard', 'gauge-high', 'platform_dashboard.view'], ['tenants.php', 'Institutions', 'building-columns', 'platform_tenants.view'], ['institution_changes.php', 'Change requests', 'file-circle-check', 'platform_tenants.view'],
             ['', 'Revenue'], ['subscriptions.php', 'Subscriptions', 'rotate', 'platform_subscriptions.view'], ['billing.php', 'Billing', 'file-invoice', 'platform_billing.view'], ['plans.php', 'Plans', 'layer-group', 'platform_plans.view'], ['reports.php', 'Reports', 'chart-column', 'platform_reports.view'],
-            ['', 'Support'], ['tickets.php', 'Support tickets', 'life-ring', 'platform_tickets.view'], ['support_access.php', 'Support access', 'key', 'platform_support_access.view'], ['announcements.php', 'Announcements', 'bullhorn', 'platform_announcements.view'], ['institution_emails.php', 'Emails to institutions', 'envelope', 'platform_settings.view'],
+            ['', 'Support'], ['contact_messages.php', 'Contact messages', 'inbox', 'platform_tickets.view'], ['tickets.php', 'Support tickets', 'life-ring', 'platform_tickets.view'], ['support_access.php', 'Support access', 'key', 'platform_support_access.view'], ['announcements.php', 'Announcements', 'bullhorn', 'platform_announcements.view'], ['institution_emails.php', 'Emails to institutions', 'envelope', 'platform_settings.view'],
             ['', 'Administration'], ['admins.php', 'Platform team', 'users-gear', 'platform_admins.view'], ['sms_settings.php', 'SMS', 'comment-sms', 'platform_settings.view'], ['providers.php', 'Providers', 'plug', 'platform_settings.view'], ['ai_settings.php', 'Assistant', 'comment-dots', 'platform_settings.view'], ['health.php', 'System health', 'heart-pulse', 'platform_settings.view'], ['settings.php', 'Settings', 'gear', 'platform_settings.view'], ['audit_logs.php', 'Audit log', 'clipboard-list', 'platform_audit.view']];
     // An institution that works only with loans and the guaranteed fund sees a short menu. Every other page stands on Find a task.
     $GLOBALS['kudixPages'] = []; if ($gf) {
         $all = []; $under = ''; foreach ($menu as $m) { if ($m[0] === '') { $under = $m[1]; continue; } $all[$m[0]] ??= $m; $GLOBALS['kudixPages'][$under !== '' ? $under : 'Everyday'][$m[0]] = $m; } $menu = [];
-    $lists = menu_grouped() ? ['' => ['dashboard.php' => '', 'take_deposit.php' => 'Deposit'],
+    $lists = menu_grouped() ? ['' => ['dashboard.php' => '', 'take_deposit.php' => 'Deposit', 'approvals.php' => ''],
         'Customers' => ['customers.php' => 'All customers', 'groups.php' => 'Groups', 'balance.php' => 'Reconcile', 'counter.php' => '', 'savings_accounts.php' => '', 'savings_transactions.php' => ''],
         'Loans' => ['loan_applications.php' => 'Loan applications', 'disbursements.php' => '', 'loans.php' => 'All loans', 'loan_repay.php' => '', 'credit_officers.php' => '', 'loan_products.php' => ''],
         'Cash' => ['cash.php' => 'Tills', 'till.php' => '', 'call_over.php' => 'Call over', 'transfer.php' => ''],
-        'Closing' => ['day_close.php' => '', 'periods.php' => 'Month/year close'],
-        'Accounts' => ['expenses.php' => '', 'other_income.php' => '', 'vault.php' => '', 'bank_accounts.php' => '', 'cash_book.php' => '', 'journals.php' => '', 'chart_of_accounts.php' => '', 'financial_statements.php' => ''],
+        'Closing' => ['day_close.php' => '', 'closed_days.php' => '', 'periods.php' => 'Month/year close'],
+        'Accounts' => ['expenses.php' => '', 'salaries.php' => '', 'other_income.php' => '', 'vault.php' => '', 'bank_accounts.php' => '', 'cash_book.php' => '', 'journals.php' => '', 'chart_of_accounts.php' => '', 'financial_statements.php' => ''],
         'Settings' => ['branches.php' => '', 'areas.php' => '', 'staff.php' => '', 'roles.php' => '', 'settings.php' => '', 'sms_settings.php' => '', 'audit_logs.php' => ''],
-        'More' => ['approvals.php' => '', 'reports.php' => 'Reports', 'support.php' => '']]
-        : ['' => ['dashboard.php' => '', 'take_deposit.php' => 'Deposit', 'counter.php' => 'Withdrawal', 'customers.php' => '', 'groups.php' => 'Groups', 'loan_applications.php' => 'Applications', 'loans.php' => '', 'credit_officers.php' => 'PAR', 'call_over.php' => 'Call over', 'balance.php' => 'Reconcile', 'day_close.php' => ''],
+        'More' => ['reports.php' => 'Reports', 'support.php' => '']]
+        : ['' => ['dashboard.php' => '', 'take_deposit.php' => 'Deposit', 'customers.php' => '', 'groups.php' => 'Groups', 'loan_applications.php' => 'Applications', 'loans.php' => '', 'credit_officers.php' => 'PAR', 'call_over.php' => 'Call over', 'balance.php' => 'Reconcile', 'day_close.php' => ''],
         'More' => ['till.php' => '', 'savings_accounts.php' => '', 'savings_transactions.php' => '', 'loan_repay.php' => '', 'loan_products.php' => '', 'reports.php' => 'Reports', 'support.php' => '']];
     foreach ($lists as $under => $list) { if ($under !== '') { $menu[] = ['', $under]; } foreach ($list as $to => $as) { if (isset($all[$to])) { $menu[] = [$to, $as !== '' ? $as : $all[$to][1]] + $all[$to]; } } }
     $menu[] = ['guide.php', 'All tasks', 'circle-question', null];
@@ -743,29 +755,35 @@ function page_start(string $title, string $lead = '', ?array $customer = null): 
     $new = KUDIX_IS_TENANT
         ? [['customer_add.php', 'Customer', 'user-plus', 'customers.create'], ['savings_open.php', 'Savings account', 'piggy-bank', 'savings_accounts.create', 'savings'], ['deposit_open.php', 'Fixed deposit', 'vault', 'fixed_deposits.create', 'fixed_deposits'], ['susu_open.php', 'Susu account', 'book-open', 'susu_accounts.create', 'susu'], ['loan_apply.php', 'Loan application', 'file-signature', 'loan_applications.create', 'loans'], ['group_apply.php', 'Group loan', 'people-group', 'loan_applications.create', 'loans'], ['payment_new.php', 'Payment', 'mobile-screen', 'payments.create', 'payments'], ['expense.php?new=1', 'Expense', 'file-invoice-dollar', 'expenses.create', 'expenses'], ['journal_new.php', 'Accounting entry', 'book-journal-whills', 'journals.create', 'accounting'], ['staff_member.php', 'Staff member', 'user-tie', 'staff.create']]
         : [['add_tenant.php', 'Institution', 'building-columns', 'platform_tenants.create'], ['announcements.php', 'Announcement', 'bullhorn', 'platform_announcements.create']];
-    $parents = ['group.php' => 'groups.php', 'group_apply.php' => 'groups.php', 'group_loan.php' => 'groups.php', 'customer.php' => 'customers.php', 'customer_add.php' => 'customers.php', 'customer_import.php' => 'customers.php', 'savings_account.php' => 'savings_accounts.php', 'savings_open.php' => 'savings_accounts.php', 'statement.php' => 'savings_accounts.php', 'receipt.php' => 'savings_transactions.php', 'fixed_deposit.php' => 'fixed_deposits.php', 'deposit_open.php' => 'fixed_deposits.php', 'deposit_receipt.php' => 'fixed_deposits.php', 'deposit_certificate.php' => 'fixed_deposits.php', 'expense.php' => 'expenses.php', 'payment.php' => 'payments.php', 'payment_new.php' => 'payments.php', 'susu_account.php' => 'susu_accounts.php', 'susu_open.php' => 'susu_accounts.php', 'susu_statement.php' => 'susu_accounts.php', 'susu_receipt.php' => 'susu_accounts.php', 'collection_sheet.php' => 'routes.php', 'loan_apply.php' => 'loan_applications.php', 'loan_application.php' => 'loan_applications.php', 'loan.php' => 'loans.php', 'loan_receipt.php' => 'loans.php', 'loan_agreement.php' => 'loans.php', 'loan_statement.php' => 'loans.php', 'agent.php' => 'agents.php', 'agent_receipt.php' => can('agents.view') ? 'agents.php' : 'agent_desk.php', 'agent_statement.php' => can('agents.view') ? 'agents.php' : 'agent_desk.php', 'journal.php' => 'journals.php', 'journal_new.php' => 'journals.php', 'ledger.php' => 'chart_of_accounts.php', 'cash_transfer.php' => can('cash.transfer') || can('cash.approve') || can('reports_cash.view') ? 'vault.php' : 'till.php', 'cash_count.php' => 'vault.php', 'cash_case.php' => can('cash.transfer') || can('cash.approve') || can('reports_cash.view') ? 'vault.php' : 'till.php', 'bank_statement.php' => 'bank_accounts.php', 'bank_reconcile.php' => 'bank_accounts.php', 'staff_member.php' => 'staff.php', 'add_tenant.php' => 'tenants.php', 'tenant_profile.php' => 'tenants.php', 'invoice.php' => 'billing.php', 'support_view.php' => 'support_access.php'];
+    $parents = ['group.php' => 'groups.php', 'group_apply.php' => 'groups.php', 'group_loan.php' => 'groups.php', 'customer.php' => 'customers.php', 'customer_add.php' => 'customers.php', 'customer_import.php' => 'customers.php', 'savings_account.php' => 'savings_accounts.php', 'savings_open.php' => 'savings_accounts.php', 'statement.php' => 'savings_accounts.php', 'receipt.php' => 'savings_transactions.php', 'fixed_deposit.php' => 'fixed_deposits.php', 'deposit_open.php' => 'fixed_deposits.php', 'deposit_receipt.php' => 'fixed_deposits.php', 'deposit_certificate.php' => 'fixed_deposits.php', 'expense.php' => 'expenses.php', 'payment.php' => 'payments.php', 'payment_new.php' => 'payments.php', 'susu_account.php' => 'susu_accounts.php', 'susu_open.php' => 'susu_accounts.php', 'susu_statement.php' => 'susu_accounts.php', 'susu_receipt.php' => 'susu_accounts.php', 'collection_sheet.php' => 'routes.php', 'loan_apply.php' => 'loan_applications.php', 'loan_application.php' => 'loan_applications.php', 'loan.php' => 'loans.php', 'loan_receipt.php' => 'loans.php', 'loan_agreement.php' => 'loans.php', 'loan_statement.php' => 'loans.php', 'journal.php' => 'journals.php', 'journal_new.php' => 'journals.php', 'ledger.php' => 'chart_of_accounts.php', 'cash_transfer.php' => can('cash.transfer') || can('cash.approve') || can('reports_cash.view') ? 'vault.php' : 'till.php', 'cash_count.php' => 'vault.php', 'cash_case.php' => can('cash.transfer') || can('cash.approve') || can('reports_cash.view') ? 'vault.php' : 'till.php', 'bank_statement.php' => 'bank_accounts.php', 'bank_reconcile.php' => 'bank_accounts.php', 'staff_member.php' => 'staff.php', 'add_tenant.php' => 'tenants.php', 'tenant_profile.php' => 'tenants.php', 'invoice.php' => 'billing.php', 'support_view.php' => 'support_access.php'];
     $current = $parents[$here] ?? $here; $icon = static fn(string $n): string => '<i class="fa-solid fa-' . $n . '" aria-hidden="true"></i>';
     $allowed = static fn(array $m): bool => (!isset($m[4]) || in_array($m[4], $a['modules'], true)) && ($m[3] === null || array_filter((array) $m[3], 'can') !== []);
     // Requests of other people that wait in this person's branches. Someone who only asks sees no number.
     $wait = 0; if (KUDIX_IS_TENANT && can('approvals.approve') && (($s = $a['permissions']['approvals.view'] ?? 'own') !== 'own')) { $ids = $a['branch_ids'] ?: [0]; $wait = (int) q("SELECT COUNT(*) FROM approval_requests WHERE tenant_id = ? AND status = 'pending' AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP()) AND requested_by <> ?" . ($s === 'tenant' ? '' : ' AND branch_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'), [$a['tenant_id'], $a['id'], ...($s === 'tenant' ? [] : $ids)])->fetchColumn(); }
     if (KUDIX_IS_TENANT && can('approvals.view')) { $wait += count(loans_to_decide((int) $a['tenant_id'])); }
-    $count = $wait > 0 ? '<b class="k-badge">' . ($wait > 99 ? '99+' : $wait) . '<span class="visually-hidden"> waiting</span></b>' : '';
-    $item = static fn(array $m, string $class): string => '<li><a class="' . $class . ($gf && $m[0] === 'take_deposit.php' ? ' k-star' : '') . ($m[0] === $current ? ' active" aria-current="page' : '') . '" href="' . $m[0] . '">' . $icon($m[2]) . '<span>' . e($m[1]) . '</span>' . ($m[0] === 'approvals.php' ? $count : '') . '</a></li>';
+    $badge = static fn(int $n, string $word): string => $n > 0 ? '<b class="k-badge">' . ($n > 99 ? '99+' : $n) . '<span class="visually-hidden"> ' . $word . '</span></b>' : ''; $count = $badge($wait, 'waiting');
+    // New messages from the contact form of the public page.
+    if (!KUDIX_IS_TENANT && can('platform_tickets.view')) { try { $wait = (int) q("SELECT COUNT(*) FROM contact_messages WHERE status = 'new'")->fetchColumn(); } catch (PDOException $x) { if ($x->getCode() !== '42S02') { throw $x; } } $count = $badge($wait, 'new'); }
+    // Changes that institutions asked for and the platform team has not decided yet.
+    $asked = !KUDIX_IS_TENANT && can('platform_tenants.view') ? '<span class="k-wait" data-live="asked">' . $badge((int) q("SELECT COUNT(*) FROM institution_changes WHERE status = 'pending'")->fetchColumn(), 'waiting') . '</span>' : '';
+    $count = '<span class="k-wait" data-live="waiting">' . $count . '</span>';
+    $counted = KUDIX_IS_TENANT ? 'approvals.php' : 'contact_messages.php';
+    $item = static fn(array $m, string $class): string => '<li><a class="' . $class . ($gf && $m[0] === 'take_deposit.php' ? ' k-star' : '') . ($m[0] === $current ? ' active" aria-current="page' : '') . '" href="' . $m[0] . '">' . $icon($m[2]) . '<span>' . e($m[1]) . '</span>' . ($m[0] === $counted ? $count : ($m[0] === 'institution_changes.php' ? $asked : '')) . '</a></li>';
     $groups = []; $g = '';
     foreach ($menu as $m) { if ($m[0] === '') { $g = $m[1]; continue; } if (!$allowed($m)) { continue; } $groups[$g][] = $m; }
-    $signs = ['Customers' => 'address-book', 'Guaranteed fund' => 'shield-halved', 'Savings' => 'piggy-bank', 'Cash' => 'cash-register', 'Susu' => 'coins', 'Loans' => 'hand-holding-dollar', 'Agents' => 'shop', 'Expenses' => 'file-invoice-dollar', 'Accounts' => 'scale-balanced', 'Accounting' => 'book', 'Reports' => 'chart-column', 'Closing' => 'calendar-check', 'Settings' => 'gear', 'Administration' => 'user-gear', 'Revenue' => 'sack-dollar', 'Support' => 'life-ring', 'More' => 'ellipsis'];
+    $signs = ['Customers' => 'address-book', 'Guaranteed fund' => 'shield-halved', 'Savings' => 'piggy-bank', 'Cash' => 'cash-register', 'Susu' => 'coins', 'Loans' => 'hand-holding-dollar', 'Expenses' => 'file-invoice-dollar', 'Accounts' => 'scale-balanced', 'Accounting' => 'book', 'Reports' => 'chart-column', 'Closing' => 'calendar-check', 'Settings' => 'gear', 'Administration' => 'user-gear', 'Revenue' => 'sack-dollar', 'Support' => 'life-ring', 'More' => 'ellipsis'];
     $bar = '';
     foreach ($groups as $g => $items) {
         if ($g === '' || count($items) === 1) { foreach ($items as $m) { $bar .= $item($m, 'k-nav-link'); } continue; }
         $on = in_array($current, array_column($items, 0), true);
-        $bar .= '<li class="dropdown"><button type="button" class="k-nav-link dropdown-toggle' . ($on ? ' active' : '') . '" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">' . $icon($signs[$g] ?? 'folder') . e($g) . ($on ? '<span class="visually-hidden"> (current section)</span>' : '') . (in_array('approvals.php', array_column($items, 0), true) ? $count : '') . '</button><ul class="dropdown-menu' . (count($items) > 10 ? ' k-menu-wide' : '') . '">' . implode('', array_map(static fn($m) => $item($m, 'dropdown-item'), $items)) . '</ul></li>';
+        $bar .= '<li class="dropdown"><button type="button" class="k-nav-link dropdown-toggle' . ($on ? ' active' : '') . '" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false">' . $icon($signs[$g] ?? 'folder') . e($g) . ($on ? '<span class="visually-hidden"> (current section)</span>' : '') . (in_array($counted, array_column($items, 0), true) ? str_replace('"waiting"', '"waiting2"', $count) : '') . '</button><ul class="dropdown-menu' . (count($items) > 10 ? ' k-menu-wide' : '') . '">' . implode('', array_map(static fn($m) => $item($m, 'dropdown-item'), $items)) . '</ul></li>';
     }
     $GLOBALS['kudixPages'] = array_filter(array_map(static fn($items) => array_filter($items, $allowed), $GLOBALS['kudixPages']));
     // Beside the live light: the business date. Under it: who is signed in, and the areas of an officer. Anyone without an area sees their role.
-    $mine = KUDIX_IS_TENANT ? one("SELECT (SELECT GROUP_CONCAT(x.name ORDER BY x.name SEPARATOR ', ') FROM areas x WHERE x.tenant_id = u.tenant_id AND x.is_active = 1 AND u.id IN (x.cashier_user_id, x.agent_user_id)) AS areas, (SELECT GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', ') FROM user_roles y JOIN roles r ON r.tenant_id = y.tenant_id AND r.id = y.role_id AND r.is_active = 1 WHERE y.tenant_id = u.tenant_id AND y.user_id = u.id) AS roles, (SELECT z.business_date FROM tenant_settings z WHERE z.tenant_id = u.tenant_id) AS day FROM users u WHERE u.tenant_id = ? AND u.id = ?", [$a['tenant_id'], $a['id']]) : null; $place = (string) ($mine['areas'] ?? $mine['roles'] ?? '');
+    $mine = KUDIX_IS_TENANT ? one("SELECT (SELECT GROUP_CONCAT(x.name ORDER BY x.name SEPARATOR ', ') FROM areas x WHERE x.tenant_id = u.tenant_id AND x.is_active = 1 AND x.cashier_user_id = u.id) AS areas, (SELECT GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', ') FROM user_roles y JOIN roles r ON r.tenant_id = y.tenant_id AND r.id = y.role_id AND r.is_active = 1 WHERE y.tenant_id = u.tenant_id AND y.user_id = u.id) AS roles, (SELECT z.business_date FROM tenant_settings z WHERE z.tenant_id = u.tenant_id) AS day FROM users u WHERE u.tenant_id = ? AND u.id = ?", [$a['tenant_id'], $a['id']]) : null; $place = (string) ($mine['areas'] ?? $mine['roles'] ?? '');
     $gold = $gf && (can('savings_transactions.deposit') || can('loans.repay')) ? '<a class="k-new k-new-star d-lg-none" href="take_deposit.php">Deposit</a>' : '';
     $new = array_values(array_filter($new, $allowed)); $name = (string) $a['full_name']; $initials = initials($name); $org = KUDIX_PORTAL !== 'platform' ? $a['tenant_name'] : 'KUDIX platform';
-    $seek = array_filter(KUDIX_IS_TENANT ? ['customers.view', 'savings_accounts.view', 'susu_accounts.view', 'loans.view', 'loan_applications.view', 'fixed_deposits.view', 'expenses.view', 'agents.view', 'journals.view', 'staff.view'] : ['platform_tenants.view', 'platform_billing.view', 'platform_tickets.view', 'platform_admins.view'], 'can') !== []; $hint = KUDIX_IS_TENANT ? 'Search customers, accounts, loans' : 'Search institutions, invoices, tickets';
+    $seek = array_filter(KUDIX_IS_TENANT ? ['customers.view', 'savings_accounts.view', 'susu_accounts.view', 'loans.view', 'loan_applications.view', 'fixed_deposits.view', 'expenses.view', 'journals.view', 'staff.view'] : ['platform_tenants.view', 'platform_billing.view', 'platform_tickets.view', 'platform_admins.view'], 'can') !== []; $hint = KUDIX_IS_TENANT ? 'Search customers, accounts, loans' : 'Search institutions, invoices, tickets';
     html_head($title, false);
     echo '<body class="k-app ' . (KUDIX_PORTAL === 'platform' ? 'is-platform' : 'is-tenant') . ($here === 'dashboard.php' ? '' : ' k-flat') . '"><a class="visually-hidden-focusable k-skip" href="#content">Skip to content</a><header class="k-head"><div class="k-wrap k-head-top"><button class="k-menu-btn d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#menu" aria-controls="menu" aria-label="Open menu">' . $icon('bars') . '</button><a class="k-home-link" href="dashboard.php" aria-label="KUDIX Micro Banking, dashboard"><span class="k-plate is-kudix">' . logo_html() . '</span></a>'
         . '<div class="k-org">' . (($own = org_logo()) !== null ? '<span class="k-plate"><img class="k-org-logo" src="' . e($own) . '" alt=""></span>' : '') . '<span class="k-org-name">' . e($org) . '</span></div>'
@@ -780,7 +798,7 @@ function page_start(string $title, string $lead = '', ?array $customer = null): 
     if (KUDIX_IS_TENANT && $a['tenant_status'] === 'read_only') { echo '<div class="k-banner" role="status">Your institution is in read-only mode. You can view and export records, but not change them.</div>'; }
     if (KUDIX_IS_TENANT && can('settings.view') && ($notice = renewal_notice((int) $a['tenant_id'])) !== null) { echo '<div class="k-banner" role="status">' . e($notice) . ' <a href="subscription.php">View subscription</a></div>'; }
     if (KUDIX_IS_TENANT && one("SELECT id FROM support_access_grants WHERE tenant_id = ? AND status = 'approved' AND expires_at > UTC_TIMESTAMP() LIMIT 1", [$a['tenant_id']]) !== null) { echo '<div class="k-banner" role="status">KUDIX support currently has approved read-only access. An administrator can end it on the Support page.</div>'; }
-    echo '<main id="content" class="k-content" data-left="' . (int) $a['seconds_left'] . '" data-idle="' . (int) $a['session_idle_minutes'] * 60 . '"' . ' data-who="' . substr(hash('sha256', KUDIX_PORTAL . ':' . $a['id']), 0, 12) . '" data-name="' . e($name) . '"' . ' data-mark="' . live_mark() . '">' . letterhead() . '<div class="k-title' . ($customer !== null ? ' is-person' : '') . '">' . ($customer !== null ? '<div class="k-title-who">' . customer_face(...$customer) . '<div>' : '') . '<h1>' . e($title) . '</h1>' . ($lead !== '' ? '<p class="k-lead">' . e($lead) . '</p>' : '') . ($customer !== null ? '</div></div>' : '') . '<div class="k-live k-noprint" data-now="' . time() . '" data-zone="' . e($GLOBALS['kudixTimezone'] ?? 'Africa/Accra') . '" title="This page is connected to the system."><p class="k-live-line"><span class="k-live-now">Live</span>' . (($mine['day'] ?? null) !== null ? '<span class="k-live-day">Business date ' . e((new DateTimeImmutable($mine['day']))->format(date_style())) . '</span>' : '') . '</p>' . ($mine !== null ? '<p>' . e($name) . '</p>' . ($place !== '' ? '<p class="k-live-place" title="' . e($place) . '">' . e($place) . '</p>' : '') : '') . '</div></div>';
+    echo '<main id="content" class="k-content" data-left="' . (int) $a['seconds_left'] . '" data-idle="' . (int) $a['session_idle_minutes'] * 60 . '"' . ' data-who="' . substr(hash('sha256', KUDIX_PORTAL . ':' . $a['id']), 0, 12) . '" data-name="' . e($name) . '"' . ' data-mark="' . live_mark() . '">' . letterhead() . '<div class="k-title' . ($customer !== null ? ' is-person' : '') . '">' . ($customer !== null ? '<div class="k-title-who">' . customer_face(...$customer) . '<div>' : '') . '<h1>' . e($title) . '</h1>' . ($lead !== '' ? '<p class="k-lead">' . e($lead) . '</p>' : '') . ($customer !== null ? '</div></div>' : '') . '<div class="k-live k-noprint" data-now="' . time() . '" data-zone="' . e($GLOBALS['kudixTimezone'] ?? 'Africa/Accra') . '" title="This page is connected to the system."><p class="k-live-line"><span class="k-live-now">Live</span>' . (($mine['day'] ?? null) !== null ? '<span class="k-live-day"' . (isset($GLOBALS['kudixClosedDay']) ? ' data-closed>Closed business day ' : '>Business date ') . e((new DateTimeImmutable($GLOBALS['kudixClosedDay'] ?? $mine['day']))->format(date_style())) . '</span>' : '') . '</p>' . ($mine !== null ? '<p>' . e($name) . '</p>' . ($place !== '' ? '<p class="k-live-place" title="' . e($place) . '">' . e($place) . '</p>' : '') : '') . '</div></div>';
     show_flash();
 }
 function page_end(): void
@@ -849,7 +867,8 @@ function field(string $name, string $label, mixed $value = '', string $type = 't
 function choice(string $name, string $label, array $options, mixed $value = '', array $attr = [], string $help = ''): string
 {
     $id = 'f_' . preg_replace('/\W/', '_', $name) . (isset($attr['suffix']) ? '_' . $attr['suffix'] : ''); $o = '';
-    foreach ($options as $k => $v) { $o .= '<option value="' . e($k) . '"' . ((string) $k === (string) $value ? ' selected' : '') . '>' . e($v) . '</option>'; }
+    $one = static fn(int|string $k, mixed $v): string => '<option value="' . e($k) . '"' . ((string) $k === (string) $value ? ' selected' : '') . '>' . e($v) . '</option>';
+    foreach ($options as $k => $v) { $o .= is_array($v) ? '<optgroup label="' . e($k) . '">' . implode('', array_map($one, array_keys($v), $v)) . '</optgroup>' : $one($k, $v); } // a list inside the list is a group with a heading
     return "<div class=\"k-field\"><label class=\"form-label\" for=\"$id\">" . e($label) . "</label><select class=\"form-select\" id=\"$id\" name=\"" . e($name) . '"' . (!empty($attr['required']) ? ' required' : '') . ">$o</select>" . ($help !== '' ? '<div class="form-text">' . e($help) . '</div>' : '') . '</div>';
 }
 /** Only the end of a bank account number is shown outside the page of the account itself. */
@@ -877,6 +896,11 @@ function send_csv(string $file, array $about, array $head, iterable $rows): neve
     $line($about); $line($head); foreach ($rows as $r) { $line($r); }
     fclose($out); exit;
 }
+/** A reversed entry and its correction are shown nowhere. Whoever opens an old receipt or link only learns that it no longer counts. */
+function hide_reversed(array $row): void
+{
+    if (($row['status'] ?? '') === 'reversed' || ($row['reversal_of_id'] ?? null) !== null) { kudix_stop(404, 'This entry was reversed', 'It no longer counts, so it is not shown any more. The audit log keeps who reversed it, when and why.'); }
+}
 /** A complete form for one action. $confirm asks before it is sent. */
 function post_form(string $do, string $body, string $button, string $confirm = '', string $class = 'btn-primary', bool $files = false): string
 {
@@ -898,6 +922,7 @@ const INSTITUTION_GROUPS = ['plan' => 'Plan, invoices and payments', 'account' =
 const INSTITUTION_EVENTS = [
     'account.created' => ['account', 'Welcome to KUDIX', "{name} now has an account in KUDIX MICRO BANKING.\n\nInstitution code: {code}\nPlan: {plan}\nAdministrator: {admin}\n\n{period}The administrator chooses a password from an invitation link and can then sign in."],
     'account.updated' => ['account', 'Your institution details were changed', "KUDIX changed these details of your institution: {what}."],
+    'account.refused' => ['account', 'A change you asked for was not approved', "KUDIX did not approve this change to your institution: {what}.\n\nReason: {reason}"],
     'account.email' => ['account', 'Your KUDIX email address was changed', "Emails from KUDIX about {name} now go to {email}. This address no longer receives them."],
     'account.invited' => ['account', 'New invitation for an administrator', "KUDIX made a new invitation link for {admin}, an administrator of your institution. Older links no longer work."],
     'account.suspend' => ['account', 'Your KUDIX account is suspended', "KUDIX suspended the account of your institution. Nobody can sign in until it is active again. All records are kept.\n\nReason: {reason}"],
@@ -960,7 +985,7 @@ function tell_own(int $t, string $event, string $what): void { tell_institution(
 //  * A manual suspension is never lifted by a payment.
 
 const PLAN_QUANTITIES = ['branches' => 'Branches', 'users' => 'Staff accounts', 'customers' => 'Customers', 'storage_mb' => 'Document storage (MB)'];
-const PLAN_MODULES = ['savings' => 'Savings', 'susu' => 'Susu collection', 'loans' => 'Loans', 'tellers' => 'Teller and cash', 'agents' => 'Agency banking', 'accounting' => 'Accounting', 'fixed_deposits' => 'Fixed deposits', 'expenses' => 'Expenses', 'payments' => 'Payment integrations'];
+const PLAN_MODULES = ['savings' => 'Savings', 'susu' => 'Susu collection', 'loans' => 'Loans', 'tellers' => 'Teller and cash', 'accounting' => 'Accounting', 'fixed_deposits' => 'Fixed deposits', 'expenses' => 'Expenses', 'payments' => 'Payment integrations'];
 
 function setting(string $key, string $default = ''): string
 {
@@ -1092,7 +1117,7 @@ function need_capacity(int $tenantId, string $key, int $more = 1): void
 // KUDIX:BLOCK POSTING START
 // Double-entry posting. Every change to a cash or customer balance goes through this block, inside attempt().
 //
-//  * Lock order: business day, till or vault or collector's cash, agent wallet, susu account, savings accounts and then loans by ascending ID, number series.
+//  * Lock order: business day, till or vault or collector's cash, susu account, savings accounts and then loans by ascending ID, number series.
 //  * A journal is written first and must balance, overall and in each branch, or nothing is saved.
 //    When two branches are involved, clearing lines are added so that each one balances.
 //  * Posted records never change. A mistake is corrected by a linked reversal.
@@ -1108,7 +1133,7 @@ function business_day(int $t): array
 // Rules an institution sets itself under Rules. Each change keeps the date it starts on, so an earlier day keeps its earlier rule.
 // Key => [group, name, kind, value when nothing is set, explanation]
 const POLICIES = [
-    'loan.payout_by_applicant' => ['Loan payout', 'The officer who applied may pay out the loan', 'yesno', '0', 'Only after someone else has approved it. When this is off, another officer or the accountant pays it out.'],
+    'loan.payout_by_applicant' => ['Loan payout', 'Who entered the application may pay out the loan', 'yesno', '1', 'Only after someone else has approved it. When this is off, a third person must pay it out: another accountant or General Manager.'],
     'calendar.holidays' => ['Public holidays', 'Public holidays', 'dates', '', 'One date on each line, as 2027-03-06. New loan schedules avoid these days when the loan product moves instalments off weekends.'],
     'cash.case_stop' => ['Cash control', 'Stop a till while an unresolved difference is above', 'money', '', 'The officer can then take or pay no cash until management has decided about the difference. Leave it empty and no till is ever stopped.'],
     'cash.vault_count' => ['Cash control', 'Every vault must be counted before the day closes', 'yesno', '0', 'By note and coin, under Vault, on each business day. A vault that holds nothing needs no count.'],
@@ -1235,10 +1260,10 @@ function cash_of_entry(int $t, array $day, array $c, string $kind): array
     if (!$busy && bccomp(bcsub($cash['balance'], cash_reserved($t, (int) $cash['id']), 4), $n, 4) >= 0) { return [$cash, $s]; }
     $v = one("SELECT id FROM cash_accounts WHERE tenant_id = ? AND branch_id = ? AND cash_type = 'vault' AND is_active = 1 ORDER BY id LIMIT 1", [$t, $cash['branch_id']]); need($v !== null, 'This branch has no vault that could give the cash back.'); $v = lock_cash($t, (int) $v['id']); $me = (int) $GLOBALS['kudixAccount']['id']; $user = (int) $cash['custodian_user_id'];
     need(bccomp($v['balance'], $n, 4) >= 0, ($busy ? $cash['name'] . ' is being counted now, and ' . $v['name'] . ' does not hold ' . money($n, $cash['currency']) . '. Finish the count first.' : 'Neither ' . $cash['name'] . ' nor ' . $v['name'] . ' holds ' . money($n, $cash['currency']) . ' to give back.'));
-    $ref = tenant_number($t, 'cash_banking', 'HI-'); $j = post_journal($t, ['branch' => (int) $cash['branch_id'], 'date' => $day['business_date'], 'currency' => $cash['currency'], 'source' => 'cash', 'reference' => $ref, 'description' => $v['name'] . ' to ' . $cash['name'] . ', ' . $c['source_reference'] . ' is taken back'], [[(int) $cash['branch_id'], (int) $cash['gl_account_id'], $n, null, 'cash_account', (int) $cash['id']], [(int) $v['branch_id'], (int) $v['gl_account_id'], '-' . $n, null, 'cash_account', (int) $v['id']]]);
-    $o = ['journal' => $j, 'date' => $day['business_date'], 'type' => 'transfer', 'source' => 'cashier_banking', 'reference' => $ref, 'notes' => $c['source_reference'] . ' was taken back', 'through' => true]; move_cash($t, $v, null, 'out', $n, $o); move_cash($t, $cash, $s, 'in', $n, $o);
+    $ref = tenant_number($t, 'cash_banking', 'HI-'); $j = post_journal($t, ['branch' => (int) $cash['branch_id'], 'date' => $day['business_date'], 'currency' => $cash['currency'], 'source' => 'cash', 'reference' => $ref, 'description' => $v['name'] . ' to ' . $cash['name'] . ', to give cash back'], [[(int) $cash['branch_id'], (int) $cash['gl_account_id'], $n, null, 'cash_account', (int) $cash['id']], [(int) $v['branch_id'], (int) $v['gl_account_id'], '-' . $n, null, 'cash_account', (int) $v['id']]]);
+    $o = ['journal' => $j, 'date' => $day['business_date'], 'type' => 'transfer', 'source' => 'cashier_banking', 'reference' => $ref, 'notes' => 'To give cash back', 'through' => true]; move_cash($t, $v, null, 'out', $n, $o); move_cash($t, $cash, $s, 'in', $n, $o);
     // The confirmed cash of the officer goes down by the same amount.
-    if ($user > 0) { $part = static fn(string $k): string => $k === $kind ? '-' . $n : '0'; q("INSERT INTO cashier_bankings (tenant_id, branch_id, user_id, business_date, currency, amount, gf_amount, loan_amount, fee_amount, note, reference, cash_account_id, status, journal_entry_id, decided_by, decided_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'received', ?,?, UTC_TIMESTAMP(), ?)", [$t, $cash['branch_id'], $user, $day['business_date'], $cash['currency'], '-' . $n, $part('gf'), $part('loan'), $part('fee'), $c['source_reference'] . ' was taken back, so its cash left the vault again', $ref, $cash['id'], $j, $me, $me]); }
+    if ($user > 0) { $part = static fn(string $k): string => $k === $kind ? '-' . $n : '0'; q("INSERT INTO cashier_bankings (tenant_id, branch_id, user_id, business_date, currency, amount, gf_amount, loan_amount, fee_amount, note, reference, cash_account_id, status, journal_entry_id, decided_by, decided_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'received', ?,?, UTC_TIMESTAMP(), ?)", [$t, $cash['branch_id'], $user, $day['business_date'], $cash['currency'], '-' . $n, $part('gf'), $part('loan'), $part('fee'), 'Cash left the vault again to be given back', $ref, $cash['id'], $j, $me, $me]); }
     audit('cash.returned_for_reversal', 'success', ['branch_id' => $cash['branch_id'], 'target_type' => 'cash_account', 'target_id' => $cash['id'], 'after' => ['reference' => $ref, 'receipt' => $c['source_reference'], 'amount' => $n, 'from' => $v['name'], 'journal' => $j]]); return [$cash, $s];
 }
 /** The signed-in teller's own till, locked and open for the current business day. */
@@ -1286,6 +1311,109 @@ function once(int $t, string $action, array $request, callable $work): array
 function need_open_branch(int $t, int $branch): array { $b = one('SELECT * FROM branches WHERE tenant_id = ? AND id = ?', [$t, $branch]); need($b !== null && $b['status'] === 'active', 'That branch is not open for new business.'); return $b; }
 // KUDIX:BLOCK POSTING END
 
+// KUDIX:BLOCK UPLOAD START
+// Secure uploads. Files are stored outside the web root and served only by download.php.
+
+const KUDIX_UPLOAD_TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'application/pdf' => 'pdf'];
+
+/** Checks content, not the name or type claimed by the browser. Returns [mime, safe bytes]. */
+function validate_upload(string $path, array $allowed, int $maxBytes): array
+{
+    $size = filesize($path);
+    if ($size === false || $size === 0) { throw new DomainException('The file is empty.'); }
+    if ($size > $maxBytes) { throw new DomainException('The file is larger than ' . round($maxBytes / 1048576, 1) . ' MB.'); }
+    $mime = (string) (new finfo(FILEINFO_MIME_TYPE))->file($path);
+    if (!isset(KUDIX_UPLOAD_TYPES[$mime]) || !in_array($mime, $allowed, true)) { throw new DomainException('This file type is not accepted.'); }
+    $bytes = (string) file_get_contents($path);
+    if ($mime === 'application/pdf') {
+        if (!str_starts_with($bytes, '%PDF-') || !str_contains(substr($bytes, -2048), '%%EOF')) { throw new DomainException('The PDF is damaged or incomplete.'); }
+        if (preg_match('~/(JavaScript|JS|Launch|EmbeddedFile|OpenAction)\b~', $bytes)) { throw new DomainException('PDFs with scripts, attachments or automatic actions are not accepted.'); }
+        return [$mime, $bytes];
+    }
+    // Images are redrawn, which removes hidden content and location data. A server without the gd extension keeps only the parts that draw the picture.
+    $info = @getimagesize($path);
+    if ($info === false || $info[0] < 1 || $info[1] < 1 || $info[0] * $info[1] > 40000000) { throw new DomainException('The image is damaged or too large.'); }
+    if (!function_exists('imagecreatefromstring')) { return [$mime, $mime === 'image/png' ? clean_png($bytes) : clean_jpeg($bytes)]; }
+    $img = @imagecreatefromstring($bytes);
+    if ($img === false) { throw new DomainException('The image is damaged.'); }
+    if ($mime === 'image/jpeg' && ($turn = [3 => 180, 6 => 270, 8 => 90][photo_turn($bytes)] ?? 0) !== 0) { $img = imagerotate($img, $turn, 0); }
+    ob_start();
+    if ($mime === 'image/png') { imagesavealpha($img, true); imagepng($img, null, 6); } else { imagejpeg($img, null, 88); }
+    return [$mime, (string) ob_get_clean()];
+}
+/** Rebuilds a PNG from the parts that draw it. Texts, dates, profiles and anything after the picture are left out, and the pixels must fit the stated size exactly. */
+function clean_png(string $bytes): string
+{
+    $bad = static fn(): never => throw new DomainException('The image is damaged. Save it again as PNG or JPG and try once more.');
+    if (!str_starts_with($bytes, "\x89PNG\r\n\x1a\n")) { $bad(); } $at = 8; $size = strlen($bytes); $head = null; $data = ''; $parts = []; $end = false;
+    while (!$end && $at + 12 <= $size) {
+        $n = unpack('N', $bytes, $at)[1]; $type = substr($bytes, $at + 4, 4); if ($n > $size - $at - 12) { $bad(); } $body = substr($bytes, $at + 8, $n);
+        if (unpack('N', $bytes, $at + 8 + $n)[1] !== crc32($type . $body) || ($head === null) !== ($type === 'IHDR')) { $bad(); } $at += 12 + $n;
+        if ($type === 'IHDR') { if ($n !== 13) { $bad(); } $head = $body; } elseif ($type === 'IDAT') { $data .= $body; } elseif ($type === 'IEND') { $end = true; }
+        elseif ($type === 'PLTE' || $type === 'tRNS') { if ($data !== '' || isset($parts[$type]) || $n < 1 || $n > ($type === 'PLTE' ? 768 : 256) || ($type === 'PLTE' && $n % 3 !== 0)) { $bad(); } $parts[$type] = $body; }
+        elseif (ctype_upper($type[0])) { $bad(); }
+    }
+    if (!$end || $head === null || $data === '') { $bad(); } $h = unpack('Nw/Nh/Cbits/Ccolor/Cpack/Cfilter/Clace', $head); $channels = [0 => 1, 2 => 3, 3 => 1, 4 => 2, 6 => 4][$h['color']] ?? 0; $depths = [0 => [1, 2, 4, 8, 16], 2 => [8, 16], 3 => [1, 2, 4, 8], 4 => [8, 16], 6 => [8, 16]][$h['color']] ?? [];
+    if ($h['w'] < 1 || $h['h'] < 1 || $h['w'] * $h['h'] > 40000000 || !in_array($h['bits'], $depths, true) || $h['pack'] !== 0 || $h['filter'] !== 0 || $h['lace'] > 1 || ($h['color'] === 3 && !isset($parts['PLTE']))) { $bad(); } if (in_array($h['color'], [0, 4], true)) { unset($parts['PLTE']); } if ($h['color'] > 3) { unset($parts['tRNS']); }
+    $rows = static fn(int $w, int $r): int => $w > 0 && $r > 0 ? $r * (1 + intdiv($w * $channels * $h['bits'] + 7, 8)) : 0; $want = 0;
+    foreach ($h['lace'] === 0 ? [[0, 0, 1, 1]] : [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] as [$x, $y, $dx, $dy]) { $want += $rows(intdiv($h['w'] - $x + $dx - 1, $dx), intdiv($h['h'] - $y + $dy - 1, $dy)); }
+    // Unpacked piece by piece, so that a small file that claims to be huge cannot fill the memory.
+    $z = inflate_init(ZLIB_ENCODING_DEFLATE); $got = 0; foreach (str_split($data, 8192) as $piece) { $out = @inflate_add($z, $piece); if ($out === false) { $bad(); } $got += strlen($out); if ($got > $want) { $bad(); } if (inflate_get_status($z) === ZLIB_STREAM_END) { break; } }
+    if ($got !== $want || inflate_get_status($z) !== ZLIB_STREAM_END) { $bad(); } $data = substr($data, 0, inflate_get_read_len($z));
+    $part = static fn(string $type, string $body): string => pack('N', strlen($body)) . $type . $body . pack('N', crc32($type . $body));
+    return "\x89PNG\r\n\x1a\n" . $part('IHDR', $head) . (isset($parts['PLTE']) ? $part('PLTE', $parts['PLTE']) : '') . (isset($parts['tRNS']) ? $part('tRNS', $parts['tRNS']) : '') . $part('IDAT', $data) . $part('IEND', '');
+}
+/** Rebuilds a JPG from the parts that draw it. Location, camera, comments, small copies and anything after the picture are left out. Only how the phone was held is kept. */
+function clean_jpeg(string $bytes): string
+{
+    $bad = static fn(): never => throw new DomainException('The image is damaged. Save it again as PNG or JPG and try once more.');
+    if (!str_starts_with($bytes, "\xFF\xD8\xFF")) { $bad(); } $size = strlen($bytes); $at = 2; $out = ''; $frame = null; $scans = 0; $tables = 0; $done = false;
+    while (!$done) {
+        while ($at < $size && $bytes[$at] === "\xFF" && $at + 1 < $size && $bytes[$at + 1] === "\xFF") { $at++; } if ($at + 2 > $size || $bytes[$at] !== "\xFF") { $bad(); } $mark = ord($bytes[$at + 1]); $at += 2;
+        if ($mark === 0xD9) { $done = true; break; } if ($at + 2 > $size) { $bad(); } $n = unpack('n', $bytes, $at)[1]; if ($n < 2 || $at + $n > $size) { $bad(); } $body = substr($bytes, $at + 2, $n - 2); $at += $n;
+        if ($mark >= 0xE0 && $mark <= 0xEF || $mark === 0xFE) { if ($mark === 0xEE && str_starts_with($body, 'Adobe') && strlen($body) >= 12) { $out .= "\xFF\xEE\x00\x0E" . substr($body, 0, 12); } continue; }
+        if (in_array($mark, [0xC0, 0xC1, 0xC2], true)) { if ($frame !== null || strlen($body) < 6) { $bad(); } $frame = unpack('Cbits/nh/nw/Cparts', $body); if ($frame['bits'] !== 8 || $frame['w'] < 1 || $frame['h'] < 1 || $frame['w'] * $frame['h'] > 40000000 || !in_array($frame['parts'], [1, 3, 4], true) || strlen($body) !== 6 + 3 * $frame['parts']) { $bad(); } }
+        elseif (!in_array($mark, [0xDB, 0xC4, 0xDD, 0xDA], true) || ($mark === 0xDD && $n !== 4)) { $bad(); } $tables += $mark === 0xDB || $mark === 0xC4 ? 1 : 0;
+        $out .= "\xFF" . chr($mark) . pack('n', $n) . $body;
+        if ($mark === 0xDA) {
+            if ($frame === null || $tables < 1 || ++$scans > 200) { $bad(); }
+            // The packed pixels end at the first marker that is not part of them.
+            $to = $at; do { $to = strpos($bytes, "\xFF", $to); if ($to === false || $to + 1 >= $size) { $bad(); } $x = ord($bytes[$to + 1]); $inside = $x === 0 || ($x >= 0xD0 && $x <= 0xD7); $to += $inside ? 2 : 0; } while ($inside);
+            if ($to === $at) { $bad(); } $out .= substr($bytes, $at, $to - $at); $at = $to;
+        }
+    }
+    if ($scans < 1) { $bad(); } $turn = photo_turn($bytes);
+    return "\xFF\xD8" . (in_array($turn, [3, 6, 8], true) ? "\xFF\xE1\x00\x22Exif\0\0MM\0\x2A\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0" . chr($turn) . "\0\0\0\0\0\0" : '') . $out . "\xFF\xD9";
+}
+/** How a phone was held: 1 upright, 3 upside down, 6 or 8 on its side. Redrawing removes this note, so the picture itself is turned. */
+function photo_turn(string $jpeg): int
+{
+    $at = strpos(substr($jpeg, 0, 65536), "Exif\0\0"); if ($at === false) { return 1; }
+    $x = substr($jpeg, $at + 6, 4096); $big = str_starts_with($x, 'MM'); if (strlen($x) < 14 || (!$big && !str_starts_with($x, 'II'))) { return 1; }
+    $two = static fn(int $o): int => strlen($x) >= $o + 2 ? unpack($big ? 'n' : 'v', $x, $o)[1] : 0; $start = unpack($big ? 'N' : 'V', $x, 4)[1]; if ($start > 4000) { return 1; }
+    for ($n = 0, $all = min(60, $two($start)); $n < $all; $n++) { if ($two($start + 2 + $n * 12) === 0x0112) { return $two($start + 10 + $n * 12); } }
+    return 1;
+}
+/** Whether a form came with a chosen file. */
+function file_chosen(string $name): bool { return is_array($_FILES[$name] ?? null) && ($_FILES[$name]['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE; }
+/** Stores a logo for an institution, inside its own folder. */
+function store_logo(int $tenantId): string { return store_upload($_FILES['logo'], $tenantId, 'logo', ['image/png', 'image/jpeg'], 2097152)['storage_path']; }
+/** Removes a stored file and its small copy. */
+function drop_upload(?string $path): void { foreach ($path === null ? [] : [$path, $path . '.small'] as $p) { if (is_file(KUDIX_PRIVATE_DIR . '/uploads/' . $p)) { @unlink(KUDIX_PRIVATE_DIR . '/uploads/' . $p); } } }
+/** Stores one uploaded file and returns its details for the database. */
+function store_upload(array $file, int $tenantId, string $folder, array $allowed, int $maxBytes): array
+{
+    if (($file['error'] ?? null) !== UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null) || !is_uploaded_file($file['tmp_name'])) { throw new DomainException('The file did not upload. Please choose it again.'); }
+    if (!preg_match('/^[a-z_]{1,40}$/', $folder)) { throw new InvalidArgumentException('Invalid upload folder'); }
+    [$mime, $bytes] = validate_upload($file['tmp_name'], $allowed, $maxBytes);
+    $relative = "t$tenantId/$folder/" . bin2hex(random_bytes(16)) . '.' . KUDIX_UPLOAD_TYPES[$mime];
+    $full = KUDIX_PRIVATE_DIR . '/uploads/' . $relative;
+    if (!is_dir(dirname($full)) && !@mkdir(dirname($full), 0700, true) && !is_dir(dirname($full))) { throw new RuntimeException('Upload folder is not writable'); }
+    if (file_put_contents($full, $bytes, LOCK_EX) !== strlen($bytes)) { throw new RuntimeException('Upload could not be saved'); }
+    return ['storage_path' => $relative, 'original_name' => mb_substr(basename(mb_scrub((string) $file['name'], 'UTF-8')), 0, 255), 'mime_type' => $mime, 'size_bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
+}
+// KUDIX:BLOCK UPLOAD END
+
 // KUDIX:BLOCK TEAM START
 // Who may manage branches, staff and roles, and which records each person may see.
 //
@@ -1298,6 +1426,7 @@ function need_open_branch(int $t, int $branch): array { $b = one('SELECT * FROM 
 //  * Every change locks the tenant row first, so two administrators cannot conflict.
 
 const CONTROL_MODULES = ['settings', 'branches', 'staff', 'roles', 'audit', 'support_access', 'integrations'];
+const ID_TYPES = ['ghana_card' => 'Ghana Card', 'passport' => 'Passport', 'voter_id' => 'Voter ID', 'driver_licence' => 'Driver\'s licence', 'other' => 'Other'];
 const DATA_SCOPES = ['own' => 'Own records', 'branch' => 'Assigned branches', 'tenant' => 'Whole institution'];
 
 function my_branches(): array { return array_map('intval', $GLOBALS['kudixAccount']['branch_ids']); }
@@ -1323,7 +1452,6 @@ function account_filter(string $scope): array { $me = (int) $GLOBALS['kudixAccou
 function gf_filter(string $a = 'a'): string { return gf_only() ? "$a.savings_product_id IN (SELECT z.id FROM savings_products z WHERE z.is_guarantee_fund = 1)" : '1 = 1'; }
 function loan_filter(string $scope): array { return $scope === 'own' ? ['l.officer_user_id = ?', [(int) $GLOBALS['kudixAccount']['id']]] : branch_filter($scope, 'l.branch_id'); }
 function application_filter(string $scope): array { $me = (int) $GLOBALS['kudixAccount']['id']; return $scope === 'own' ? ['(a.assigned_officer_id = ? OR a.created_by = ?)', [$me, $me]] : branch_filter($scope, 'a.branch_id'); }
-function agent_filter(string $scope): array { return $scope === 'own' ? ['g.user_id = ?', [(int) $GLOBALS['kudixAccount']['id']]] : branch_filter($scope, 'g.branch_id'); }
 /** SQL condition for susu accounts (a) inside a person's scope. Own records are accounts they opened or collect from now. */
 function susu_filter(string $scope): array
 {
@@ -1347,6 +1475,13 @@ function control_codes(array $codes): array { return array_filter($codes, static
 function may_grant(array $codes): bool { return array_diff(control_codes($codes), array_keys($GLOBALS['kudixAccount']['permissions'])) === []; }
 function role_codes(int $tenantId, int $roleId): array { return q('SELECT p.code FROM role_permissions x JOIN permissions p ON p.id = x.permission_id WHERE x.tenant_id = ? AND x.role_id = ?', [$tenantId, $roleId])->fetchAll(PDO::FETCH_COLUMN); }
 function staff_branches(int $tenantId, int $userId): array { return array_map('intval', q('SELECT branch_id FROM user_branches WHERE tenant_id = ? AND user_id = ?', [$tenantId, $userId])->fetchAll(PDO::FETCH_COLUMN)); }
+/** The picture of a staff member. Small ones are round and stand beside a name. */
+function staff_photo(array $u, bool $small = false): string
+{
+    $url = $u['photo_path'] === null ? null : 'download.php?type=staff_photo&amp;id=' . (int) $u['id'] . '&amp;v=' . substr(md5($u['photo_path']), 0, 8);
+    if ($small) { return '<span class="k-face is-f' . crc32((string) $u['full_name']) % 5 . '" aria-hidden="true">' . e(initials((string) $u['full_name'])) . ($url !== null ? '<img src="' . $url . '&amp;size=s" alt="" width="36" height="36" loading="lazy" decoding="async">' : '') . '</span>'; }
+    return $url !== null ? '<img class="k-photo" src="' . $url . '" alt="Picture of ' . e($u['full_name']) . '">' : '<div class="k-photo k-photo-none" aria-hidden="true"><i class="fa-solid fa-user"></i></div>';
+}
 /** Finds a staff member the signed-in person may see. Others are reported as not found. */
 function find_staff(int $tenantId, int $id, string $scope): ?array
 {
@@ -1374,13 +1509,30 @@ function need_administrator(int $tenantId): void
         WHERE u.tenant_id = ? AND u.status = 'active' AND p.code IN ('settings.edit','staff.edit','roles.edit','roles.assign') GROUP BY u.id HAVING COUNT(DISTINCT p.code) = 4) a", [$tenantId])->fetchColumn();
     need($n > 0, 'Your institution needs at least one active administrator who can manage settings, staff and roles.');
 }
+/** Staff who take loan applications, do not approve them, and may work in this branch: the officers. */
+function officers(int $t, ?int $branch = null): array
+{
+    return array_column(q("SELECT DISTINCT u.id, u.full_name FROM users u JOIN user_roles ur ON ur.tenant_id = u.tenant_id AND ur.user_id = u.id AND (ur.valid_from IS NULL OR ur.valid_from <= UTC_DATE()) AND (ur.valid_to IS NULL OR ur.valid_to >= UTC_DATE()) JOIN roles r ON r.tenant_id = ur.tenant_id AND r.id = ur.role_id AND r.is_active = 1 JOIN role_permissions x ON x.tenant_id = r.tenant_id AND x.role_id = r.id JOIN permissions p ON p.id = x.permission_id AND p.code = 'loan_applications.create'
+        WHERE u.tenant_id = ? AND u.status IN ('active','invited','locked') AND NOT EXISTS (SELECT 1 FROM user_roles z JOIN roles o ON o.tenant_id = z.tenant_id AND o.id = z.role_id AND o.is_active = 1 JOIN role_permissions y ON y.tenant_id = z.tenant_id AND y.role_id = z.role_id JOIN permissions v ON v.id = y.permission_id AND v.code = 'loan_applications.approve' WHERE z.tenant_id = u.tenant_id AND z.user_id = u.id) AND (? IS NULL OR ur.data_scope = 'tenant' OR EXISTS (SELECT 1 FROM user_branches b WHERE b.tenant_id = u.tenant_id AND b.user_id = u.id AND b.branch_id = ?)) ORDER BY u.full_name", [$t, $branch, $branch])->fetchAll(), 'full_name', 'id');
+}
+/** Areas in use, with their branch and officer. */
+function areas(int $t): array { return array_column(q("SELECT a.*, b.name AS branch, u.full_name AS cashier FROM areas a JOIN branches b ON b.tenant_id = a.tenant_id AND b.id = a.branch_id AND b.status = 'active' LEFT JOIN users u ON u.tenant_id = a.tenant_id AND u.id = a.cashier_user_id AND u.status IN ('active','invited','locked') WHERE a.tenant_id = ? AND a.is_active = 1 ORDER BY a.name", [$t])->fetchAll(), null, 'id'); }
+/** Every officer with the areas where they work, for a list to choose from. */
+function officer_names(array $officers): array
+{
+    $at = []; foreach (q('SELECT name, cashier_user_id FROM areas WHERE tenant_id = ? AND is_active = 1 AND cashier_user_id IS NOT NULL ORDER BY name', [(int) $GLOBALS['kudixAccount']['tenant_id']]) as $a) { $at[(int) $a['cashier_user_id']][] = $a['name']; }
+    foreach ($officers as $id => &$n) { $n .= ' (' . (isset($at[$id]) ? implode(', ', $at[$id]) : 'no area yet') . ')'; } unset($n); return $officers;
+}
+/** Every officer to choose from in a list, also one without a loan yet. Somebody else who already stands in the records, or an officer who left, follows after them. $ids is a query for those user IDs. */
+function officer_choices(int $t, string $ids, array $p): array
+{
+    $all = officers($t); foreach (q("SELECT u.id, u.full_name FROM users u WHERE u.tenant_id = ? AND u.id IN ($ids) ORDER BY u.full_name", [$t, ...$p]) as $u) { $all[(int) $u['id']] ??= $u['full_name']; } return $all;
+}
 // KUDIX:BLOCK TEAM END
 
 $me = require_login(); $t = (int) $me['tenant_id']; $id = (int) input('id', 20, $_GET); $perms = $me['permissions'];
 $view = require_permission($id > 0 ? 'staff.view' : 'staff.create');
-// The date of birth came with schema 1.2.0. Until the database is upgraded, the page works without it.
-$born = one("SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'date_of_birth'") !== null;
-$fields = ['full_name' => 150, 'username' => 80, 'staff_number' => 40, 'job_title' => 100, 'email' => 190, 'phone' => 20] + ($born ? ['date_of_birth' => 10] : []);
+$fields = ['full_name' => 150, 'username' => 80, 'staff_number' => 40, 'job_title' => 100, 'email' => 190, 'phone' => 20, 'date_of_birth' => 10, 'id_type' => 40, 'id_number' => 60];
 
 /** Checks and normalises the details form. */
 function staff_details(array $v): array
@@ -1390,8 +1542,31 @@ function staff_details(array $v): array
     $v['email'] = mb_strtolower($v['email']); need($v['email'] === '' || filter_var($v['email'], FILTER_VALIDATE_EMAIL) !== false, 'Enter a valid email address.');
     if ($v['phone'] !== '') { $v['phone'] = parse_phone($v['phone']) ?? throw new DomainException('Enter a valid phone number, for example 024 412 3456.'); }
     if (($v['date_of_birth'] ?? '') !== '') { need(parse_date($v['date_of_birth']) !== null && $v['date_of_birth'] > '1900-01-01' && $v['date_of_birth'] <= gmdate('Y-m-d', strtotime('-15 years')), 'Check the date of birth. Staff are at least 15 years old.'); }
+    need(($v['id_type'] === '') === ($v['id_number'] === ''), 'Enter both the ID type and the ID number.'); need($v['id_type'] === '' || isset(ID_TYPES[$v['id_type']]), 'Choose the ID type from the list.');
+    $v['id_number'] = strtoupper(preg_replace('/\s+/', '', $v['id_number'])); need($v['id_type'] !== 'ghana_card' || preg_match('/^[A-Z]{3}-\d{9}-\d$/', $v['id_number']) === 1, 'A Ghana Card number looks like GHA-123456789-0.'); need($v['id_number'] === '' || mb_strlen($v['id_number']) >= 4, 'The ID number is too short.');
     return array_map(static fn($x) => $x === '' ? null : $x, $v);
 }
+/** An ID number, a phone number and an email address belong to one person, so none of them is recorded twice. */
+function own_id(int $t, int $user, array $d): void
+{
+    foreach (['id_number' => 'ID number', 'phone' => 'phone number', 'email' => 'email address'] as $k => $what) { if (($d[$k] ?? null) !== null) { $x = one("SELECT full_name FROM users WHERE tenant_id = ? AND id <> ? AND $k = ? LIMIT 1", [$t, $user, $d[$k]]); need($x === null, "That $what already belongs to " . ($x['full_name'] ?? '') . '.'); } }
+}
+/** Names of the person that can serve as username and are still free. */
+function free_usernames(int $t, string $name): array
+{
+    $plain = strtr(mb_strtolower($name), ['ɛ' => 'e', 'ɔ' => 'o', 'ŋ' => 'n', 'á' => 'a', 'à' => 'a', 'â' => 'a', 'é' => 'e', 'è' => 'e', 'ê' => 'e', 'í' => 'i', 'ó' => 'o', 'ô' => 'o', 'ú' => 'u', 'ç' => 'c', 'ñ' => 'n']);
+    $parts = array_values(array_filter(array_map(static fn($x) => preg_replace('/[^a-z0-9]/', '', $x), preg_split('/[\s-]+/u', $plain) ?: []), static fn($x) => strlen($x) > 1)); $try = array_filter($parts, static fn($x) => strlen($x) > 2);
+    if (count($parts) > 1) { $try[] = $parts[0] . '.' . $parts[count($parts) - 1]; } $base = substr($try === [] ? 'staff' : (string) reset($try), 0, 60); for ($i = 2; $i < 30; $i++) { $try[] = $base . $i; }
+    $try = array_values(array_unique($try)); $taken = q('SELECT username FROM users WHERE tenant_id = ? AND username IN (' . implode(',', array_fill(0, count($try), '?')) . ')', [$t, ...$try])->fetchAll(PDO::FETCH_COLUMN); return array_slice(array_values(array_diff($try, $taken)), 0, 3);
+}
+/** The password that a manager gives to someone. The person replaces it at the first sign-in, so that only they know it. */
+function given_password(array $who): string
+{
+    $new = is_string($_POST['password'] ?? null) ? $_POST['password'] : ''; need($new !== '', 'Enter a password for this person.');
+    $p = password_problem($new, is_string($_POST['repeat'] ?? null) ? $_POST['repeat'] : '', (int) $GLOBALS['kudixAccount']['password_min_length'], [$who['username'], $who['email'], $who['full_name']]); need($p === null, (string) $p); return password_hash($new, PASSWORD_DEFAULT);
+}
+/** The picture that was sent with a form, or null. */
+function sent_photo(): ?array { return is_array($_FILES['photo'] ?? null) && ($_FILES['photo']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE ? $_FILES['photo'] : null; }
 /** Checks the chosen branches. Returns [branch IDs, home branch ID]. */
 function chosen_branches(int $t, string $scope, array $current): array
 {
@@ -1444,35 +1619,38 @@ function end_access(int $userId, string $why): void
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check(); $action = input('action', 20);
-    $need = ['create' => 'staff.create', 'details' => 'staff.edit', 'branches' => 'staff.edit', 'link' => 'staff.edit', 'unlock' => 'staff.edit', 'reset_2fa' => 'staff.edit', 'till' => 'tellers.create', 'areas' => 'areas.edit', 'give_role' => 'roles.assign', 'remove_role' => 'roles.assign', 'suspend' => 'staff.suspend', 'reactivate' => 'staff.suspend', 'archive' => 'staff.suspend', 'restore' => 'staff.suspend'][$action] ?? 'staff.edit';
+    $need = ['create' => 'staff.create', 'details' => 'staff.edit', 'branches' => 'staff.edit', 'link' => 'staff.edit', 'password' => 'staff.edit', 'photo' => 'staff.edit', 'unlock' => 'staff.edit', 'reset_2fa' => 'staff.edit', 'till' => 'tellers.create', 'areas' => 'areas.edit', 'give_role' => 'roles.assign', 'remove_role' => 'roles.assign', 'suspend' => 'staff.suspend', 'reactivate' => 'staff.suspend', 'archive' => 'staff.suspend', 'restore' => 'staff.suspend'][$action] ?? 'staff.edit';
     $scope = require_permission($need);
-    if ($action === 'create' && input('role_id', 20) !== '') { require_permission('roles.assign'); }
+    if ($action === 'create') { require_permission('roles.assign'); }
     // Removing access must stay possible while the institution is read-only.
     if (!in_array($action, ['suspend', 'remove_role', 'reset_2fa'], true)) { require_writable_tenant(); }
     // Taking access away is never held up.
-    if (!in_array($action, ['suspend', 'remove_role', 'unlock'], true)) { confirm_person(); }
-    $v = []; foreach ($fields as $k => $max) { $v[$k] = input($k, $max); } $link = null; $said = 'Saved.'; $ok = false;
+    // A form with a new password or a picture has its own field for the password of the person at the computer, so that the new password never goes back into a page.
+    $sure = !in_array($action, ['create', 'password'], true) || proved(); if (!in_array($action, ['suspend', 'remove_role', 'unlock', 'create', 'password', 'photo'], true)) { confirm_person(); }
+    $v = []; $stored = null; $was = null; foreach ($fields as $k => $max) { $v[$k] = input($k, $max); } $link = null; $said = 'Saved.'; $ok = false;
     try {
-        $ok = attempt(function () use ($action, $scope, $t, &$id, $v, $view, $perms, &$link, &$said): void {
-            global $db; lock_tenant($t);
+        $ok = attempt(function () use ($action, $scope, $t, &$id, $v, $view, $perms, $sure, &$link, &$said, &$stored, &$was): void {
+            global $db; need($sure, 'Enter your own password too, to show that it is you. Nothing was saved yet.'); lock_tenant($t);
             if ($action === 'create') {
-                need($scope !== 'own', 'You cannot add staff.'); $d = staff_details($v); [$branches, $home] = chosen_branches($t, $scope, []); need_capacity($t, 'users');
-                q("INSERT INTO users (tenant_id, home_branch_id, created_by, " . implode(', ', array_keys($d)) . ") VALUES (?,?,?" . str_repeat(',?', count($d)) . ')', [$t, $home, $GLOBALS['kudixAccount']['id'], ...array_values($d)]); $id = (int) $db->lastInsertId();
+                need($scope !== 'own', 'You cannot add staff.'); need(input('role_id', 20) !== '', 'Choose the role of this person.'); if ($v['username'] === '') { $v['username'] = free_usernames($t, $v['full_name'])[0] ?? ''; } $d = staff_details($v); need($d['id_type'] !== null, 'Enter the ID type and the ID number.');
+                $free = one('SELECT id FROM users WHERE tenant_id = ? AND username = ?', [$t, $d['username']]) === null; need($free, 'Someone in your institution already uses that username. Free: ' . implode(', ', free_usernames($t, (string) $d['full_name'])) . '.'); own_id($t, 0, $d); $hash = given_password($d); [$branches, $home] = chosen_branches($t, $scope, []); need_capacity($t, 'users');
+                q("INSERT INTO users (tenant_id, home_branch_id, created_by, password_hash, password_changed_at, must_change_password, status, " . implode(', ', array_keys($d)) . ") VALUES (?,?,?,?,UTC_TIMESTAMP(),1,'active'" . str_repeat(',?', count($d)) . ')', [$t, $home, $GLOBALS['kudixAccount']['id'], $hash, ...array_values($d)]); $id = (int) $db->lastInsertId();
+                if (sent_photo() !== null) { $stored = store_upload(sent_photo(), $t, 'staff_photo', ['image/png', 'image/jpeg'], 2097152)['storage_path']; q('UPDATE users SET photo_path = ? WHERE tenant_id = ? AND id = ?', [$stored, $t, $id]); }
                 foreach ($branches as $b) { q('INSERT INTO user_branches (tenant_id, user_id, branch_id) VALUES (?,?,?)', [$t, $id, $b]); }
                 audit('staff.created', 'success', ['branch_id' => $home, 'target_type' => 'user', 'target_id' => $id, 'after' => $d + ['branches' => $branches]]);
                 tell_own($t, 'staff.changed', 'added ' . $d['full_name'] . ' as a staff member');
-                if (input('role_id', 20) !== '') { give_role($t, $id, $perms['roles.assign']); if (in_array((int) input('role_id', 20), till_roles($t), true)) { add_till($t, $id, (string) $d['full_name'], $home); set_areas($t, $id, []); } }
-                $link = [$d['full_name'], $d['email'], create_link('invitation', $id, $t, 2880)]; $said = 'Staff member added.'; return;
+                give_role($t, $id, $perms['roles.assign']); if (in_array((int) input('role_id', 20), till_roles($t), true)) { add_till($t, $id, (string) $d['full_name'], $home); set_areas($t, $id, []); }
+                $said = $d['full_name'] . ' can sign in now.'; return;
             }
             $u = find_staff($t, $id, $scope); need($u !== null, 'That person was not found.'); $self = $id === (int) $GLOBALS['kudixAccount']['id'];
-            if (!($self && $action === 'details')) { $why = staff_block($u, $scope); need($why === null, (string) $why); }
+            if (!($self && in_array($action, ['details', 'photo'], true))) { $why = staff_block($u, $scope); need($why === null, (string) $why); }
             $log = static fn(string $what, array $x = []) => audit("staff.$what", 'success', $x + ['branch_id' => $u['home_branch_id'], 'target_type' => 'user', 'target_id' => $id]);
             $reason = input('reason'); $reasoned = static fn() => need(mb_strlen($reason) >= 5, 'Give a reason of at least 5 characters.');
             // The person always hears of a change to their own access, so nobody can use their name unnoticed.
             $tell = static function (string $title, string $body) use ($t, $id, $u): void { if ($u['status'] !== 'invited') { notify_user($t, $id, $title, $GLOBALS['kudixAccount']['full_name'] . ' did this. ' . $body, 'security.php'); } };
             $links = static fn(string $purpose, int $minutes) => [$u['full_name'], $u['email'], create_link($purpose, $id, $t, $minutes)];
             if ($action === 'details') {
-                need($u['status'] !== 'archived', 'Restore this account before editing it.'); $d = staff_details($v); $old = array_intersect_key($u, $d); $changed = array_filter($d, static fn($x, $k) => (string) $x !== (string) $old[$k], ARRAY_FILTER_USE_BOTH);
+                need($u['status'] !== 'archived', 'Restore this account before editing it.'); $d = staff_details($v); own_id($t, $id, $d); need($d['id_type'] !== null || $u['id_type'] === null, 'Enter the ID type and the ID number.'); $old = array_intersect_key($u, $d); $changed = array_filter($d, static fn($x, $k) => (string) $x !== (string) $old[$k], ARRAY_FILTER_USE_BOTH);
                 if ($changed === []) { return; }
                 q('UPDATE users SET ' . implode(', ', array_map(static fn($k) => "$k = ?", array_keys($changed))) . ' WHERE tenant_id = ? AND id = ?', [...array_values($changed), $t, $id]);
                 // A link already sent to the old address must stop working.
@@ -1494,6 +1672,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 q('DELETE FROM user_roles WHERE tenant_id = ? AND id = ?', [$t, $r['id']]); need_administrator($t); $log('role_removed', ['before' => ['role' => $r['name'], 'data_scope' => $r['data_scope']]]); tell_own($t, 'staff.changed', 'took the role ' . $r['name'] . ' from ' . $u['full_name']);
             } elseif ($action === 'link') {
                 need(in_array($u['status'], ['invited', 'active'], true), 'Reactivate this account first.'); need($u['status'] === 'invited' || $u['email'] !== null, 'Enter the email address of this person under Details first. The reset link goes only to their own email.'); $link = $u['status'] === 'invited' ? $links('invitation', 2880) : $links('password_reset', 60); $log('link_issued'); $said = 'Link created.'; $tell('A password link was made for you', 'It goes to your own email address. You choose a new password with it. If you did not ask for it, change your password now.');
+            } elseif ($action === 'password') {
+                need(in_array($u['status'], ['invited', 'active', 'locked'], true), 'Reactivate this account first.'); $hash = given_password($u);
+                q("UPDATE users SET password_hash = ?, password_changed_at = UTC_TIMESTAMP(), must_change_password = 1, failed_logins = 0, locked_until = NULL, status = 'active' WHERE tenant_id = ? AND id = ?", [$hash, $t, $id]); end_access($id, 'password set by a manager'); $log('password_set'); $said = 'New password saved.'; $tell('A new password was set for you', 'If you did not ask for it, tell another manager at once.'); tell_own($t, 'staff.changed', 'set a new password for ' . $u['full_name']);
+            } elseif ($action === 'photo') { need($u['status'] !== 'archived', 'Restore this account before editing it.'); need(sent_photo() !== null, 'Choose a picture first.'); $was = $u['photo_path'];
+                $stored = store_upload(sent_photo(), $t, 'staff_photo', ['image/png', 'image/jpeg'], 2097152)['storage_path']; q('UPDATE users SET photo_path = ? WHERE tenant_id = ? AND id = ?', [$stored, $t, $id]); $log('photo_changed'); $said = 'Picture saved.';
             } elseif ($action === 'unlock') { q('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE tenant_id = ? AND id = ?', [$t, $id]); $log('unlocked');
             } elseif ($action === 'reset_2fa') {
                 $reasoned(); need(q("DELETE FROM auth_two_factor WHERE account_type = 'tenant_user' AND account_id = ?", [$id])->rowCount() > 0, 'Two-factor sign-in is not set up for this person.'); end_access($id, 'two-factor reset'); $log('two_factor_reset', ['reason' => $reason]); tell_own($t, 'staff.changed', 'reset the two-factor sign-in of ' . $u['full_name']); $tell('Your two-factor sign-in was reset', 'Set it up again on your phone.');
@@ -1501,30 +1684,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif ($action === 'reactivate') { need($u['status'] === 'suspended', 'This account is not suspended.'); q('UPDATE users SET status = ? WHERE tenant_id = ? AND id = ?', [$u['password_hash'] === null ? 'invited' : 'active', $t, $id]); $log('reactivated'); tell_own($t, 'staff.changed', 'reactivated the staff account of ' . $u['full_name']);
             } elseif ($action === 'archive') {
                 $reasoned(); need($u['status'] === 'suspended', 'Suspend this account first.'); $m = one('SELECT name FROM branches WHERE tenant_id = ? AND manager_user_id = ?', [$t, $id]); need($m === null, 'This person manages ' . ($m['name'] ?? '') . '. Choose another manager there first.');
-                need(one('SELECT id FROM cash_accounts WHERE tenant_id = ? AND custodian_user_id = ? AND balance <> 0 LIMIT 1', [$t, $id]) === null, 'This person still holds cash in a till or as a collector. Have it handed over first.'); need(one('SELECT id FROM collector_assignments WHERE tenant_id = ? AND collector_user_id = ? AND assigned_to IS NULL LIMIT 1', [$t, $id]) === null, 'This person still collects on a route. Choose another collector there first.'); need(one("SELECT id FROM agents WHERE tenant_id = ? AND user_id = ? AND status <> 'terminated' LIMIT 1", [$t, $id]) === null, 'This person is still an agent. End the agency first.');
+                need(one('SELECT id FROM cash_accounts WHERE tenant_id = ? AND custodian_user_id = ? AND balance <> 0 LIMIT 1', [$t, $id]) === null, 'This person still holds cash in a till or as a collector. Have it handed over first.'); need(one('SELECT id FROM collector_assignments WHERE tenant_id = ? AND collector_user_id = ? AND assigned_to IS NULL LIMIT 1', [$t, $id]) === null, 'This person still collects on a route. Choose another collector there first.');
                 q("UPDATE users SET status = 'archived' WHERE tenant_id = ? AND id = ?", [$t, $id]); $log('archived', ['reason' => $reason]); tell_own($t, 'staff.changed', 'archived the staff account of ' . $u['full_name']);
             } elseif ($action === 'restore') { need($u['status'] === 'archived', 'This account is not archived.'); need_capacity($t, 'users'); q("UPDATE users SET status = 'suspended' WHERE tenant_id = ? AND id = ?", [$t, $id]); $log('restored');
             } else { throw new DomainException('Choose an action.'); }
         });
     } catch (PDOException $x) { if (!is_duplicate($x)) { throw $x; } flash('danger', 'Someone in your institution already uses that username, email address or staff number.'); }
+    drop_upload($ok ? $was : $stored);
     if ($ok) {
         // The link goes to the person's own email. It is shown here only when it could not be sent.
-        if ($link !== null) { $who = (string) q('SELECT username FROM users WHERE tenant_id = ? AND id = ?', [$t, $id])->fetchColumn(); $sent = $link[1] !== null && send_account_message($link[1], 'Your ' . $me['tenant_name'] . ' account', "Hello {$link[0]},\n\nChoose your password with this link:\n{$link[2]}\n\nInstitution code: {$me['tenant_code']}\nYour username: $who\n\nThe link works once.") && mail_server() !== null; if ($sent) { $said = ($action === 'create' ? 'Staff member added. ' : '') . 'A link was sent to ' . $link[1] . '.'; } else { $_SESSION['staff_link'] = [$link[0], $link[2], $id]; } }
+        if ($link !== null) { $who = (string) q('SELECT username FROM users WHERE tenant_id = ? AND id = ?', [$t, $id])->fetchColumn(); $sent = $link[1] !== null && send_account_message($link[1], 'Your ' . $me['tenant_name'] . ' account', "Hello {$link[0]},\n\nChoose your password with this link:\n{$link[2]}\n\nInstitution code: {$me['tenant_code']}\nYour username: $who\n\nThe link works once.") && mail_server() !== null; if ($sent) { $said = 'A link was sent to ' . $link[1] . '.'; } else { $_SESSION['staff_link'] = [$link[0], $link[2], $id]; } }
         flash('success', $said);
     } elseif ($action === 'create') { $_SESSION['staff_form'] = $v; }
     redirect($action === 'create' && !$ok ? 'staff_member.php' : ($id > 0 && can('staff.view') ? "staff_member.php?id=$id" : 'staff_member.php'));
 }
 
-$inputs = static fn(array $v): string => field('full_name', 'Full name', $v['full_name'] ?? '', 'text', ['maxlength' => 150, 'required' => true]) . field('username', 'Username', $v['username'] ?? '', 'text', ['maxlength' => 80, 'required' => true, 'autocapitalize' => 'none', 'autocomplete' => 'off'], 'Used to sign in.') . field('job_title', 'Job title (optional)', $v['job_title'] ?? '', 'text', ['maxlength' => 100])
-    . field('staff_number', 'Staff number (optional)', $v['staff_number'] ?? '', 'text', ['maxlength' => 40]) . field('email', 'Email address', $v['email'] ?? '', 'email', ['maxlength' => 190], 'The link for a forgotten password goes only to this address.') . field('phone', 'Phone (optional)', $v['phone'] ?? '', 'tel', ['maxlength' => 20]) . ($born ? field('date_of_birth', 'Date of birth (optional)', $v['date_of_birth'] ?? '', 'date', ['max' => gmdate('Y-m-d', strtotime('-15 years'))], 'For a birthday wish by SMS') : '');
+$inputs = static fn(array $v, bool $new = false): string => field('full_name', 'Full name', $v['full_name'] ?? '', 'text', ['maxlength' => 150, 'required' => true]) . field('job_title', 'Job title (optional)', $v['job_title'] ?? '', 'text', ['maxlength' => 100])
+    . field('staff_number', 'Staff number (optional)', $v['staff_number'] ?? '', 'text', ['maxlength' => 40]) . field('email', 'Own email address (optional)', $v['email'] ?? '', 'email', ['maxlength' => 190], 'For the link when they forget their password') . field('phone', 'Phone (optional)', $v['phone'] ?? '', 'tel', ['maxlength' => 20]) . field('date_of_birth', 'Date of birth (optional)', $v['date_of_birth'] ?? '', 'date', ['max' => gmdate('Y-m-d', strtotime('-15 years'))], 'For a birthday wish by SMS')
+    . choice('id_type', 'ID type', ['' => 'Choose'] + ID_TYPES, $v['id_type'] ?? '', ['required' => $new || ($v['id_type'] ?? null) !== null]) . field('id_number', 'ID number', $v['id_number'] ?? '', 'text', ['maxlength' => 60, 'required' => $new || ($v['id_type'] ?? null) !== null, 'autocapitalize' => 'characters', 'autocomplete' => 'off', 'placeholder' => 'GHA-123456789-0']);
+$nameInput = static fn(string $v, string $help): string => field('username', 'Username', $v, 'text', ['maxlength' => 80, 'required' => true, 'autocapitalize' => 'none', 'autocomplete' => 'off', 'spellcheck' => 'false'], $help);
+$place = one('SELECT email, code FROM tenants WHERE id = ?', [$t]); $longest = (int) $me['password_min_length'];
+/** Two fields for the password that the manager gives, and one for the manager's own when the last check was a while ago. */
+$passwordInputs = static fn(): string => field('password', 'Password', '', 'password', ['required' => true, 'minlength' => $longest, 'maxlength' => 72, 'autocomplete' => 'new-password'], "At least $longest characters, without their name") . field('repeat', 'Password again', '', 'password', ['required' => true, 'minlength' => $longest, 'maxlength' => 72, 'autocomplete' => 'new-password']) . (time() - (int) ($_SESSION['proved_at'] ?? 0) < 600 ? '' : field('kudix_password', 'Your own password', '', 'password', ['required' => true, 'maxlength' => 72, 'autocomplete' => 'current-password'], 'To show that it is you'));
 $branchInputs = static function (string $scope, array $mine, mixed $home) use ($t): string {
     $all = q('SELECT id, name, status FROM branches WHERE tenant_id = ? ORDER BY is_head_office DESC, name', [$t])->fetchAll(); $o = ''; $names = [];
     foreach ($all as $b) { $has = in_array((int) $b['id'], $mine, true); if (($b['status'] !== 'active' && !$has) || ($scope !== 'tenant' && !in_array((int) $b['id'], my_branches(), true))) { continue; } $names[$b['id']] = $b['name']; $o .= '<label class="form-check"><input class="form-check-input" type="checkbox" name="branches[]" value="' . $b['id'] . '"' . ($has ? ' checked' : '') . '><span class="form-check-label">' . e($b['name']) . ($b['status'] === 'active' ? '' : ' (' . e($b['status']) . ')') . '</span></label>'; }
     return '<fieldset class="k-field"><legend class="form-label">Can work in</legend><div class="k-checks">' . $o . '</div></fieldset>' . choice('home_branch_id', 'Home branch', $names, $home);
 };
-$roleInputs = static function (string $scope) use ($t): string {
+$roleInputs = static function (string $scope, bool $reach = true) use ($t): string {
     $o = ['' => 'Choose a role']; foreach (q('SELECT id, name FROM roles WHERE tenant_id = ? AND is_active = 1 ORDER BY name', [$t])->fetchAll() as $r) { if (may_grant(role_codes($t, (int) $r['id']))) { $o[$r['id']] = $r['name']; } }
-    $first = input('role', 40, $_GET); $first = $first === '' ? '' : (string) q('SELECT id FROM roles WHERE tenant_id = ? AND code = ? AND is_active = 1', [$t, $first])->fetchColumn(); return choice('role_id', 'Role', $o, $first) . choice('data_scope', 'Records it can reach', ['' => 'Usual for this role'] + ($scope === 'tenant' ? DATA_SCOPES : array_diff_key(DATA_SCOPES, ['tenant' => 1])));
+    $first = input('role', 40, $_GET); $first = $first === '' ? '' : (string) q('SELECT id FROM roles WHERE tenant_id = ? AND code = ? AND is_active = 1', [$t, $first])->fetchColumn(); return choice('role_id', 'Role', $o, $first, ['required' => true]) . (!$reach ? '' : choice('data_scope', 'Records it can reach', ['' => 'Usual for this role'] + ($scope === 'tenant' ? DATA_SCOPES : array_diff_key(DATA_SCOPES, ['tenant' => 1]))));
 };
 $cur = (string) q('SELECT currency FROM tenant_settings WHERE tenant_id = ?', [$t])->fetchColumn(); $tillInputs = static fn(bool $must): string => '<div class="k-grid">' . (gf_only() ? '' : field('deposit_limit', "Largest payment taken without approval ($cur)", '', 'text', ['required' => $must, 'inputmode' => 'decimal', 'maxlength' => 20], $must ? '' : 'Leave empty to add the till later')) . field('withdrawal_limit', gf_only() ? "Largest loan paid out in cash ($cur)" : "Largest payment given out without approval ($cur)", '', 'text', ['required' => $must, 'inputmode' => 'decimal', 'maxlength' => 20], gf_only() ? ($must ? '' : 'Leave empty to add the till later') : 'For paying out loans in cash') . field('max_balance', "Most the till may hold ($cur, optional)", '', 'text', ['inputmode' => 'decimal', 'maxlength' => 20]) . '</div>';
 $areaInputs = static function (int $user, int $first = 0) use ($t): string { $o = ''; foreach (q("SELECT a.id, a.name, b.name AS branch, a.cashier_user_id, u.full_name FROM areas a JOIN branches b ON b.tenant_id = a.tenant_id AND b.id = a.branch_id LEFT JOIN users u ON u.tenant_id = a.tenant_id AND u.id = a.cashier_user_id WHERE a.tenant_id = ? AND a.is_active = 1 ORDER BY a.name", [$t])->fetchAll() as $a) { $mine = $user > 0 && (int) $a['cashier_user_id'] === $user; $o .= '<label class="form-check"><input class="form-check-input" type="checkbox" name="areas[]" value="' . $a['id'] . '"' . ($mine || (int) $a['id'] === $first ? ' checked' : '') . '><span class="form-check-label">' . e($a['name'] . ', ' . $a['branch']) . ($a['full_name'] !== null && !$mine ? '<br><small>Now: ' . e($a['full_name']) . '</small>' : '') . '</span></label>'; } return $o === '' ? '<p class="k-empty">No areas yet. <a href="areas.php">Add areas</a></p>' : '<fieldset class="k-field"><legend class="form-label">Areas of this officer</legend><div class="k-checks">' . $o . '</div></fieldset>'; };
@@ -1532,14 +1721,19 @@ $link = $_SESSION['staff_link'] ?? null; unset($_SESSION['staff_link']);
 $showLink = static function (?array $l) use ($me): void { if ($l !== null) { ?><section class="k-panel k-panel-note"><h2>Password link for <?= e($l[0]) ?></h2><p>It was not sent by email<?= mail_server() === null ? ', because the KUDIX team has not set up the mail server yet' : '' ?>. Give it to the person privately with your institution code, <strong><?= e($me['tenant_code']) ?></strong>. It works once and is not shown again.</p><p class="k-copy"><?= e($l[1]) ?></p></section><?php } };
 
 if ($id === 0) {
-    $old = $_SESSION['staff_form'] ?? []; unset($_SESSION['staff_form']); $place = one('SELECT id, name, branch_id FROM areas WHERE tenant_id = ? AND id = ? AND is_active = 1', [$t, (int) input('area', 20, $_GET)]); if ($place !== null && !in_array((int) $place['branch_id'], my_branches(), true)) { $place = null; }
-    page_start($place !== null ? 'New officer for ' . $place['name'] : 'Add staff', 'The person chooses their own password from a link.' . ($place !== null ? ' Customers of this area, their loans and their guaranteed fund go under this officer.' : '')); $showLink($link);
+    $old = $_SESSION['staff_form'] ?? []; unset($_SESSION['staff_form']); $area = one('SELECT id, name, branch_id FROM areas WHERE tenant_id = ? AND id = ? AND is_active = 1', [$t, (int) input('area', 20, $_GET)]); if ($area !== null && !in_array((int) $area['branch_id'], my_branches(), true)) { $area = null; }
+    require_permission('roles.assign'); page_start($area !== null ? 'New officer for ' . $area['name'] : 'Add staff', 'They can sign in as soon as you have added them.' . ($area !== null ? ' Customers of this area, their loans and their guaranteed fund go under this officer.' : '')); $showLink($link);
     ?>
-<form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="create"><section class="k-panel"><h2>Person</h2><div class="k-grid"><?= $inputs($old) ?></div></section>
-<section class="k-panel"><h2>Branches</h2><?= $branchInputs($view, $place !== null ? [(int) $place['branch_id']] : (count(my_branches()) === 1 ? my_branches() : []), $place['branch_id'] ?? my_branches()[0] ?? '') ?></section>
-<?php if (can('roles.assign')): ?><section class="k-panel"><h2>Role</h2><p>Without a role the person can sign in but do nothing. You can add more roles later.</p><div class="k-grid"><?= $roleInputs($perms['roles.assign']) ?></div></section>
-<?php if (can('tellers.create')): ?><section class="k-panel" data-till-roles="<?= e((string) json_encode(till_roles($t))) ?>"><h2>Till and areas of the officer</h2><p>Used when the role takes money from customers, like Officer.</p><?= $tillInputs(false) ?><?= can('areas.edit') ? $areaInputs(0, (int) ($place['id'] ?? 0)) : '' ?></section>
-<script nonce="<?= KUDIX_NONCE ?>">(() => { const box = document.querySelector('[data-till-roles]'), role = document.querySelector('select[name="role_id"]'), ids = JSON.parse(box?.dataset.tillRoles ?? '[]'), show = () => { if (box && role) box.hidden = !ids.includes(Number(role.value)); }; role?.addEventListener('change', show); show(); })();</script><?php endif; ?><?php endif; ?>
+<form method="post" enctype="multipart/form-data"><?= csrf_field() ?><input type="hidden" name="action" value="create"><section class="k-panel"><h2>Person</h2><div class="k-grid"><?= $inputs($old, true) ?><?= field('photo', 'Passport picture', '', 'file', ['accept' => 'image/png,image/jpeg', 'data-shrink' => 800], 'JPG or PNG, up to 2 MB') ?></div></section>
+<section class="k-panel"><h2>Role</h2><p>The person can open only the pages of this role.</p><div class="k-grid"><?= $roleInputs($perms['roles.assign'], false) ?></div></section>
+<section class="k-panel" id="signin"><h2>Sign-in</h2><div class="k-grid"><?= field('place', 'Institution email', $place['email'], 'text', ['readonly' => true, 'tabindex' => -1], 'The same for all staff') ?><?= $nameInput((string) ($old['username'] ?? ''), 'One of the names of the person') ?><?= $passwordInputs() ?></div><p class="form-text">Tell the person these three things. At the first sign-in they choose a password of their own, so that nobody else can work in their name.</p></section>
+<section class="k-panel"><h2>Branches</h2><?= $branchInputs($view, $area !== null ? [(int) $area['branch_id']] : (count(my_branches()) === 1 ? my_branches() : []), $area['branch_id'] ?? my_branches()[0] ?? '') ?></section>
+<?php if (can('tellers.create')): ?><section class="k-panel" data-till-roles="<?= e((string) json_encode(till_roles($t))) ?>"><h2>Till and areas of the officer</h2><p>Used when the role takes money from customers, like Officer.</p><?= $tillInputs(false) ?><?= can('areas.edit') ? $areaInputs(0, (int) ($area['id'] ?? 0)) : '' ?></section>
+<script nonce="<?= KUDIX_NONCE ?>">(() => { const box = document.querySelector('[data-till-roles]'), role = document.querySelector('select[name="role_id"]'), ids = JSON.parse(box?.dataset.tillRoles ?? '[]'), show = () => { if (box && role) box.hidden = !ids.includes(Number(role.value)); }; role?.addEventListener('change', show); show(); })();</script><?php endif; ?>
+<script nonce="<?= KUDIX_NONCE ?>">(() => { const full = document.getElementById('f_full_name'), user = document.getElementById('f_username'), row = document.createElement('div'); let own = user.value !== ''; row.className = 'k-names'; user.after(row);
+const plain = s => s.toLowerCase().replaceAll('ɛ', 'e').replaceAll('ɔ', 'o').replaceAll('ŋ', 'n').normalize('NFD').replace(/[^a-z0-9\s-]/g, '');
+const draw = () => { const names = [...new Set(plain(full.value).split(/[\s-]+/).filter(x => x.length > 2))].slice(0, 5); if (!own) { user.value = names[0] ?? ''; } row.replaceChildren(...names.map(n => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-sm btn-outline-secondary'; b.textContent = n; b.setAttribute('aria-pressed', String(user.value === n)); b.addEventListener('click', () => { own = true; user.value = n; draw(); }); return b; })); };
+full.addEventListener('input', draw); user.addEventListener('input', () => { own = user.value !== ''; draw(); }); draw(); })();</script>
 <div class="k-actions"><button class="btn btn-primary">Add staff member</button><?php if (can('staff.view')): ?><a class="btn btn-link" href="staff.php">Cancel</a><?php endif; ?></div></form>
 <?php
     page_end(); exit;
@@ -1552,11 +1746,13 @@ $mine = staff_branches($t, $id); $names = array_column(q('SELECT id, name FROM b
 $twoFactor = one("SELECT id FROM auth_two_factor WHERE account_type = 'tenant_user' AND account_id = ? AND enabled_at IS NOT NULL", [$id]) !== null; $hidden = static fn(string $a): string => csrf_field() . '<input type="hidden" name="action" value="' . $a . '">';
 page_start($u['full_name'], $u['username'] . ($u['job_title'] === null ? '' : ', ' . $u['job_title'])); $showLink($link !== null && $link[2] === $id ? $link : null);
 ?>
-<section class="k-panel"><div class="k-panel-head"><h2>Account</h2><?= badge($locked && $u['status'] === 'active' ? 'locked' : $u['status']) ?></div><dl class="k-facts"><dt>Last sign-in</dt><dd><?= e(local_time($u['last_login_at'])) ?></dd><dt>Two-factor</dt><dd><?= $twoFactor ? 'On' : 'Off' ?></dd><dt>Added</dt><dd><?= e(local_time($u['created_at'])) ?></dd><?php if ($locked): ?><dt>Locked until</dt><dd><?= e(local_time($u['locked_until'])) ?></dd><?php endif; ?></dl>
+<section class="k-panel"><div class="k-panel-head"><h2>Account</h2><?= badge($locked && $u['status'] === 'active' ? 'locked' : $u['status']) ?></div><div class="k-staffcard"><?= staff_photo($u) ?><dl class="k-facts"><dt>Institution email</dt><dd><?= e($place['email']) ?></dd><dt>Username</dt><dd><?= e($u['username']) ?></dd><dt>Password</dt><dd><?= $u['password_hash'] === null ? 'Not set yet' : ($u['must_change_password'] ? 'Given by a manager, not yet changed by the person' : 'Changed ' . e(local_time($u['password_changed_at']))) ?></dd><dt>Last sign-in</dt><dd><?= e(local_time($u['last_login_at'])) ?></dd><dt>Two-factor</dt><dd><?= $twoFactor ? 'On' : 'Off' ?></dd><dt>Added</dt><dd><?= e(local_time($u['created_at'])) ?></dd><?php if ($locked): ?><dt>Locked until</dt><dd><?= e(local_time($u['locked_until'])) ?></dd><?php endif; ?></dl></div>
 <?php if ($why !== null && (can('staff.edit') || can('staff.suspend'))): ?><p class="k-lead mt-3 mb-0"><?= e($why) ?></p><?php endif; ?>
-<?php if ($allowed('staff.edit') && in_array($u['status'], ['invited', 'active'], true)): ?><div class="k-actions mt-3"><form method="post"><?= $hidden('link') ?><button class="btn btn-sm btn-outline-secondary"><?= $u['status'] === 'invited' ? 'Create new invitation link' : 'Email a password reset link' ?></button></form><?php if ($locked): ?><form method="post"><?= $hidden('unlock') ?><button class="btn btn-sm btn-outline-secondary">Unlock now</button></form><?php endif; ?></div><?php endif; ?></section>
-<?php if ($edit): ?><section class="k-panel"><h2>Details</h2><form method="post"><?= $hidden('details') ?><div class="k-grid"><?= $inputs($u) ?></div><button class="btn btn-primary">Save details</button></form></section>
-<?php else: ?><section class="k-panel"><h2>Details</h2><dl class="k-facts"><dt>Staff number</dt><dd><?= e($u['staff_number'] ?? '-') ?></dd><dt>Email</dt><dd><?= e($u['email'] ?? '-') ?></dd><dt>Phone</dt><dd><?= e($u['phone'] ?? '-') ?></dd><?php if ($born): ?><dt>Birthday</dt><dd><?= ($u['date_of_birth'] ?? null) === null ? '-' : e((new DateTimeImmutable($u['date_of_birth']))->format('j F')) ?></dd><?php endif; ?></dl></section><?php endif; ?>
+<?php if ($allowed('staff.edit') && in_array($u['status'], ['invited', 'active'], true)): ?><div class="k-actions mt-3"><?php if ($u['email'] !== null && mail_server() !== null): ?><form method="post"><?= $hidden('link') ?><button class="btn btn-sm btn-outline-secondary"><?= $u['status'] === 'invited' ? 'Email an invitation link' : 'Email a password reset link' ?></button></form><?php endif; ?><?php if ($locked): ?><form method="post"><?= $hidden('unlock') ?><button class="btn btn-sm btn-outline-secondary">Unlock now</button></form><?php endif; ?></div>
+<details class="mt-3" id="password"<?= $u['password_hash'] === null ? ' open' : '' ?>><summary>Set a new password</summary><p>Use this when the person forgot it. They are signed out, and choose a password of their own at the next sign-in.</p><form method="post"><?= $hidden('password') ?><div class="k-grid"><?= $passwordInputs() ?></div><button class="btn btn-primary">Save password</button></form></details><?php endif; ?></section>
+<?php if ($edit): ?><section class="k-panel"><h2>Details</h2><form method="post"><?= $hidden('details') ?><div class="k-grid"><?= $inputs($u) ?><?= $nameInput($u['username'], 'Used to sign in') ?></div><button class="btn btn-primary">Save details</button></form>
+<form method="post" enctype="multipart/form-data" class="mt-4"><?= $hidden('photo') ?><div class="k-grid"><?= field('photo', $u['photo_path'] === null ? 'Passport picture' : 'New passport picture', '', 'file', ['accept' => 'image/png,image/jpeg', 'data-shrink' => 800, 'required' => true], 'JPG or PNG, up to 2 MB') ?></div><button class="btn btn-outline-primary">Save picture</button></form></section>
+<?php else: ?><section class="k-panel"><h2>Details</h2><dl class="k-facts"><dt>Staff number</dt><dd><?= e($u['staff_number'] ?? '-') ?></dd><dt>ID card</dt><dd><?= $u['id_type'] === null ? 'Not recorded' : e((ID_TYPES[$u['id_type']] ?? $u['id_type']) . ', ' . $u['id_number']) ?></dd><dt>Email</dt><dd><?= e($u['email'] ?? '-') ?></dd><dt>Phone</dt><dd><?= e($u['phone'] ?? '-') ?></dd><dt>Birthday</dt><dd><?= $u['date_of_birth'] === null ? '-' : e((new DateTimeImmutable($u['date_of_birth']))->format('j F')) ?></dd></dl></section><?php endif; ?>
 <section class="k-panel"><h2>Branches</h2><?php if ($edit && !$self): ?><form method="post"><?= $hidden('branches') ?><?= $branchInputs($perms['staff.edit'], $mine, $u['home_branch_id']) ?><button class="btn btn-primary">Save branches</button></form><?php else: ?><dl class="k-facts"><dt>Home branch</dt><dd><?= e($names[$u['home_branch_id']] ?? '-') ?></dd><dt>Can work in</dt><dd><?= e(implode(', ', array_map(static fn($b) => $names[$b], $mine)) ?: 'None') ?></dd></dl><?php endif; ?></section>
 <section class="k-panel"><h2>Roles</h2><?php if ($held === []): ?><p class="k-empty">No role yet, so this person can sign in but do nothing.</p><?php else: ?><div class="table-responsive"><table class="table"><thead><tr><th>Role</th><th>Records it can reach</th><th>From</th><th>Until</th><th></th></tr></thead><tbody><?php foreach ($held as $r): ?><tr><td><?= e($r['name']) ?><?= $r['is_active'] ? '' : ' (role switched off)' ?></td><td><?= e(DATA_SCOPES[$r['data_scope']]) ?></td><td><?= $r['valid_from'] === null ? 'Start' : e(show_date($r['valid_from'])) ?></td><td><?= $r['valid_to'] === null ? 'No end' : e(show_date($r['valid_to'])) . ($r['valid_to'] < gmdate('Y-m-d') ? ' (ended)' : '') ?></td><td><?php if ($assign): ?><form method="post" data-confirm="Remove the role <?= e($r['name']) ?> from <?= e($u['full_name']) ?>?" data-confirm-label="Remove"><?= $hidden('remove_role') ?><input type="hidden" name="role_id" value="<?= $r['role_id'] ?>"><button class="btn btn-sm btn-outline-danger">Remove</button></form><?php endif; ?></td></tr><?php endforeach; ?></tbody></table></div><?php endif; ?>
 <?php if ($assign): ?><form method="post" class="mt-4"><?= $hidden('give_role') ?><div class="k-grid"><?= $roleInputs($perms['roles.assign']) ?><?= field('valid_from', 'From (optional)', '', 'date') ?><?= field('valid_to', 'Until (optional)', '', 'date', [], 'Use this to cover for a colleague on leave.') ?></div><button class="btn btn-primary">Give role</button></form><?php endif; ?></section>

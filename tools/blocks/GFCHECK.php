@@ -16,7 +16,7 @@ function offers_for(array $offers, string $type, int $branch): array { $kind = i
  *   low   the guaranteed fund is below the percentage: no loan
  *   group a group: every member keeps a guaranteed fund of their own
  *   full  the customer has as many loans as anyone may have at once: no loan, whatever is in the guaranteed fund
- * 'least' is the product with the smallest loan, 'needed' is what the loans in progress need.
+ * 'most' is null when a product asks for no guaranteed fund. 'needed' is what the loans in progress need.
  */
 function gf_checks(int $t, array $ids): array
 {
@@ -27,15 +27,14 @@ function gf_checks(int $t, array $ids): array
         WHERE c.tenant_id = ? AND c.id IN (" . implode(',', array_fill(0, count($ids), '?')) . ") ORDER BY a.status = 'closed' DESC, a.id DESC", [$t, ...$ids])->fetchAll();
     $has = loan_places($t, $ids);
     foreach ($rows as $r) {
-        $most = $least = $share = null;
+        $most = $share = null; $any = false;
         foreach (offers_for($offers, $r['customer_type'], (int) $r['branch_id']) as $p) {
-            if ($p['gf_percent'] === null) { continue; } if ($share === null || bccomp($p['gf_percent'], $share, 6) < 0) { $share = (string) $p['gf_percent']; } if ($least === null || bccomp($p['min_amount'], $least['min_amount'], 4) < 0) { $least = $p; }
-            $can = bccomp($p['gf_percent'], '0', 6) === 0 ? $p['max_amount'] : bcdiv(bcmul($r['free'], '100', 6), $p['gf_percent'], 2); if (bccomp($can, $p['max_amount'], 4) > 0) { $can = $p['max_amount']; }
-            if (bccomp($can, $p['min_amount'], 4) >= 0 && ($most === null || bccomp($can, $most, 4) > 0)) { $most = $can; }
+            if ($p['gf_percent'] === null) { continue; } if ($share === null || bccomp($p['gf_percent'], $share, 6) < 0) { $share = (string) $p['gf_percent']; }
+            if (bccomp($p['gf_percent'], '0', 6) === 0) { $any = true; continue; } $can = bcdiv(bcmul($r['free'], '100', 6), $p['gf_percent'], 2); if (bccomp($can, '0', 4) > 0 && ($most === null || bccomp($can, $most, 4) > 0)) { $most = $can; }
         }
-        $covered = bccomp($r['needed'], '0', 4) > 0 && bccomp($r['balance'], $r['needed'], 4) >= 0; $places = $has[(int) $r['id']] ?? []; $state = $r['customer_type'] === 'group' && gf_only() && bccomp($r['needed'], '0', 4) === 0 ? 'group' : (count($places) >= LOANS_AT_ONCE ? 'full' : ($most !== null ? 'good' : ($covered ? 'held' : 'low'))); $share = $share === null ? null : rtrim(rtrim(bcadd($share, '0', 2), '0'), '.') . '%';
-        $out[(int) $r['id']] = ['state' => $state, 'balance' => $r['balance'], 'free' => $r['free'], 'needed' => $r['needed'], 'covered' => $covered, 'places' => $places, 'most' => $most, 'least' => $least, 'share' => $share, 'account' => $r['status'] === 'active' ? $r['account_number'] : null,
-            'says' => match (true) { $state === 'group' => 'Each member has their own', $state === 'full' => (str_starts_with($places[0], 'application') ? 'Has an application' : 'Has a loan') . ', no new one', $state === 'good' => 'Loan up to ' . money($most), $state === 'held' => 'Held for a loan', $r['account_number'] === null => 'No guaranteed fund account', $share === null => 'No loan product ready', default => "Below $share, no loan" }];
+        $covered = bccomp($r['needed'], '0', 4) > 0 && bccomp($r['balance'], $r['needed'], 4) >= 0; $places = $has[(int) $r['id']] ?? []; $state = $r['customer_type'] === 'group' && gf_only() && bccomp($r['needed'], '0', 4) === 0 ? 'group' : (count($places) >= LOANS_AT_ONCE ? 'full' : ($any || $most !== null ? 'good' : ($covered ? 'held' : 'low'))); $share = $share === null ? null : rtrim(rtrim(bcadd($share, '0', 2), '0'), '.') . '%';
+        $out[(int) $r['id']] = ['state' => $state, 'balance' => $r['balance'], 'free' => $r['free'], 'needed' => $r['needed'], 'covered' => $covered, 'places' => $places, 'most' => $any ? null : $most, 'share' => $share, 'account' => $r['status'] === 'active' ? $r['account_number'] : null,
+            'says' => match (true) { $state === 'group' => 'Each member has their own', $state === 'full' => (str_starts_with($places[0], 'application') ? 'Has an application' : 'Has a loan') . ', no new one', $state === 'good' => $any ? 'A loan is allowed' : 'Loan up to ' . money($most), $state === 'held' => 'Held for a loan', $r['account_number'] === null => 'No guaranteed fund account', $share === null => 'No loan product ready', default => "Below $share, no loan" }];
     }
     return $out;
 }
@@ -51,5 +50,5 @@ function gf_column(int $t, bool $strict = false): callable
 function gf_refusal(array $g, string $currency): string
 {
     if ($g['state'] === 'full') { return loan_limit_text($g['places']); } if ($g['account'] === null) { return 'No loan can be processed. This customer has no guaranteed fund account that can be used.'; } if ($g['share'] === null) { return 'No loan can be processed. No loan product with a guaranteed fund percentage fits this customer.'; }
-    return $g['state'] === 'held' ? 'No new loan can be processed. The guaranteed fund of ' . money($g['balance'], $currency) . ' is held for the loan this customer already has. Another loan needs its own ' . $g['share'] . '.' : 'No loan can be processed. The free guaranteed fund is ' . money($g['free'], $currency) . ', below ' . $g['share'] . ' of even the smallest loan.';
+    return $g['state'] === 'held' ? 'No new loan can be processed. The guaranteed fund of ' . money($g['balance'], $currency) . ' is held for the loan this customer already has. Another loan needs its own ' . $g['share'] . '.' : 'No loan can be processed. The free guaranteed fund is ' . money($g['free'], $currency) . ', below ' . $g['share'] . ' of any loan.';
 }

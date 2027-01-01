@@ -178,6 +178,35 @@ CREATE TABLE `institution_emails` (
   CONSTRAINT `fk_institution_emails_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Emails from the platform to an institution, with their result';
 
+CREATE TABLE `contact_messages` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(120) NOT NULL,
+  `institution` VARCHAR(150) NULL DEFAULT NULL,
+  `email` VARCHAR(190) NULL DEFAULT NULL,
+  `phone` VARCHAR(40) NULL DEFAULT NULL,
+  `topic` VARCHAR(20) NOT NULL DEFAULT 'other',
+  `message` TEXT NOT NULL,
+  `ip_address` VARCHAR(45) NOT NULL,
+  `status` ENUM('new','done') NOT NULL DEFAULT 'new',
+  `handled_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `handled_at` DATETIME NULL DEFAULT NULL,
+  `mail_status` ENUM('waiting','sending','sent','failed') NOT NULL DEFAULT 'waiting',
+  `mail_attempts` INT UNSIGNED NOT NULL DEFAULT 0,
+  `next_attempt_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `server_answer` VARCHAR(500) NULL DEFAULT NULL,
+  `sent_to` VARCHAR(190) NULL DEFAULT NULL,
+  `sent_at` DATETIME NULL DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `ix_contact_messages_status_id` (`status`,`id`),
+  KEY `ix_contact_messages_mail_status_next_attempt_at` (`mail_status`,`next_attempt_at`),
+  KEY `ix_contact_messages_created_at` (`created_at`),
+  KEY `ix_contact_messages_handled_by` (`handled_by`),
+  CONSTRAINT `fk_contact_messages_handled_by` FOREIGN KEY (`handled_by`) REFERENCES `platform_admins` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_contact_messages_reach` CHECK (email IS NOT NULL OR phone IS NOT NULL)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Messages from the contact form of the public page';
+
 CREATE TABLE `subscription_plans` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `code` VARCHAR(40) NOT NULL,
@@ -239,7 +268,7 @@ CREATE TABLE `tenant_settings` (
   `session_idle_minutes` INT UNSIGNED NOT NULL DEFAULT 30,
   `session_absolute_hours` INT UNSIGNED NOT NULL DEFAULT 12,
   `password_min_length` INT UNSIGNED NOT NULL DEFAULT 12,
-  `password_expiry_days` INT UNSIGNED NOT NULL DEFAULT 0,
+  `password_expiry_days` INT UNSIGNED NOT NULL DEFAULT 90,
   `max_failed_logins` INT UNSIGNED NOT NULL DEFAULT 5,
   `lockout_minutes` INT UNSIGNED NOT NULL DEFAULT 15,
   `require_two_factor` TINYINT(1) NOT NULL DEFAULT 0,
@@ -306,6 +335,9 @@ CREATE TABLE `users` (
   `phone` VARCHAR(20) NULL DEFAULT NULL,
   `job_title` VARCHAR(100) NULL DEFAULT NULL,
   `date_of_birth` DATE NULL DEFAULT NULL,
+  `id_type` VARCHAR(40) NULL DEFAULT NULL,
+  `id_number` VARCHAR(60) NULL DEFAULT NULL,
+  `photo_path` VARCHAR(255) NULL DEFAULT NULL,
   `password_hash` VARCHAR(255) NULL DEFAULT NULL,
   `status` ENUM('invited','active','suspended','locked','archived') NOT NULL DEFAULT 'invited',
   `must_change_password` TINYINT(1) NOT NULL DEFAULT 1,
@@ -325,8 +357,9 @@ CREATE TABLE `users` (
   CONSTRAINT `fk_users_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_users_home_branch_id` FOREIGN KEY (`tenant_id`,`home_branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_users_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_users_id` CHECK ((id_type IS NULL) = (id_number IS NULL)),
   CONSTRAINT `ck_users_active_pw` CHECK (status <> 'active' OR password_hash IS NOT NULL)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Tenant staff, collectors and agent logins';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Staff of the institutions and their sign-in';
 
 CREATE TABLE `role_templates` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -382,6 +415,32 @@ CREATE TABLE `role_permissions` (
   CONSTRAINT `fk_role_permissions_permission_id` FOREIGN KEY (`permission_id`) REFERENCES `permissions` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_role_permissions_granted_by` FOREIGN KEY (`tenant_id`,`granted_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Permissions held by tenant roles';
+
+CREATE TABLE `institution_changes` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `section` VARCHAR(20) NOT NULL,
+  `before_data` LONGTEXT NOT NULL CHECK (JSON_VALID(before_data)),
+  `after_data` LONGTEXT NOT NULL CHECK (JSON_VALID(after_data)),
+  `status` ENUM('pending','approved','refused','withdrawn') NOT NULL DEFAULT 'pending',
+  `open_section` VARCHAR(20) GENERATED ALWAYS AS (IF(status = 'pending', section, NULL)) STORED,
+  `requested_by` BIGINT UNSIGNED NOT NULL,
+  `decided_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `decided_at` DATETIME NULL DEFAULT NULL,
+  `reason` VARCHAR(255) NULL DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_institution_changes_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_institution_changes_open` (`tenant_id`,`open_section`),
+  KEY `ix_institution_changes_status_id` (`status`,`id`),
+  KEY `ix_institution_changes_requested_by` (`tenant_id`,`requested_by`),
+  KEY `ix_institution_changes_decided_by` (`decided_by`),
+  CONSTRAINT `fk_institution_changes_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_institution_changes_requested_by` FOREIGN KEY (`tenant_id`,`requested_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_institution_changes_decided_by` FOREIGN KEY (`decided_by`) REFERENCES `platform_admins` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_institution_changes_decided` CHECK ((status = 'pending') = (decided_at IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Changes to its settings that an institution asks for and the platform team approves or refuses';
 
 CREATE TABLE `user_roles` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -802,7 +861,6 @@ CREATE TABLE `areas` (
   `branch_id` BIGINT UNSIGNED NOT NULL,
   `name` VARCHAR(100) NOT NULL,
   `cashier_user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `agent_user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -811,9 +869,8 @@ CREATE TABLE `areas` (
   UNIQUE KEY `uq_areas_name` (`tenant_id`,`name`),
   CONSTRAINT `fk_areas_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_areas_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_areas_cashier_user_id` FOREIGN KEY (`tenant_id`,`cashier_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_areas_agent_user_id` FOREIGN KEY (`tenant_id`,`agent_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Areas where the institution works, each with its officer and agent';
+  CONSTRAINT `fk_areas_cashier_user_id` FOREIGN KEY (`tenant_id`,`cashier_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Areas where the institution works, each with its officer';
 
 CREATE TABLE `customers` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -1302,13 +1359,13 @@ CREATE TABLE `loan_products` (
   `name` VARCHAR(150) NOT NULL,
   `loan_type` ENUM('individual','group','corporate','other') NOT NULL DEFAULT 'individual',
   `currency` CHAR(3) NOT NULL,
-  `min_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
-  `max_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `min_term` INT UNSIGNED NOT NULL DEFAULT 1,
   `max_term` INT UNSIGNED NOT NULL DEFAULT 1,
+  `usual_months` SMALLINT UNSIGNED NULL DEFAULT NULL,
+  `first_repayment_days` SMALLINT UNSIGNED NULL DEFAULT 14,
   `repayment_frequency` ENUM('monthly','daily','weekly','biweekly','quarterly','bullet') NOT NULL DEFAULT 'monthly',
   `interest_method` ENUM('flat','reducing_equal_instalment','reducing_equal_principal') NOT NULL DEFAULT 'flat',
-  `interest_rate` DECIMAL(9,6) NOT NULL DEFAULT 0,
+  `interest_rate` DECIMAL(9,6) NULL DEFAULT NULL,
   `rate_period` ENUM('month','year','week','day') NOT NULL DEFAULT 'month',
   `day_count` INT UNSIGNED NOT NULL DEFAULT 365,
   `grace_type` ENUM('none','principal','principal_and_interest') NOT NULL DEFAULT 'none',
@@ -1338,7 +1395,6 @@ CREATE TABLE `loan_products` (
   UNIQUE KEY `uq_loan_products_tenant_row` (`tenant_id`,`id`),
   UNIQUE KEY `uq_loan_products_code` (`tenant_id`,`code`),
   CONSTRAINT `fk_loan_products_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `ck_loan_products_amount` CHECK (min_amount > 0 AND max_amount >= min_amount),
   CONSTRAINT `ck_loan_products_term` CHECK (min_term > 0 AND max_term >= min_term),
   CONSTRAINT `ck_loan_products_rate` CHECK (interest_rate >= 0),
   CONSTRAINT `ck_loan_products_gf` CHECK (gf_percent IS NULL OR (gf_percent >= 0 AND gf_percent <= 100)),
@@ -2358,6 +2414,7 @@ CREATE TABLE `loan_applications` (
   `repayment_frequency` ENUM('monthly','daily','weekly','biweekly','quarterly','bullet') NULL DEFAULT NULL,
   `first_repayment_on` DATE NULL DEFAULT NULL,
   `last_repayment_on` DATE NULL DEFAULT NULL,
+  `interest_rate` DECIMAL(9,6) NULL DEFAULT NULL,
   `gf_percent` DECIMAL(9,6) NULL DEFAULT NULL,
   `gf_required` DECIMAL(19,4) NOT NULL DEFAULT 0,
   `group_loan_id` BIGINT UNSIGNED NULL DEFAULT NULL,
@@ -2395,7 +2452,8 @@ CREATE TABLE `loan_applications` (
   CONSTRAINT `fk_loan_applications_current_stage_id` FOREIGN KEY (`tenant_id`,`current_stage_id`) REFERENCES `loan_product_stages` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_applications_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `fk_loan_applications_group_loan_id` FOREIGN KEY (`tenant_id`,`group_loan_id`) REFERENCES `group_loans` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `ck_loan_applications_amount` CHECK (requested_amount > 0 AND requested_term > 0)
+  CONSTRAINT `ck_loan_applications_amount` CHECK (requested_amount > 0 AND requested_term > 0),
+  CONSTRAINT `ck_loan_applications_rate` CHECK (interest_rate >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Loan requests';
 
 CREATE TABLE `loan_application_members` (
@@ -3118,206 +3176,6 @@ CREATE TABLE `loan_provisions` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Period-end provision results';
 
 -- --------------------------------------------------------------------
--- AGENCY BANKING
--- --------------------------------------------------------------------
-
-CREATE TABLE `agents` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `tenant_id` BIGINT UNSIGNED NOT NULL,
-  `branch_id` BIGINT UNSIGNED NOT NULL,
-  `agent_code` VARCHAR(30) NOT NULL,
-  `user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `customer_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `business_name` VARCHAR(190) NOT NULL,
-  `contact_name` VARCHAR(150) NOT NULL,
-  `phone` VARCHAR(20) NOT NULL,
-  `id_type` VARCHAR(40) NULL DEFAULT NULL,
-  `id_number` VARCHAR(60) NULL DEFAULT NULL,
-  `territory` VARCHAR(190) NULL DEFAULT NULL,
-  `address` VARCHAR(255) NULL DEFAULT NULL,
-  `transaction_limit` DECIMAL(19,4) NULL DEFAULT NULL,
-  `daily_limit` DECIMAL(19,4) NULL DEFAULT NULL,
-  `status` ENUM('pending','active','suspended','terminated') NOT NULL DEFAULT 'pending',
-  `approved_by` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `approved_at` DATETIME NULL DEFAULT NULL,
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_agents_tenant_row` (`tenant_id`,`id`),
-  UNIQUE KEY `uq_agents_agent_code` (`tenant_id`,`agent_code`),
-  UNIQUE KEY `uq_agents_user_id` (`tenant_id`,`user_id`),
-  CONSTRAINT `fk_agents_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agents_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agents_user_id` FOREIGN KEY (`tenant_id`,`user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agents_customer_id` FOREIGN KEY (`tenant_id`,`customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agents_approved_by` FOREIGN KEY (`tenant_id`,`approved_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Agent registration, territory and limits';
-
-CREATE TABLE `agent_wallets` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `tenant_id` BIGINT UNSIGNED NOT NULL,
-  `agent_id` BIGINT UNSIGNED NOT NULL,
-  `currency` CHAR(3) NOT NULL,
-  `balance` DECIMAL(19,4) NOT NULL DEFAULT 0,
-  `credit_limit` DECIMAL(19,4) NOT NULL DEFAULT 0,
-  `gl_account_id` BIGINT UNSIGNED NOT NULL,
-  `status` ENUM('active','frozen','closed') NOT NULL DEFAULT 'active',
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_agent_wallets_tenant_row` (`tenant_id`,`id`),
-  UNIQUE KEY `uq_agent_wallets_agent_id_currency` (`tenant_id`,`agent_id`,`currency`),
-  CONSTRAINT `fk_agent_wallets_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_wallets_agent_id` FOREIGN KEY (`tenant_id`,`agent_id`) REFERENCES `agents` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_wallets_gl_account_id` FOREIGN KEY (`tenant_id`,`gl_account_id`) REFERENCES `gl_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `ck_agent_wallets_floor` CHECK (balance + credit_limit >= 0)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Agent balances';
-
-CREATE TABLE `agent_commission_rules` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `tenant_id` BIGINT UNSIGNED NOT NULL,
-  `agent_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `service_type` VARCHAR(40) NOT NULL,
-  `calculation` ENUM('percentage','fixed','tiered') NOT NULL DEFAULT 'percentage',
-  `rate` DECIMAL(9,6) NULL DEFAULT NULL,
-  `amount` DECIMAL(19,4) NULL DEFAULT NULL,
-  `tiers` JSON NULL,
-  `min_commission` DECIMAL(19,4) NULL DEFAULT NULL,
-  `max_commission` DECIMAL(19,4) NULL DEFAULT NULL,
-  `effective_from` DATE NOT NULL,
-  `effective_to` DATE NULL DEFAULT NULL,
-  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_agent_commission_rules_tenant_row` (`tenant_id`,`id`),
-  KEY `ix_agent_commission_rules_service_type_is_active` (`tenant_id`,`service_type`,`is_active`),
-  CONSTRAINT `fk_agent_commission_rules_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_commission_rules_agent_id` FOREIGN KEY (`tenant_id`,`agent_id`) REFERENCES `agents` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `ck_agent_commission_rules_value` CHECK ((calculation = 'fixed' AND amount IS NOT NULL) OR (calculation = 'percentage' AND rate IS NOT NULL) OR (calculation = 'tiered' AND tiers IS NOT NULL))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Agent commission rules with effective dates';
-
-CREATE TABLE `agent_transactions` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `tenant_id` BIGINT UNSIGNED NOT NULL,
-  `branch_id` BIGINT UNSIGNED NOT NULL,
-  `reference` VARCHAR(40) NOT NULL,
-  `txn_date` DATE NOT NULL,
-  `currency` CHAR(3) NOT NULL,
-  `amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
-  `status` ENUM('initiated','pending_approval','approved','processing','posted','failed','reversed','cancelled') NOT NULL DEFAULT 'initiated',
-  `channel` ENUM('branch','field','agent','portal','mobile_money','bank','system') NOT NULL DEFAULT 'branch',
-  `journal_entry_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `reversal_of_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `reversal_reason` VARCHAR(500) NULL DEFAULT NULL,
-  `created_by` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `approved_by` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `approved_at` DATETIME NULL DEFAULT NULL,
-  `posted_by` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `posted_at` DATETIME NULL DEFAULT NULL,
-  `notes` VARCHAR(500) NULL DEFAULT NULL,
-  `agent_id` BIGINT UNSIGNED NOT NULL,
-  `agent_wallet_id` BIGINT UNSIGNED NOT NULL,
-  `txn_type` ENUM('deposit','withdrawal','loan_repayment','susu_collection','wallet_funding','wallet_withdrawal','commission') NOT NULL,
-  `direction` ENUM('credit','debit') NOT NULL,
-  `customer_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `savings_account_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `balance_after` DECIMAL(19,4) NULL DEFAULT NULL,
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_agent_transactions_tenant_row` (`tenant_id`,`id`),
-  UNIQUE KEY `uq_agent_transactions_reference` (`tenant_id`,`reference`),
-  UNIQUE KEY `uq_agent_transactions_reversal_of_id` (`tenant_id`,`reversal_of_id`),
-  KEY `ix_agent_transactions_status_txn_date` (`tenant_id`,`status`,`txn_date`),
-  KEY `ix_agent_transactions_agent_id_txn_date` (`tenant_id`,`agent_id`,`txn_date`),
-  CONSTRAINT `fk_agent_transactions_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_transactions_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_transactions_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_transactions_reversal_of_id` FOREIGN KEY (`tenant_id`,`reversal_of_id`) REFERENCES `agent_transactions` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_transactions_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_transactions_approved_by` FOREIGN KEY (`tenant_id`,`approved_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_transactions_posted_by` FOREIGN KEY (`tenant_id`,`posted_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_transactions_agent_id` FOREIGN KEY (`tenant_id`,`agent_id`) REFERENCES `agents` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_transactions_agent_wallet_id` FOREIGN KEY (`tenant_id`,`agent_wallet_id`) REFERENCES `agent_wallets` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_transactions_customer_id` FOREIGN KEY (`tenant_id`,`customer_id`) REFERENCES `customers` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_transactions_savings_account_id` FOREIGN KEY (`tenant_id`,`savings_account_id`) REFERENCES `savings_accounts` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `ck_agent_transactions_reversal` CHECK (reversal_of_id IS NULL OR reversal_reason IS NOT NULL),
-  CONSTRAINT `ck_agent_transactions_posted` CHECK (status NOT IN ('posted','reversed') OR (journal_entry_id IS NOT NULL AND posted_at IS NOT NULL)),
-  CONSTRAINT `ck_agent_transactions_amount` CHECK (amount > 0)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Agent activity';
-
-CREATE TABLE `agent_settlements` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `tenant_id` BIGINT UNSIGNED NOT NULL,
-  `branch_id` BIGINT UNSIGNED NOT NULL,
-  `reference` VARCHAR(40) NOT NULL,
-  `txn_date` DATE NOT NULL,
-  `currency` CHAR(3) NOT NULL,
-  `amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
-  `status` ENUM('initiated','pending_approval','approved','processing','posted','failed','reversed','cancelled') NOT NULL DEFAULT 'initiated',
-  `channel` ENUM('branch','field','agent','portal','mobile_money','bank','system') NOT NULL DEFAULT 'branch',
-  `journal_entry_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `reversal_of_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `reversal_reason` VARCHAR(500) NULL DEFAULT NULL,
-  `created_by` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `approved_by` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `approved_at` DATETIME NULL DEFAULT NULL,
-  `posted_by` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `posted_at` DATETIME NULL DEFAULT NULL,
-  `notes` VARCHAR(500) NULL DEFAULT NULL,
-  `agent_id` BIGINT UNSIGNED NOT NULL,
-  `period_from` DATE NOT NULL,
-  `period_to` DATE NOT NULL,
-  `settlement_type` ENUM('agent_pays','branch_pays') NOT NULL,
-  `commission_total` DECIMAL(19,4) NOT NULL DEFAULT 0,
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_agent_settlements_tenant_row` (`tenant_id`,`id`),
-  UNIQUE KEY `uq_agent_settlements_reference` (`tenant_id`,`reference`),
-  UNIQUE KEY `uq_agent_settlements_reversal_of_id` (`tenant_id`,`reversal_of_id`),
-  KEY `ix_agent_settlements_status_txn_date` (`tenant_id`,`status`,`txn_date`),
-  KEY `ix_agent_settlements_agent_id_period_to` (`tenant_id`,`agent_id`,`period_to`),
-  CONSTRAINT `fk_agent_settlements_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_settlements_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_settlements_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_settlements_reversal_of_id` FOREIGN KEY (`tenant_id`,`reversal_of_id`) REFERENCES `agent_settlements` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_settlements_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_settlements_approved_by` FOREIGN KEY (`tenant_id`,`approved_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_settlements_posted_by` FOREIGN KEY (`tenant_id`,`posted_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_settlements_agent_id` FOREIGN KEY (`tenant_id`,`agent_id`) REFERENCES `agents` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `ck_agent_settlements_reversal` CHECK (reversal_of_id IS NULL OR reversal_reason IS NOT NULL),
-  CONSTRAINT `ck_agent_settlements_posted` CHECK (status NOT IN ('posted','reversed') OR (journal_entry_id IS NOT NULL AND posted_at IS NOT NULL)),
-  CONSTRAINT `ck_agent_settlements_amount` CHECK (amount > 0),
-  CONSTRAINT `ck_agent_settlements_dates` CHECK (period_to >= period_from)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Agent settlements with a branch';
-
-CREATE TABLE `agent_commissions` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `tenant_id` BIGINT UNSIGNED NOT NULL,
-  `agent_id` BIGINT UNSIGNED NOT NULL,
-  `agent_transaction_id` BIGINT UNSIGNED NOT NULL,
-  `commission_rule_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `base_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
-  `commission_amount` DECIMAL(19,4) NOT NULL DEFAULT 0,
-  `earned_on` DATE NOT NULL,
-  `journal_entry_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `reversal_of_id` BIGINT UNSIGNED NULL DEFAULT NULL,
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_agent_commissions_tenant_row` (`tenant_id`,`id`),
-  UNIQUE KEY `uq_agent_commissions_reversal_of_id` (`tenant_id`,`reversal_of_id`),
-  KEY `ix_agent_commissions_agent_id_earned_on` (`tenant_id`,`agent_id`,`earned_on`),
-  CONSTRAINT `fk_agent_commissions_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_commissions_agent_id` FOREIGN KEY (`tenant_id`,`agent_id`) REFERENCES `agents` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_commissions_agent_transaction_id` FOREIGN KEY (`tenant_id`,`agent_transaction_id`) REFERENCES `agent_transactions` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_commissions_commission_rule_id` FOREIGN KEY (`tenant_id`,`commission_rule_id`) REFERENCES `agent_commission_rules` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_commissions_journal_entry_id` FOREIGN KEY (`tenant_id`,`journal_entry_id`) REFERENCES `journal_entries` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `fk_agent_commissions_reversal_of_id` FOREIGN KEY (`tenant_id`,`reversal_of_id`) REFERENCES `agent_commissions` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Commission earned by agents';
-
--- --------------------------------------------------------------------
 -- BANKING, EXPENSES AND FIXED DEPOSITS
 -- --------------------------------------------------------------------
 
@@ -3547,6 +3405,61 @@ CREATE TABLE `expenses` (
   CONSTRAINT `ck_expenses_posted` CHECK (status NOT IN ('posted','reversed') OR (journal_entry_id IS NOT NULL AND posted_at IS NOT NULL)),
   CONSTRAINT `ck_expenses_amount` CHECK (amount > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Expense requests, approval and payment';
+
+CREATE TABLE `staff_pay` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `full_name` VARCHAR(150) NOT NULL,
+  `job_title` VARCHAR(100) NULL DEFAULT NULL,
+  `basic` DECIMAL(19,4) NOT NULL,
+  `allowances` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `ssnit_staff` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `income_tax` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `ssnit_company` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `created_by` BIGINT UNSIGNED NOT NULL,
+  `updated_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_staff_pay_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_staff_pay_user` (`tenant_id`,`user_id`),
+  KEY `ix_staff_pay_branch` (`tenant_id`,`branch_id`),
+  CONSTRAINT `fk_staff_pay_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_staff_pay_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_staff_pay_user_id` FOREIGN KEY (`tenant_id`,`user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_staff_pay_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_staff_pay_updated_by` FOREIGN KEY (`tenant_id`,`updated_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_staff_pay_amounts` CHECK (basic > 0 AND allowances >= 0 AND ssnit_staff >= 0 AND income_tax >= 0 AND ssnit_company >= 0 AND basic + allowances > ssnit_staff + income_tax)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Present monthly pay of each staff member';
+
+CREATE TABLE `salary_lines` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `expense_id` BIGINT UNSIGNED NOT NULL,
+  `staff_pay_id` BIGINT UNSIGNED NOT NULL,
+  `pay_month` DATE NOT NULL,
+  `full_name` VARCHAR(150) NOT NULL,
+  `job_title` VARCHAR(100) NULL DEFAULT NULL,
+  `basic` DECIMAL(19,4) NOT NULL,
+  `allowances` DECIMAL(19,4) NOT NULL,
+  `ssnit_staff` DECIMAL(19,4) NOT NULL,
+  `income_tax` DECIMAL(19,4) NOT NULL,
+  `ssnit_company` DECIMAL(19,4) NOT NULL,
+  `net_pay` DECIMAL(19,4) NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_salary_lines_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_salary_lines_person` (`tenant_id`,`expense_id`,`staff_pay_id`),
+  KEY `ix_salary_lines_month` (`tenant_id`,`pay_month`,`staff_pay_id`),
+  KEY `ix_salary_lines_staff` (`tenant_id`,`staff_pay_id`),
+  CONSTRAINT `fk_salary_lines_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_salary_lines_expense_id` FOREIGN KEY (`tenant_id`,`expense_id`) REFERENCES `expenses` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_salary_lines_staff_pay_id` FOREIGN KEY (`tenant_id`,`staff_pay_id`) REFERENCES `staff_pay` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_salary_lines_net` CHECK (net_pay > 0 AND net_pay = basic + allowances - ssnit_staff - income_tax)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='What each staff member was paid for a month; the payment is the expense';
 
 CREATE TABLE `other_income` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -3992,6 +3905,18 @@ END$$
 CREATE TRIGGER trg_approval_decisions_bd BEFORE DELETE ON `approval_decisions` FOR EACH ROW
 BEGIN
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: approval_decisions is append-only';
+END$$
+
+CREATE TRIGGER trg_institution_changes_bu BEFORE UPDATE ON `institution_changes` FOR EACH ROW
+BEGIN
+  IF OLD.status <> 'pending' OR NEW.tenant_id <> OLD.tenant_id OR NEW.section <> OLD.section OR NEW.before_data <> OLD.before_data OR NEW.after_data <> OLD.after_data OR NEW.requested_by <> OLD.requested_by THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a change request can only be decided, once';
+  END IF;
+END$$
+
+CREATE TRIGGER trg_institution_changes_bd BEFORE DELETE ON `institution_changes` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: change requests are kept';
 END$$
 
 CREATE TRIGGER trg_audit_logs_bu BEFORE UPDATE ON `audit_logs` FOR EACH ROW
@@ -5032,156 +4957,6 @@ BEGIN
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: loan_provisions is append-only';
 END$$
 
-CREATE TRIGGER trg_agent_transactions_bi BEFORE INSERT ON `agent_transactions` FOR EACH ROW
-BEGIN
-  IF NEW.status = 'reversed' THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a transaction cannot be created as reversed';
-  END IF;
-  IF NEW.status = 'posted' THEN
-    IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
-    END IF;
-    IF NEW.reversal_of_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `agent_transactions` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: reversal does not match an original posted transaction';
-    END IF;
-    SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
-  END IF;
-END$$
-
-CREATE TRIGGER trg_agent_transactions_bu BEFORE UPDATE ON `agent_transactions` FOR EACH ROW
-BEGIN
-  IF OLD.status IN ('posted','reversed') THEN
-    IF NOT (OLD.`id` <=> NEW.`id`
-        AND OLD.`tenant_id` <=> NEW.`tenant_id`
-        AND OLD.`branch_id` <=> NEW.`branch_id`
-        AND CAST(OLD.`reference` AS BINARY) <=> CAST(NEW.`reference` AS BINARY)
-        AND OLD.`txn_date` <=> NEW.`txn_date`
-        AND CAST(OLD.`currency` AS BINARY) <=> CAST(NEW.`currency` AS BINARY)
-        AND OLD.`amount` <=> NEW.`amount`
-        AND OLD.`channel` <=> NEW.`channel`
-        AND OLD.`journal_entry_id` <=> NEW.`journal_entry_id`
-        AND OLD.`reversal_of_id` <=> NEW.`reversal_of_id`
-        AND CAST(OLD.`reversal_reason` AS BINARY) <=> CAST(NEW.`reversal_reason` AS BINARY)
-        AND OLD.`created_by` <=> NEW.`created_by`
-        AND OLD.`approved_by` <=> NEW.`approved_by`
-        AND OLD.`approved_at` <=> NEW.`approved_at`
-        AND OLD.`posted_by` <=> NEW.`posted_by`
-        AND OLD.`posted_at` <=> NEW.`posted_at`
-        AND CAST(OLD.`notes` AS BINARY) <=> CAST(NEW.`notes` AS BINARY)
-        AND OLD.`agent_id` <=> NEW.`agent_id`
-        AND OLD.`agent_wallet_id` <=> NEW.`agent_wallet_id`
-        AND OLD.`txn_type` <=> NEW.`txn_type`
-        AND OLD.`direction` <=> NEW.`direction`
-        AND OLD.`customer_id` <=> NEW.`customer_id`
-        AND OLD.`savings_account_id` <=> NEW.`savings_account_id`
-        AND OLD.`balance_after` <=> NEW.`balance_after`
-        AND OLD.`created_at` <=> NEW.`created_at`) THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: posted transactions cannot be changed';
-    END IF;
-    IF NEW.status <> OLD.status AND NOT (OLD.status = 'posted' AND NEW.status = 'reversed'
-        AND EXISTS (SELECT 1 FROM `agent_transactions` WHERE tenant_id = OLD.tenant_id AND reversal_of_id = OLD.id AND status = 'posted')) THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction can only change through a posted reversal';
-    END IF;
-  ELSE
-    IF OLD.status IN ('failed','cancelled') OR NEW.status = 'reversed' THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: transaction status change is not allowed';
-    END IF;
-    IF NEW.status = 'posted' THEN
-      IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
-      END IF;
-      IF NEW.reversal_of_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `agent_transactions` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: reversal does not match an original posted transaction';
-      END IF;
-      SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
-    END IF;
-  END IF;
-END$$
-
-CREATE TRIGGER trg_agent_transactions_bd BEFORE DELETE ON `agent_transactions` FOR EACH ROW
-BEGIN
-  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: financial transactions cannot be deleted';
-END$$
-
-CREATE TRIGGER trg_agent_settlements_bi BEFORE INSERT ON `agent_settlements` FOR EACH ROW
-BEGIN
-  IF NEW.status = 'reversed' THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a transaction cannot be created as reversed';
-  END IF;
-  IF NEW.status = 'posted' THEN
-    IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
-    END IF;
-    IF NEW.reversal_of_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `agent_settlements` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: reversal does not match an original posted transaction';
-    END IF;
-    SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
-  END IF;
-END$$
-
-CREATE TRIGGER trg_agent_settlements_bu BEFORE UPDATE ON `agent_settlements` FOR EACH ROW
-BEGIN
-  IF OLD.status IN ('posted','reversed') THEN
-    IF NOT (OLD.`id` <=> NEW.`id`
-        AND OLD.`tenant_id` <=> NEW.`tenant_id`
-        AND OLD.`branch_id` <=> NEW.`branch_id`
-        AND CAST(OLD.`reference` AS BINARY) <=> CAST(NEW.`reference` AS BINARY)
-        AND OLD.`txn_date` <=> NEW.`txn_date`
-        AND CAST(OLD.`currency` AS BINARY) <=> CAST(NEW.`currency` AS BINARY)
-        AND OLD.`amount` <=> NEW.`amount`
-        AND OLD.`channel` <=> NEW.`channel`
-        AND OLD.`journal_entry_id` <=> NEW.`journal_entry_id`
-        AND OLD.`reversal_of_id` <=> NEW.`reversal_of_id`
-        AND CAST(OLD.`reversal_reason` AS BINARY) <=> CAST(NEW.`reversal_reason` AS BINARY)
-        AND OLD.`created_by` <=> NEW.`created_by`
-        AND OLD.`approved_by` <=> NEW.`approved_by`
-        AND OLD.`approved_at` <=> NEW.`approved_at`
-        AND OLD.`posted_by` <=> NEW.`posted_by`
-        AND OLD.`posted_at` <=> NEW.`posted_at`
-        AND CAST(OLD.`notes` AS BINARY) <=> CAST(NEW.`notes` AS BINARY)
-        AND OLD.`agent_id` <=> NEW.`agent_id`
-        AND OLD.`period_from` <=> NEW.`period_from`
-        AND OLD.`period_to` <=> NEW.`period_to`
-        AND OLD.`settlement_type` <=> NEW.`settlement_type`
-        AND OLD.`commission_total` <=> NEW.`commission_total`
-        AND OLD.`created_at` <=> NEW.`created_at`) THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: posted transactions cannot be changed';
-    END IF;
-    IF NEW.status <> OLD.status AND NOT (OLD.status = 'posted' AND NEW.status = 'reversed'
-        AND EXISTS (SELECT 1 FROM `agent_settlements` WHERE tenant_id = OLD.tenant_id AND reversal_of_id = OLD.id AND status = 'posted')) THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction can only change through a posted reversal';
-    END IF;
-  ELSE
-    IF OLD.status IN ('failed','cancelled') OR NEW.status = 'reversed' THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: transaction status change is not allowed';
-    END IF;
-    IF NEW.status = 'posted' THEN
-      IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE tenant_id = NEW.tenant_id AND id = NEW.journal_entry_id AND status = 'posted') THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a posted transaction needs a posted journal';
-      END IF;
-      IF NEW.reversal_of_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM `agent_settlements` WHERE tenant_id = NEW.tenant_id AND id = NEW.reversal_of_id AND status = 'posted' AND reversal_of_id IS NULL AND amount = NEW.amount) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: reversal does not match an original posted transaction';
-      END IF;
-      SET NEW.posted_at = COALESCE(NEW.posted_at, UTC_TIMESTAMP());
-    END IF;
-  END IF;
-END$$
-
-CREATE TRIGGER trg_agent_settlements_bd BEFORE DELETE ON `agent_settlements` FOR EACH ROW
-BEGIN
-  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: financial transactions cannot be deleted';
-END$$
-
-CREATE TRIGGER trg_agent_commissions_bu BEFORE UPDATE ON `agent_commissions` FOR EACH ROW
-BEGIN
-  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: agent_commissions is append-only';
-END$$
-
-CREATE TRIGGER trg_agent_commissions_bd BEFORE DELETE ON `agent_commissions` FOR EACH ROW
-BEGIN
-  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: agent_commissions is append-only';
-END$$
-
 CREATE TRIGGER trg_expenses_bi BEFORE INSERT ON `expenses` FOR EACH ROW
 BEGIN
   IF NEW.status = 'reversed' THEN
@@ -5253,6 +5028,16 @@ END$$
 CREATE TRIGGER trg_expenses_bd BEFORE DELETE ON `expenses` FOR EACH ROW
 BEGIN
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: financial transactions cannot be deleted';
+END$$
+
+CREATE TRIGGER trg_salary_lines_bu BEFORE UPDATE ON `salary_lines` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: salary_lines is append-only';
+END$$
+
+CREATE TRIGGER trg_salary_lines_bd BEFORE DELETE ON `salary_lines` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: salary_lines is append-only';
 END$$
 
 CREATE TRIGGER trg_other_income_bi BEFORE INSERT ON `other_income` FOR EACH ROW
@@ -5766,16 +5551,6 @@ INSERT INTO `permissions` (`code`,`module`,`action`,`scope`,`description`) VALUE
 ('cash.transfer','cash','transfer','tenant','Transfer: cash'),
 ('cash.approve','cash','approve','tenant','Approve: cash'),
 ('cash.reverse','cash','reverse','tenant','Reverse: cash'),
-('agents.view','agents','view','tenant','View: agents'),
-('agents.create','agents','create','tenant','Create: agents'),
-('agents.edit','agents','edit','tenant','Edit: agents'),
-('agents.approve','agents','approve','tenant','Approve: agents'),
-('agent_services.view','agent_services','view','tenant','View: agent services'),
-('agent_services.create','agent_services','create','tenant','Create: agent services'),
-('agent_settlements.view','agent_settlements','view','tenant','View: agent settlements'),
-('agent_settlements.create','agent_settlements','create','tenant','Create: agent settlements'),
-('agent_settlements.approve','agent_settlements','approve','tenant','Approve: agent settlements'),
-('agent_settlements.reverse','agent_settlements','reverse','tenant','Reverse: agent settlements'),
 ('accounts.view','accounts','view','tenant','View: accounts'),
 ('accounts.create','accounts','create','tenant','Create: accounts'),
 ('accounts.edit','accounts','edit','tenant','Edit: accounts'),
@@ -5809,6 +5584,8 @@ INSERT INTO `permissions` (`code`,`module`,`action`,`scope`,`description`) VALUE
 ('expenses.post','expenses','post','tenant','Post: expenses'),
 ('expenses.reverse','expenses','reverse','tenant','Reverse: expenses'),
 ('expenses.export','expenses','export','tenant','Export: expenses'),
+('salaries.view','salaries','view','tenant','View: salaries'),
+('salaries.edit','salaries','edit','tenant','Edit: salaries'),
 ('other_income.view','other_income','view','tenant','View: other income'),
 ('other_income.create','other_income','create','tenant','Create: other income'),
 ('other_income.approve','other_income','approve','tenant','Approve: other income'),
@@ -5864,16 +5641,16 @@ INSERT INTO `role_templates` (`code`,`name`,`description`,`default_scope`) VALUE
 ('cashier','Officer','Customers, loan applications, guaranteed fund deposits, loan repayments, own PAR and deposit reconciliation','tenant');
 
 INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.scope = 'tenant' AND p.module NOT IN ('savings_products','savings_interest','susu_products','susu_accounts','susu_collections','susu_payouts','routes','remittances','fixed_deposits','agents','agent_services','agent_settlements')
- AND p.code NOT IN ('savings_accounts.create','savings_accounts.close','savings_transactions.withdraw','savings_transactions.transfer','savings_transactions.charge','teller_sessions.open','teller_sessions.close','loans.charge','loans.restructure','loans.write_off','cash.transfer','cash.reverse','expenses.create','expenses.post','expenses.reverse','other_income.create','other_income.post','other_income.reverse','budgets.create','budgets.edit','payments.create','journals.create','journals.post','journals.reverse')
+SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.scope = 'tenant' AND p.module NOT IN ('savings_products','savings_interest','susu_products','susu_accounts','susu_collections','susu_payouts','routes','remittances','fixed_deposits')
+ AND p.code NOT IN ('savings_accounts.create','savings_accounts.close','savings_transactions.transfer','savings_transactions.charge','teller_sessions.open','teller_sessions.close','loans.charge','loans.restructure','loans.write_off','cash.transfer','cash.reverse','expenses.create','expenses.post','expenses.reverse','other_income.create','other_income.post','other_income.reverse','budgets.create','budgets.edit','payments.create','journals.create','journals.post','journals.reverse')
 WHERE r.code = 'general_manager';
 
 INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','approvals.view','approvals.approve','customers.view','customers.create','customers.edit','kyc.view','kyc.upload','kyc.review','customer_notes.view','customer_notes.create','savings_accounts.view','savings_transactions.view','savings_transactions.deposit','savings_transactions.withdraw','loans.repay','loan_products.view','loan_applications.view','loan_applications.create','loan_applications.edit','loan_applications.assess','loan_applications.approve','loan_collateral.view','loan_collateral.create','loan_collateral.edit','loan_recovery.view','loan_recovery.create','loans.view','loans.approve','loans.disburse','loans.charge','loans.restructure','loans.write_off','loans.reverse','savings_transactions.reverse','tellers.view','teller_sessions.view','teller_sessions.approve','cash.view','cash.transfer','accounts.view','accounts.create','accounts.edit','gl_mappings.view','gl_mappings.edit','journals.view','journals.create','journals.approve','journals.post','journals.reverse','journals.export','periods.view','periods.create','periods.close','bank_accounts.view','bank_accounts.create','bank_accounts.edit','reconciliations.view','reconciliations.create','reconciliations.approve','expenses.view','expenses.create','expenses.post','expenses.reverse','expenses.export','other_income.view','other_income.create','other_income.post','other_income.reverse','budgets.view','budgets.create','budgets.edit','payments.view','payments.create','payments.reconcile','payments.export','deposit_checks.view','deposit_checks.create','reports_customers.view','customers.export','savings_accounts.export','savings_transactions.export','loan_applications.export','loans.export','reports_customers.export','reports_savings.view','reports_savings.export','reports_loans.view','reports_loans.export','reports_cash.view','reports_cash.export','reports_financial.view','reports_financial.export','support.view')
+SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','approvals.view','approvals.approve','customers.view','customers.create','customers.edit','kyc.view','kyc.upload','kyc.review','customer_notes.view','customer_notes.create','savings_accounts.view','savings_transactions.view','savings_transactions.deposit','loans.repay','loan_products.view','loan_applications.view','loan_applications.create','loan_applications.edit','loan_applications.assess','loan_applications.approve','loan_collateral.view','loan_collateral.create','loan_collateral.edit','loan_recovery.view','loan_recovery.create','loans.view','loans.approve','loans.disburse','loans.charge','loans.restructure','loans.write_off','loans.reverse','savings_transactions.reverse','tellers.view','teller_sessions.view','teller_sessions.approve','cash.view','cash.transfer','accounts.view','accounts.create','accounts.edit','gl_mappings.view','gl_mappings.edit','journals.view','journals.create','journals.approve','journals.post','journals.reverse','journals.export','periods.view','periods.create','periods.close','bank_accounts.view','bank_accounts.create','bank_accounts.edit','reconciliations.view','reconciliations.create','reconciliations.approve','expenses.view','expenses.create','expenses.post','expenses.reverse','expenses.export','salaries.view','salaries.edit','other_income.view','other_income.create','other_income.post','other_income.reverse','budgets.view','budgets.create','budgets.edit','payments.view','payments.create','payments.reconcile','payments.export','deposit_checks.view','deposit_checks.create','reports_customers.view','customers.export','savings_accounts.export','savings_transactions.export','loan_applications.export','loans.export','reports_customers.export','reports_savings.view','reports_savings.export','reports_loans.view','reports_loans.export','reports_cash.view','reports_cash.export','reports_financial.view','reports_financial.export','support.view')
 WHERE r.code = 'accountant';
 
 INSERT INTO `role_template_permissions` (`role_template_id`,`permission_id`)
-SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','customers.view','customers.create','customers.edit','kyc.view','kyc.upload','kyc.review','customer_notes.view','customer_notes.create','loan_products.view','loan_applications.view','loan_applications.create','loan_applications.edit','loan_applications.assess','loans.view','loans.repay','loans.disburse','loan_collateral.view','loan_collateral.create','loan_collateral.edit','loan_recovery.view','loan_recovery.create','savings_accounts.view','savings_transactions.view','savings_transactions.deposit','savings_transactions.withdraw','savings_transactions.reverse','loans.reverse','teller_sessions.view','teller_sessions.open','cash.view','payments.view','payments.create','deposit_checks.view','deposit_checks.create','reports_loans.view','reports_loans.export','support.view')
+SELECT r.id, p.id FROM `role_templates` r JOIN `permissions` p ON p.code IN ('dashboard.view','customers.view','customers.create','customers.edit','kyc.view','kyc.upload','kyc.review','customer_notes.view','customer_notes.create','loan_products.view','loan_applications.view','loan_applications.create','loan_applications.edit','loan_applications.assess','loans.view','loans.repay','loan_collateral.view','loan_collateral.create','loan_collateral.edit','loan_recovery.view','loan_recovery.create','savings_accounts.view','savings_transactions.view','savings_transactions.deposit','savings_transactions.reverse','loans.reverse','teller_sessions.view','teller_sessions.open','cash.view','payments.view','payments.create','deposit_checks.view','deposit_checks.create','reports_loans.view','reports_loans.export','support.view')
 WHERE r.code = 'cashier';
 
 -- Starter chart of accounts: an editable template that needs accountant review.
@@ -5887,7 +5664,6 @@ INSERT INTO `gl_account_templates` (`code`,`name`,`account_type`,`normal_side`,`
 ('1140','Petty cash','asset','debit','1100',0,1,'cash'),
 ('1150','Bank accounts','asset','debit','1100',0,0,'cash'),
 ('1160','Payment provider settlement','asset','debit','1100',0,1,'cash'),
-('1170','Agent balances receivable','asset','debit','1100',0,1,'operating'),
 ('1200','Loans to customers','asset','debit','1000',1,0,'none'),
 ('1210','Loan principal','asset','debit','1200',0,1,'operating'),
 ('1220','Loan interest receivable','asset','debit','1200',0,1,'operating'),
@@ -5917,8 +5693,6 @@ INSERT INTO `gl_account_templates` (`code`,`name`,`account_type`,`normal_side`,`
 ('2220','Accrued expenses','liability','credit','2200',0,0,'operating'),
 ('2230','Taxes payable','liability','credit','2200',0,0,'operating'),
 ('2240','Cash overage suspense','liability','credit','2200',0,1,'operating'),
-('2250','Agent wallet balances','liability','credit','2200',0,1,'operating'),
-('2260','Agent commission payable','liability','credit','2200',0,1,'operating'),
 ('2270','Unidentified receipts','liability','credit','2200',0,1,'operating'),
 ('2300','Borrowings','liability','credit','2000',0,0,'financing'),
 ('3000','Equity','equity','credit',NULL,1,0,'none'),
@@ -5938,7 +5712,6 @@ INSERT INTO `gl_account_templates` (`code`,`name`,`account_type`,`normal_side`,`
 ('5000','Expenses','expense','debit',NULL,1,0,'none'),
 ('5110','Savings interest expense','expense','debit','5000',0,0,'operating'),
 ('5120','Fixed deposit interest expense','expense','debit','5000',0,0,'operating'),
-('5130','Agent commission expense','expense','debit','5000',0,0,'operating'),
 ('5140','Payment provider charges','expense','debit','5000',0,0,'operating'),
 ('5210','Loan impairment expense','expense','debit','5000',0,0,'none'),
 ('5310','Staff costs','expense','debit','5000',0,0,'operating'),
@@ -5984,10 +5757,6 @@ INSERT INTO `gl_mapping_keys` (`mapping_key`,`description`,`expected_type`,`defa
 ('fixed_deposit.interest_expense','Fixed deposit interest expense','expense',(SELECT id FROM gl_account_templates WHERE code = '5120')),
 ('fixed_deposit.interest_payable','Fixed deposit interest payable','liability',(SELECT id FROM gl_account_templates WHERE code = '2150')),
 ('fixed_deposit.penalty_income','Fixed deposit penalty income','income',(SELECT id FROM gl_account_templates WHERE code = '4230')),
-('agent.receivable','Agent balances receivable','asset',(SELECT id FROM gl_account_templates WHERE code = '1170')),
-('agent.wallet','Agent wallet balances','liability',(SELECT id FROM gl_account_templates WHERE code = '2250')),
-('agent.commission_expense','Agent commission expense','expense',(SELECT id FROM gl_account_templates WHERE code = '5130')),
-('agent.commission_payable','Agent commission payable','liability',(SELECT id FROM gl_account_templates WHERE code = '2260')),
 ('expense.payable','Accounts payable','liability',(SELECT id FROM gl_account_templates WHERE code = '2210')),
 ('expense.tax','Taxes payable','liability',(SELECT id FROM gl_account_templates WHERE code = '2230')),
 ('income.other','Other income','income',(SELECT id FROM gl_account_templates WHERE code = '4900')),
@@ -6042,4 +5811,12 @@ INSERT INTO `schema_versions` (`version`,`description`) VALUES
 ('1.5.0','SMS set up once by the Super Admin, sent under the name of each institution'),
 ('1.6.0','Treasury: cash transfers with approval, sending and receipt, bank slips, counts of vaults and tills, and investigation of cash differences'),
 ('1.7.0','Loans paid out: place the money came from, bank reference, officer in charge and who received it; the role Cashier is called Officer'),
-('1.7.1','The General Manager and the accountant take deposits too; tills close with the business day; a reversal can bring cash back from the vault');
+('1.7.1','The General Manager and the accountant take deposits too; tills close with the business day; a reversal can bring cash back from the vault'),
+('1.7.2','Only the General Manager pays guaranteed fund back to customers'),
+('1.7.3','Messages from the contact form of the public page'),
+('1.7.4','A loan product without a rate of its own: the interest rate is entered on each loan application'),
+('1.7.5','Loan products without a smallest and largest amount; days of grace before the first repayment; usual number of months'),
+('1.7.6','Loans are paid out by the accountant or the General Manager, not by officers'),
+('1.7.7','Monthly pay of each staff member, sent for approval and paid as an expense of the branch; payslips'),
+('1.7.8','Agents removed, the officer of the area does that work; identity card and picture of staff; passwords changed every 90 days'),
+('1.7.9','Changes of an institution to its settings wait for approval by the platform team; every institution starts with the same loan products');

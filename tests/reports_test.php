@@ -1,7 +1,7 @@
 <?php
 // Phase 13: the report centre and the trends page, against real entries. Run: php -d extension=gd tests/reports_test.php (settings as in bank.php)
 declare(strict_types=1);
-$modules = ['savings', 'tellers', 'susu', 'loans', 'agents', 'accounting', 'fixed_deposits', 'expenses', 'payments']; require __DIR__ . '/books.php';
+$modules = ['savings', 'tellers', 'susu', 'loans', 'accounting', 'fixed_deposits', 'expenses', 'payments']; require __DIR__ . '/books.php';
 $R = '/tenant/reports.php'; $text = static fn(Browser $w): string => preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(preg_replace('/>\s*</', '> <', $w->body)), ENT_QUOTES));
 $show = static function (Browser $w, string $code, array $x = []) use ($R): Browser { return $w->get($R . '?' . http_build_query(['report' => $code] + $x)); };
 /** The totals row as heading => amount. */
@@ -21,7 +21,7 @@ $other = add('customers', ['tenant_id' => $b, 'branch_id' => $hq2, 'customer_num
 $staff('audit', 'auditor', 'tenant', [$hq], $a); $aud = $enter('audit'); $kman = $enter('kmanager'); $svc = $enter('service'); $field = $enter('field');
 
 // ------------------------------------------------------------ The list, and every report opens
-$aud->get($R); preg_match_all('~<a href="reports\.php\?report=([a-z_]+)"~', $aud->body, $m); $codes = array_unique($m[1]); check('The list shows every report this role may open', count($codes) === 38, (string) count($codes));
+$aud->get($R); preg_match_all('~<a href="reports\.php\?report=([a-z_]+)"~', $aud->body, $m); $codes = array_unique($m[1]); check('The list shows every report this role may open', count($codes) === 37, (string) count($codes));
 preg_match_all('~<td><a href="([a-z_]+\.php)"~', $aud->body, $m); foreach (array_unique($m[1]) as $x) { $aud->get("/tenant/$x"); check("$x opens from the list", $aud->status === 200, (string) $aud->status); }
 foreach (['tenant' => $aud, 'branch' => $mgr] as $n => $w) { foreach ($codes as $k) { $show($w, $k); $want = $n === 'branch' && in_array($k, ['journal_listing', 'expense_listing', 'reconciliation_listing'], true) ? 403 : 200; check("$k opens ($n)", $w->status === $want && ($want === 403 || $count($w) >= 0), $w->status . ' ' . mb_substr($text($w), 0, 200)); } }
 foreach ($codes as $k) { $show($aud, $k, ['from' => '2026-01-01', 'to' => '2026-12-31', 'branch' => $hq, 'product' => $p1, 'staff' => $uid('teller'), 'customer' => "Ama%'_", 'kyc' => 'approved', 'activity' => 'quiet', 'by' => 'branch', 'days' => '45', 'status' => 'posted', 'type' => 'deposit']); $ok = $aud->status === 200; if (preg_match('~<select[^>]*name="status"[^>]*>(.*?)</select>~s', $aud->body, $m)) { preg_match_all('/value="([a-z_]+)"/', $m[1], $v); foreach ($v[1] as $s) { $ok = $ok && $show($aud, $k, ['status' => $s])->status === 200 && $aud->has("value=\"$s\" selected"); } } check("$k accepts every filter", $ok); }

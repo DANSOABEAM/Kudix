@@ -14,7 +14,7 @@ const KUDIX_IS_TENANT = false;
 // KUDIX:BLOCK JOBCORE START
 // Base for scheduled jobs and provider notices: configuration, PDO connection, log and audit. There is no signed-in person.
 
-if (PHP_SAPI !== 'cli' && !defined('KUDIX_WEBHOOK')) { http_response_code(404); exit; }
+if (PHP_SAPI !== 'cli' && !defined('KUDIX_WEBHOOK')) { http_response_code(404); exit; } if (PHP_SAPI !== 'cli') { ini_set('display_errors', '0'); }
 define('KUDIX_REQUEST_ID', bin2hex(random_bytes(8)));
 define('KUDIX_PRIVATE_DIR', rtrim((string) (getenv('KUDIX_PRIVATE') ?: ($_SERVER['KUDIX_PRIVATE'] ?? dirname(__DIR__, 3) . '/kudix_private')), '/\\'));
 error_reporting(E_ALL);

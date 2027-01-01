@@ -45,8 +45,8 @@ echo 'Server: ' . value('SELECT VERSION()') . PHP_EOL;
 if ((int) value('SELECT COUNT(*) FROM tenants') > 0) { fwrite(STDERR, "Refusing to run: this database already contains tenants.\n"); exit(2); }
 
 // ---------------------------------------------------------------- Structure
-check('Import finished (schema version recorded)', value('SELECT version FROM schema_versions ORDER BY id DESC LIMIT 1') === '1.7.1');
-check('146 tables exist', (int) value('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()') === 146);
+check('Import finished (schema version recorded)', value('SELECT version FROM schema_versions ORDER BY id DESC LIMIT 1') === '1.7.9');
+check('144 tables exist', (int) value('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()') === 144);
 check('All tables use InnoDB', (int) value("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND engine <> 'InnoDB'") === 0);
 check('No FLOAT or DOUBLE columns', (int) value("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND data_type IN ('float','double')") === 0);
 check('No cascading foreign keys', (int) value("SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema = DATABASE() AND (delete_rule NOT IN ('RESTRICT','NO ACTION') OR update_rule NOT IN ('RESTRICT','NO ACTION'))") === 0);
@@ -69,7 +69,7 @@ if ((int) value('SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_
 check('Every role template has permissions', (int) value('SELECT COUNT(*) FROM role_templates r WHERE NOT EXISTS (SELECT 1 FROM role_template_permissions p WHERE p.role_template_id = r.id)') === 0);
 check('There are three starting roles', $db->query('SELECT code FROM role_templates ORDER BY code')->fetchAll(PDO::FETCH_COLUMN) === ['accountant', 'cashier', 'general_manager']);
 check('The officer template approves nothing but KYC', (int) value("SELECT COUNT(*) FROM role_template_permissions rp JOIN role_templates r ON r.id = rp.role_template_id JOIN permissions p ON p.id = rp.permission_id WHERE r.code = 'cashier' AND p.action IN ('approve','review','write_off','restructure') AND p.code <> 'kyc.review'") === 0);
-check('The General Manager template takes deposits and repayments but pays no savings out', value("SELECT GROUP_CONCAT(DISTINCT p.action ORDER BY p.action) FROM role_template_permissions rp JOIN role_templates r ON r.id = rp.role_template_id JOIN permissions p ON p.id = rp.permission_id WHERE r.code = 'general_manager' AND p.action IN ('deposit','withdraw','repay')") === 'deposit,repay');
+check('The General Manager template takes deposits and repayments and alone pays guaranteed fund back', value("SELECT GROUP_CONCAT(DISTINCT p.action ORDER BY p.action) FROM role_template_permissions rp JOIN role_templates r ON r.id = rp.role_template_id JOIN permissions p ON p.id = rp.permission_id WHERE r.code = 'general_manager' AND p.action IN ('deposit','withdraw','repay')") === 'deposit,repay,withdraw' && (int) value("SELECT COUNT(*) FROM role_template_permissions rp JOIN role_templates r ON r.id = rp.role_template_id JOIN permissions p ON p.id = rp.permission_id WHERE r.code <> 'general_manager' AND p.code = 'savings_transactions.withdraw'") === 0);
 check('Every mapping key has a default account of the right type', (int) value('SELECT COUNT(*) FROM gl_mapping_keys k LEFT JOIN gl_account_templates a ON a.id = k.default_template_id WHERE a.id IS NULL OR a.account_type <> k.expected_type OR a.is_header = 1') === 0);
 check('No accounts or customers are shipped', (int) value('SELECT (SELECT COUNT(*) FROM platform_admins) + (SELECT COUNT(*) FROM users) + (SELECT COUNT(*) FROM customers)') === 0);
 

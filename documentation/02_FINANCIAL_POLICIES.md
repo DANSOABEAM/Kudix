@@ -15,7 +15,7 @@ Status: **Q1-Q13 approved with their defaults on 2026-12-26**; Q14 was answered 
 Every financial action runs inside one database transaction:
 
 1. Check permission, CSRF token and idempotency key. A repeated key returns the original result.
-2. Lock rows in this fixed order: business date, till or collector's cash, agent wallet, susu account, savings accounts by ascending ID, then loans by ascending ID.
+2. Lock rows in this fixed order: business date, till or collector's cash, susu account, savings accounts by ascending ID, then loans by ascending ID.
 3. Recheck status, balance, limits, approval and open financial period using the locked rows.
 4. Write the operational transaction and update the balance.
 5. Create the journal and its lines, then mark it posted. The database rejects it if unbalanced.
@@ -69,11 +69,6 @@ Accounts are chosen through each tenant's mappings, not fixed codes.
 | Savings interest corrected upwards | Interest expense | Interest payable |
 | Year end | Income accounts and retained earnings | Expense accounts and retained earnings |
 | Expense paid | Expense | Cash or bank |
-| Customer pays cash to an agent | Agent wallet | Customer savings, loan or susu |
-| Agent pays a customer | Customer savings | Agent wallet, and fee income |
-| Agent commission earned | Commission expense | Commission payable |
-| Agent pays money in | Till cash or bank | Agent wallet |
-| Agent commission paid | Commission payable | Agent wallet |
 | Mobile money deposit confirmed | Provider settlement account | Customer savings |
 
 **Activity at another branch.** If a customer of Branch A deposits at Branch B, the journal adds inter-branch clearing lines so each branch balances separately.
@@ -91,6 +86,16 @@ Example: GHS 1,200 at 3% per month for 6 months.
 | Reducing, equal principal | Outstanding balance, principal of 200 each month | 236.00 falling to 206.00 | 126.00 |
 
 Each product also sets day-count basis, repayment frequency, grace type and treatment of non-working days. An approved loan stores a copy of its rules, so later product changes do not affect it.
+
+**Rate of the product or of the application.** A product either has a rate, which then counts for every application, or its rate is left empty. With an empty rate, the rate is entered on each application (0 to 100%, up to six decimals) and nothing is saved without it. The method and what the rate is counted on (a month, a year, a week, a day) always come from the product. In a group loan, one rate counts for all members. The person who decides sees the rate and the interest in cedis; to change it, the application is returned. When the rate of a product is emptied, applications already sent keep the old rate and drafts ask for one.
+
+**Amount.** A loan product has no smallest or largest amount (the owner's wish, 2026-12-31). What still limits a loan: the guaranteed fund (the percentage of the product), one loan at a time, the limit of the branch and of an approval stage where they are set, and the approval itself. Nobody can approve more than was asked for.
+
+**Grace period.** The first repayment falls 14 days after the date of application (the owner's rule, set for each product as a number of days, 1 to 92). When that day has passed, it is 14 days after today. The date can be changed on the application. When the number of days is empty, the first repayment falls one instalment period after the payout. A loan repaid once falls due after the days of grace plus its months. No interest is added for the days of grace. Loans from before this rule keep their dates.
+
+**Months and instalments.** Instalments = months × instalments in a year ÷ 12, rounded: 1, 2, 3 and 6 months are 4, 9, 13 and 26 weekly instalments. With **flat** interest and a rate for a month or a year, the interest is **amount × rate × number of months**, with the months as the application shows them: 4 weekly instalments are one month. A number that is not whole is rounded to one decimal: 20 weeks are 4.6 months. A loan repaid once has one instalment.
+
+The practice institution uses flat interest for every loan product (the owner's wish, 2026-12-31). Loans paid out before keep their own method. When a flat loan is paid off early, half of the interest not earned yet is given up; that share is a starting value, and the owner has to confirm it. **Daily repayments** fall on Monday to Friday only (the owner's wish, 2026-12-31): a year has 260 of them, so 1, 2, 3 and 6 months are 22, 43, 65 and 130 instalments. A start date on a Saturday or Sunday becomes the Monday after it. Interest still runs for the whole time, weekends included: it is spread over the days that are paid. Daily loans from before this rule keep their schedule. Reducing-balance interest is still worked out for each instalment period.
 
 ## 5. Other lifecycle rules
 
@@ -236,9 +241,9 @@ With limited self-approval switched on, a person may approve their own request u
 **Approval and payout**
 
 - Each product has its own approval stages. A stage can be tied to a role. An optional stage is skipped when an earlier stage may approve the amount alone.
-- The person who applied or assessed cannot approve, and nobody decides two stages of one application. The limited self-approval setting can relax only the first of these.
+- The person who applied cannot approve, and nobody decides two stages of one application. Set by the owner on 2026-12-31: whoever submitted or assessed an application that somebody else made may approve it. The limited self-approval setting can relax only the first of these.
 - Approving with an unmet check needs a written explanation.
-- Payout needs approved KYC, the guarantors and collateral the product asks for, and paid upfront fees. It is done by someone other than the applicant and the last approver.
+- Payout needs approved KYC, the guarantors and collateral the product asks for, and paid upfront fees. Set by the owner on 2026-12-31: only the accountant or the General Manager pays out, never an officer. It is not the last approver. Who entered the application may pay it out, because otherwise a loan entered by one of the two and approved by the other could not be paid; the rule **Loan payout** switches that off.
 
 **Repayment**
 
@@ -254,31 +259,9 @@ With limited self-approval switched on, a person may approve their own request u
 
 **Portfolio at risk** is the whole principal of loans with an instalment late by at least the chosen days, divided by all principal owed.
 
-## 9. Agents and cash between branches (Phase 9)
+## 9. Cash between tills and branches (Phase 9)
 
-**Wallet**
-
-- An agent works from a wallet that they fill at a branch or through the bank. Taking a customer's cash lowers it; paying a customer raises it.
-- The wallet may go below zero only up to a credit limit, which is 0 unless someone sets it. The part below zero is shown in the ledger as money the agent owes.
-- Every agent needs a limit for one transaction and a daily limit.
-
-**Services**
-
-- Savings deposits and withdrawals, loan repayments and susu contributions. A service is offered only while it has a commission rule, even if the commission is 0.
-- **Every withdrawal at an agent is approved by staff first**, because customers have no PIN or code yet (Phases 12 and 13). The approver should call the customer.
-- Accounts with several signatories are paid only at a branch. Agents cannot serve their own accounts.
-- Product limits, fees and minimum balances apply as at a branch. There is no approval above an agent's own limits.
-
-**Commission**
-
-- A percentage, a fixed amount or steps. A rule for one agent comes before the general rule.
-- It is an expense on the day it is earned, and goes into the wallet when a second person approves the payment. No tax is deducted; ask your accountant whether withholding tax applies.
-
-**Settlement and reversals**
-
-- Cash settlements within the teller's limits need one person; larger ones and all bank payments need two.
-- An agent takes out only what the wallet holds, never credit.
-- Reversing a customer's receipt also corrects the agent's wallet and commission. A commission payment cannot be reversed.
+Agents, with their wallets and commission, were part of this section until version 1.7.8. They were removed on 2027-01-01 at the owner's wish; officers do this work. No agent had ever been recorded.
 
 **Cash between tills and branches**
 
@@ -360,6 +343,7 @@ With limited self-approval switched on, a person may approve their own request u
 - An expense goes through request, approval and posting. Approval books nothing. It enters the ledger when someone who may post pays it, or records it as a bill to pay later.
 - The person who asks never approves. The original approval also covers paying the bill.
 - **Tax withheld** is an amount typed by staff. KUDIX holds no tax rates (Q16).
+- **Salaries** (asked for by the owner on 2026-12-31) are paid as an expense of the branch: one person sends the month, another approves, and then it is paid from the bank or a vault. Debit staff costs with basic pay, allowances and the SSNIT of the institution; credit the bank or vault with the take-home pay; credit the account for tax withheld with income tax and both parts of SSNIT, until they are paid over by an accounting entry. All amounts are typed for each person; KUDIX knows no SSNIT or PAYE rates. Nobody enters their own salary, and nobody is paid twice for one month.
 - Repeating expenses become drafts at the day close. Staff check the amount and send each one for approval.
 - Other income enters the books when a second person approves it.
 - A paid bill is reversed in two steps: first the payment, then the bill. Cash goes back to where it came from.
@@ -405,7 +389,7 @@ Set by the owner on 2026-12-29: customers cannot sign in, and there is no phone 
 - When an application is sent, that amount is held in the guaranteed fund. It is let go when the application is refused or withdrawn, or when the loan is repaid. Held guaranteed fund cannot be withdrawn.
 - Set by the owner on 2026-12-29: **loan repayments and guaranteed fund deposits need no approval.** With the three roles they are posted as soon as they are saved, whatever the amount; the limit of a till counts only for loans paid out in cash. Paying a loan from the customer's guaranteed fund was posted at once as well until 2026-12-31 (see below). A reason is required, and the guaranteed fund never pays more than it can. Since 2026-12-30 the accountant and the General Manager can enter such a payment as well; cash is still received by officers only. What the fund paid is gone from it, so the customer must fill it up again before the next loan reaches its percentage.
 - Paying guaranteed fund back to a customer is money that leaves the institution. It still needs the approval of the General Manager.
-- Set by the owner on 2026-12-31: **guaranteed fund is paid back only to a customer without a loan to pay.** A loan that waits to be paid out, runs, is late or was written off and is still owed stops it. This is checked at the request, at the approval and at the payment. An officer pays from the till, the accountant from the vault; who approved it does not pay it.
+- Set by the owner on 2026-12-31: **guaranteed fund is paid back only to a customer without a loan to pay.** A loan that waits to be paid out, runs, is late or was written off and is still owed stops it. KUDIX checks this when the money is paid. Since the owner's order of 2026-12-31 (schema 1.7.2) **only the General Manager pays guaranteed fund back**, from a vault of the branch or their own till. What they enter counts at once, without a second person; the accountant gets a notice and the audit log names who did it. They may take back such a payment on the same business day. Institutions with wider roles keep the request, the approval and the payment by another person.
 - Set by the owner on 2026-12-31, in place of the rule of 2026-12-29: **paying a loan from the customer's guaranteed fund always needs the General Manager.** The accountant and the officers ask; nothing moves before the answer, and an unanswered question ends with the business day. What the General Manager enters is posted at once with the General Manager as approver.
 - Set by the owner on 2026-12-31: **the General Manager and the accountant take deposits too.** Each gets a till with the first entry. It has a payout limit of 0. The cash is confirmed by somebody else.
 - Set by the owner on 2026-12-31: **officers do not close tills.** Empty tills close with the business day; a till with cash is counted by the General Manager or the accountant, never by its owner.
@@ -418,10 +402,12 @@ Set by the owner on 2026-12-29: customers cannot sign in, and there is no phone 
 - A deposit check is a record on its own. It changes no posted entry and cannot be edited; a later check adds a new record.
 - Set by the owner on 2026-12-28: an officer may reverse their own cash guaranteed fund deposits and loan repayments **without approval**, on the business day they were entered. Since 2026-12-31 this holds **until the day is closed, whatever the state of the till**: if the cash is still in the till it leaves the till; if it was confirmed already it leaves the vault, and a record with the minus sign lowers the confirmed cash. A reason is required. The reversal is an opposite entry; nothing is deleted. It is written to the audit log, and the General Manager and the accountant get a notice.
 - Set by the owner on 2026-12-28: the General Manager and the accountant may reverse the guaranteed fund deposits and loan repayments of any officer, on the business day they were entered, without a second approval. A cash entry goes back through the officer's own till, or out of the vault if the cash was confirmed already. The officer and the other approvers get a notice, and the audit log names who did it.
-- Every other reversal needs approval as before: an earlier day, an officer reversing another officer's entry, or guaranteed fund paid back to a customer. A loan paid from the guaranteed fund is reversed like a cash entry of the same day, without a till, because no cash moved. A guaranteed fund deposit cannot be reversed while it is held as guarantee for a loan, and a later repayment of a loan is reversed before an earlier one.
+- Every other reversal needs approval as before: an earlier day, an officer reversing another officer's entry, or guaranteed fund paid back to a customer on an earlier day. A loan paid from the guaranteed fund is reversed from its receipt on the same day, without a till, because no cash moved. A guaranteed fund deposit cannot be reversed while it is held as guarantee for a loan, and a later repayment of a loan is reversed before an earlier one.
 - Set by the owner on 2026-12-28: with the three roles, **only the General Manager and the accountant open a till**. It opens with the balance that the ledger shows for it; the officer counts at closing. If that balance changed after the page was opened, the opening is refused and the new amount is shown. Institutions that build wider roles keep officers who open their own till with a count.
 - Set by the owner on 2026-12-28: the call over shows the **current business day only** and starts empty after every day close. Nothing is deleted; earlier entries stay in the ledger, on receipts, under Reconcile and in the reports.
-- An entry reversed on a later day still counts on its own day, and is taken off in the call over of the day of the reversal.
+- Set by the owner on 2026-12-31: **a reversed entry is shown nowhere.** The entry and its correction are both left out of every list, statement, search, report, Excel file and receipt. Both stay in the database, unchanged, and every balance and total still counts them, so the books do not change. Only the audit log and the notice to the managers tell who reversed what, when and why. The ledger and the cash book show one line, **Corrections that belong to other days**, when only one of the two entries lies between the chosen dates, so that opening and closing balance agree.
+- Cash given back today for an entry of an earlier day is taken off the officer's cash in the call over, without a line of its own.
+- Set by the owner on 2026-12-31: **a loan paid from the guaranteed fund does not stand in the call over**, and not in its totals, because no cash moved. It stands under **Reconcile** of the customer. The statement of the loan, the statement of the fund and the reports keep it, because their balances need it.
 - A customer is reconciled under **Reconcile** from the list of entries between two dates. The comparison with the customer's card was taken out by the owner on 2026-12-28; earlier comparisons stay in the database as records. A difference is corrected by entering the missing receipt or reversing the wrong entry. There is no entry that simply sets a balance; the owner would have to decide who may do that and which ledger account carries the difference.
 - Set by the owner on 2026-12-28, in place of the bank slips of the same day: **loan repayments and guaranteed fund deposits are received in cash only**. The server refuses every other method. Paying a loan from the customer's own guaranteed fund stays, because no money is received.
 - Set by the owner on 2026-12-28, in place of the rule of the same day that kept cash to one area: **any officer may receive cash from any customer**, whatever the area. The entry counts in the call over of the officer who took the money. The area still says which officer looks after a customer. Taking money for a customer of another branch follows the setting for transactions between branches.
@@ -437,7 +423,7 @@ Set by the owner on 2026-12-29: customers cannot sign in, and there is no phone 
 - A loan that was approved before 2026-12-29 keeps the terms it was approved with.
 - Set by the owner on 2026-12-29: **a group borrows through its members.** Each member who takes part has a loan with an own amount, an own guaranteed fund share and own repayments. The group pays one fee, worked out on the total. The guaranteed fund of every member who borrows must be enough for the amount of that member. Income is not asked for a group loan, so the limit on repayments as a share of income is not checked there.
 - **A group gets no new loan while any member still owes**, on the loan of the group or on any other loan. The same holds while an earlier application waits or is not paid out to everyone. A member who still owes on the loan of the group cannot be removed from it.
-- Set by the owner on 2026-12-29: **the General Manager alone may move the money of a wrong entry to the right account after the day is closed.** It covers guaranteed fund deposits, loan repayments and fees that an officer received in cash. A reason is required. The old entry stays; the correction is posted on the current business date through a clearing account, so no cash moves and no closed day changes. An entry of today is reversed under Call over. Guaranteed fund that is held for a loan, and a fee that an application has used, cannot be moved.
+- Set by the owner on 2026-12-29: **the General Manager alone may move the money of a wrong entry to the right account after the day is closed.** It covers guaranteed fund deposits, loan repayments and fees that an officer received in cash. A reason is required. The old loan repayment or fee stays in the database but is not shown any more; a guaranteed fund deposit stays visible, because the money leaves the account by a transfer. The correction is posted on the current business date through a clearing account, so no cash moves and no closed day changes. Since 2026-12-31, at the owner's request, the transfer page and **Reconcile** show the closed business day of the wrong entry as the date of the transfer; the accounting keeps the current business date. An entry of today is reversed under Call over. Guaranteed fund that is held for a loan, and a fee that an application has used, cannot be moved.
 - An institution can still switch on or build other roles; then the wider menus for savings, susu and fixed deposits return.
 
 ## 17. Decisions needed from the owner

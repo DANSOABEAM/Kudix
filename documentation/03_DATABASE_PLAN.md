@@ -55,6 +55,7 @@ erDiagram
 | `platform_role_permissions` | Permissions held by platform roles | |
 | `platform_settings` | Global settings | |
 | `announcements` | Notices to tenants | |
+| `contact_messages` | Messages from the contact form on About KUDIX: name, phone, email, subject, text, who answered, and whether it was emailed to the owner (since 1.7.3) | |
 | `institution_emails` | Emails from KUDIX to an institution: text, address, status, the answer of the mail server (since 1.2.0) | **T** |
 | `tenants` | Institutions, codes and lifecycle status | |
 | `tenant_settings` | Locale, branding, policies, business date | T |
@@ -70,7 +71,7 @@ erDiagram
 ### Identity, security and control
 | Table | Purpose | Marks |
 |---|---|---|
-| `users` | Tenant staff, collectors and agent logins | T |
+| `users` | Tenant staff and collectors, with the ID card and the path of the passport picture | T |
 | `permissions` | System permission list | |
 | `roles` | Tenant roles copied from templates | T |
 | `role_permissions` | Permissions held by roles | T |
@@ -155,7 +156,7 @@ erDiagram
 | `loan_provision_rules` | Classification bands with effective dates | T |
 | `loan_provisions` | Period-end provision results | T I |
 
-### Cash and agents
+### Cash
 | Table | Purpose | Marks |
 |---|---|---|
 | `cash_accounts` | Vaults, tills and collector cash | T B |
@@ -169,12 +170,6 @@ erDiagram
 | `cash_count_lines` | Notes and coins of a count | T I |
 | `cash_cases` | Shortages and overages that are looked into | T B |
 | `cash_case_notes` | What was explained, found, proposed and decided | T I |
-| `agents` | Agent registration, territory and limits | T B |
-| `agent_wallets` | Agent balances | T |
-| `agent_transactions` | Agent activity | T B I |
-| `agent_commission_rules` | Commission rules with effective dates | T |
-| `agent_commissions` | Commission earned | T I |
-| `agent_settlements` | Settlement with branch | T B |
 
 ### Accounting, expenses and fixed deposits
 | Table | Purpose | Marks |
@@ -348,6 +343,58 @@ No table or column changed.
 |---|---|
 | `cashier_bankings`: the checks on amounts allow a row where all amounts are negative or zero | An entry reversed after its cash was confirmed takes the cash out of the vault again. Mixed signs stay refused, and rows still cannot be changed or removed |
 | Role templates and existing roles of institutions with the three roles | General Manager and accountant may take deposits and loan repayments; the accountant may enter and pay guaranteed fund withdrawals; officers no longer close tills. Other institutions keep their roles |
+
+### Changed in version 1.7.2 (guaranteed fund paid back by the General Manager only)
+| Change | Reason |
+|---|---|
+| The right `savings_transactions.withdraw` belongs to the General Manager alone, in the role templates and in existing institutions with the three roles | The owner decided that nobody else pays guaranteed fund back to customers. Institutions with wider roles keep theirs. No table changes |
+
+### Changed in version 1.7.3 (contact form)
+| Change | Reason |
+|---|---|
+| Table `contact_messages` | A message of a visitor is kept first and emailed afterwards, so none is lost without a mail server. It belongs to the platform, not to an institution. The sender's address on the network is kept to limit the number of messages. Rows may be deleted; the audit log then keeps only that it happened |
+
+### Changed in version 1.7.4 (interest rate on the application)
+| Change | Reason |
+|---|---|
+| `loan_products.interest_rate` may be empty | An empty rate means that the rate is entered on each application |
+| `loan_applications.interest_rate` | The rate entered on the application. Written for every application at approval, so that it shows the rate it was approved with. Existing applications get the rate of their loan |
+
+### Changed in version 1.7.7 (salaries)
+
+| Change | Why |
+|---|---|
+| New table `staff_pay` | Present monthly pay of each staff member, with or without a sign-in. Amounts are typed |
+| New table `salary_lines`, append-only | What each person was paid for a month. The money itself is one row in `expenses` for each branch, so approval, payment, reversal and accounting entry are those of an expense |
+| Permissions `salaries.view` and `salaries.edit` | For the accountant and the General Manager only |
+
+### Changed in version 1.7.9 (changes of settings wait for approval)
+
+| Change | Why |
+|---|---|
+| New table `institution_changes` | What an institution asks to change under **Settings**: part, old and new values, who asked, who decided, reason. One waiting request for each part (unique key on `open_section`); a decided one cannot be changed, and none can be deleted (triggers) |
+
+No table changed for the loan products of new institutions; they are written when the institution is created.
+
+### Changed in version 1.7.8 (officers instead of agents, sign-in of staff)
+
+| Change | Why |
+|---|---|
+| `agents`, `agent_wallets`, `agent_transactions`, `agent_commission_rules`, `agent_commissions`, `agent_settlements` removed | Officers do this work. The upgrade removes the tables only when all six are empty, so no record is ever lost |
+| `areas.agent_user_id`, the role and the rights of agents, their plan limit, approval rules, posting rules and GL accounts 1170, 2250, 2260 and 5130 removed | The same. Somebody who had the role Agent becomes an officer |
+| `users.id_type`, `users.id_number` | ID card of every staff member. Both or neither (`ck_users_id`); required for new staff |
+| `users.photo_path` | Passport picture, kept outside the web folder |
+| `tenant_settings.password_expiry_days` starts at 90; 0 and more than 90 became 90 | Everybody changes their password every three months |
+| An empty `password_changed_at` was set to the day of the upgrade | The three months need a first day |
+
+Version 1.7.6 only removed `loans.disburse` from the role Officer.
+
+### Changed in version 1.7.5 (length of a loan)
+| Change | Reason |
+|---|---|
+| `loan_products.min_amount`, `max_amount` and the check `ck_loan_products_amount` removed | Loan products have no smallest and largest amount |
+| `loan_products.first_repayment_days` | Days of grace between the application and the first repayment. 14 for every product; empty means one instalment period after the payout |
+| `loan_products.usual_months` | The number of months filled in on a new application; it can be changed there |
 
 ## 4. Key constraints
 

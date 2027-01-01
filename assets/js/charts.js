@@ -3,8 +3,9 @@
   'use strict';
   const css = getComputedStyle(document.documentElement), of = name => css.getPropertyValue(name).trim(), dark = () => document.documentElement.dataset.theme === 'dark';
   Chart.defaults.font.family = css.getPropertyValue('--bs-body-font-family'); Chart.defaults.font.size = 12; Chart.defaults.color = () => of('--k-muted');
+  /* A colour of KUDIX is given by its name in kudix.css, so that it follows the colour of the institution. */
   /* On a dark ground a dark line is drawn lighter, in the same colour. */
-  const tone = hex => { if (!dark() || !/^#[0-9a-f]{6}$/i.test(hex)) { return hex; } const v = [1, 3, 5].map(n => parseInt(hex.slice(n, n + 2), 16)), deep = (.3 * v[0] + .59 * v[1] + .11 * v[2]) / 255, mix = deep < .2 ? .62 : (deep < .4 ? .25 : 0); return '#' + v.map(x => Math.round(x + (255 - x) * mix).toString(16).padStart(2, '0')).join(''); };
+  const tone = name => { const hex = name.startsWith('--') ? of(name) || '#667788' : name; if (!dark() || !/^#[0-9a-f]{6}$/i.test(hex)) { return hex; } const v = [1, 3, 5].map(n => parseInt(hex.slice(n, n + 2), 16)), deep = (.3 * v[0] + .59 * v[1] + .11 * v[2]) / 255, mix = deep < .2 ? .62 : (deep < .4 ? .25 : 0); return '#' + v.map(x => Math.round(x + (255 - x) * mix).toString(16).padStart(2, '0')).join(''); };
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) { Chart.defaults.animation = false; } else { Chart.defaults.animation.duration = 450; }
   const wash = (colour, strength) => ctx => {
     const hex = tone(colour);

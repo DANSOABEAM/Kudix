@@ -180,27 +180,71 @@
     const rules = JSON.parse(form.dataset.loan), f = n => form.elements[n], sum = form.querySelector('[data-loan-sum]'), save = form.querySelector('[data-loan-save]'), fund = form.querySelector('[data-gf-line]'), show = n => n.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const day = s => { const d = new Date(s + 'T00:00:00Z'); return isNaN(d) ? null : d; }, text = d => d.toISOString().slice(0, 10);
     const add = (d, often, n) => {
-      const x = new Date(d), gap = { daily: 1, weekly: 7, biweekly: 14 }[often]; if (gap) { x.setUTCDate(x.getUTCDate() + gap * n); return x; }
+      // Daily repayments leave out Saturdays and Sundays; a start on one of them becomes the Monday after it.
+      const x = new Date(d), gap = { day: 1, weekly: 7, biweekly: 14 }[often]; if (gap) { x.setUTCDate(x.getUTCDate() + gap * n); return x; }
+      if (often === 'daily') { const off = { 6: 2, 0: 1 }[x.getUTCDay()] ?? 0; x.setUTCDate(x.getUTCDate() + off); const rest = n % 5; x.setUTCDate(x.getUTCDate() + Math.floor(n / 5) * 7 + rest + (x.getUTCDay() + rest > 5 ? 2 : 0)); return x; }
       const at = x.getUTCDate(); x.setUTCDate(1); x.setUTCMonth(x.getUTCMonth() + n * (often === 'quarterly' ? 3 : 1)); x.setUTCDate(Math.min(at, new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate())); return x;
     };
-    let own = f('first_repayment_on').value !== '';
+    // A start date typed by hand stays. Otherwise it follows the date of application.
+    let own = f('first_repayment_on').value > form.dataset.today, chosen = false, wish = '';
     const rule = () => rules[f('product_id').value], often = () => f('repayment_frequency').value, paid = () => Math.max(1, (+f('term').value || 0) - rule().quiet);
-    const first = () => { if (own || !rule()) { return; } const n = often() === 'bullet' ? (+f('term').value || 1) : 1 + rule().quiet; f('first_repayment_on').value = text(add(day(form.dataset.today), often(), n)); };
-    const end = () => { const a = day(f('first_repayment_on').value); if (a && +f('term').value > 0) { f('last_repayment_on').value = text(often() === 'bullet' ? a : add(a, often(), paid() - 1)); } };
+    // The first repayment comes after the days of grace of the product or, without them, one instalment period later. Never before tomorrow.
+    const first = () => {
+      const r = rule(); if (own || !r) { return; } const once = often() === 'bullet', n = (once ? (terms() || 1) : r.quiet) + (r.wait === null && !once ? 1 : 0);
+      const from = d => add(r.wait === null ? d : add(d, 'day', r.wait), often(), n), today = day(form.dataset.today); let to = from(day(f('applied_on').value) || today); if (to <= today) { to = from(today); } f('first_repayment_on').value = text(to);
+    };
+    // Months and instalments follow each other: 3 months are 13 weekly instalments.
+    const YEAR = { daily: 260, weekly: 52, biweekly: 26, monthly: 12, quarterly: 4 }, count = (way, m) => Math.max(1, Math.round(way === 'bullet' ? m : m * YEAR[way] / 12));
+    const whole = (way, n) => { if (way === 'bullet') { return n; } const m = Math.max(1, Math.round(n * 12 / YEAR[way])); return count(way, m) === n ? m : null; };
+    const lasts = (way, n) => whole(way, n) ?? Math.round(n * 120 / YEAR[way]) / 10;
+    // A loan repaid once has one instalment, however many months it lasts. Its length is then in the months alone.
+    const terms = () => often() === 'bullet' ? Math.round(+f('months').value || 0) : +f('term').value || 0;
+    const months = () => { const n = terms(); f('months').value = n > 0 ? lasts(often(), n) : ''; };
+    const term = () => { const m = +f('months').value; if (often() === 'bullet') { f('term').value = 1; } else if (m > 0) { f('term').value = count(often(), m); } };
+    const RHYTHM = { monthly: 'Paid every month: 1 payment for each month', weekly: 'Paid every week: about 4 payments for each month', biweekly: 'Paid every two weeks: about 2 payments for each month', daily: 'Paid Monday to Friday: about 22 payments for each month', quarterly: 'Paid every three months: 1 payment for 3 months', bullet: 'Paid once, at the end of the months' };
+    const end = () => { let a = day(f('first_repayment_on').value); if (a && often() === 'daily') { a = add(a, 'daily', 0); f('first_repayment_on').value = text(a); } if (a && terms() > 0) { f('last_repayment_on').value = text(often() === 'bullet' ? a : add(a, often(), paid() - 1)); } };
     const charge = (r, n) => (r.fees || []).reduce((all, x) => { let v = x.fixed ?? n * x.rate / 100; v = Math.max(v, x.min || 0); if (x.max !== null) { v = Math.min(v, x.max); } return all + Math.round(v * 100) / 100; }, 0);
     const feeLine = (r, n, money) => {
       if (form.dataset.fee === undefined) { return; } const fee = charge(r, n), lack = fee - +form.dataset.fee; if (lack > 0.004) { save.disabled = true; }
       if (fee > 0) { sum.append(make('p', lack > 0.004 ? 'k-bad' : 'k-good', 'The processing and application fee is ' + money + ' ' + show(fee) + '. ' + (lack > 0.004 ? 'It is short by ' + money + ' ' + show(lack) + '. Take it on Deposit first.' : 'It is paid.'))); }
     };
+    // The interest, worked out the same way as on the server. Returns [interest in all, highest instalment].
+    const cents = x => Math.round(x * 100 + 1e-7) / 100, percent = () => { const x = f('interest_rate').value.trim().replace(/%$/, '').trim(); return /^\d{1,3}(\.\d{1,6})?$/.test(x) && +x <= 100 ? +x : null; };
+    const interest = (r, n, rate, term) => {
+      const way = often(), year = { month: 12, year: 1, week: 52 }[r.period] ?? r.days, i = rate * year / 100 / ({ monthly: 12, bullet: 12, quarterly: 4, weekly: 52, biweekly: 26, daily: 260 }[way]), count = way === 'bullet' ? 1 : term - r.quiet;
+      if (count < 1) { return null; } if (way === 'bullet' || r.method === 'flat') { const m = r.period === 'month' || r.period === 'year' ? lasts(way, term) : null, all = cents(way === 'bullet' || m === null ? n * i * term : n * rate * m / (r.period === 'month' ? 100 : 1200)); return [all, all / count + n / (way === 'bullet' ? 1 : Math.max(1, count - r.skip))]; }
+      const skip = Math.min(r.skip, count - 1), rest = count - skip, grow = Math.pow(1 + i, rest), pay = r.method === 'reducing_equal_instalment' && i > 0 ? cents(n * i * grow / (grow - 1)) : 0, even = cents(n / rest); let left = n, all = 0, most = 0;
+      for (let k = 0; k < count; k++) { const w = cents(left * i) * (k === 0 ? r.quiet + 1 : 1), p = k < skip ? 0 : Math.min(left, k === count - 1 ? left : (pay ? pay - cents(left * i) : even)); all += w; most = Math.max(most, p + w); left = cents(left - p); }
+      return [all, most];
+    };
+    const interestLine = (r, amounts, money) => {
+      const rate = percent(), term = terms(), each = { monthly: 'every month', weekly: 'every week', biweekly: 'every two weeks', daily: 'every day, Monday to Friday', quarterly: 'every three months' }[often()]; if (rate === null) { sum.append(make('p', 'k-bad', 'Enter the interest rate, percent ' + r.word + ', to see the interest.')); return; }
+      if (!(term > 0)) { sum.append(make('p', '', 'Enter the number of months to see the interest.')); return; } const span = r.often[often()], m = lasts(often(), term); if (span && (term < span[0] || term > span[1])) { sum.append(make('p', 'k-bad', 'This product allows ' + span[0] + ' to ' + span[1] + (often() === 'bullet' ? ' months.' : ' instalments when repaid ' + (each || '') + '.'))); } const all = amounts.map(n => interest(r, n, rate, term)); if (all.includes(null)) { return; }
+      const gain = all.reduce((s, x) => s + x[0], 0), lent = amounts.reduce((s, n) => s + n, 0), line = make('p'); line.append('Interest at ' + rate + '% ' + r.word + ' for ' + m + (m === 1 ? ' month: ' : ' months: '), make('strong', '', money + ' ' + show(gain)), '. To pay back in all: ', make('strong', '', money + ' ' + show(lent + gain)), each && term > 1 ? ', in ' + (term - r.quiet) + ' instalments of about ' + show(all.reduce((s, x) => s + x[1], 0)) + ' ' + each + '.' : '.'); sum.append(line); if (wish) { sum.append(make('p', 'k-bad', wish)); }
+    };
+    // A product with its own rate shows it. Without one, the rate is typed here.
+    let typed = null; const rateBox = f('interest_rate'), rateHelp = doc.getElementById(rateBox.id + '_help');
+    const rateOf = r => {
+      if (typed === null) { typed = r.rate === null ? rateBox.value : ''; } const fixed = r.rate !== null; rateBox.readOnly = fixed; rateBox.required = !fixed; rateBox.value = fixed ? r.rate : typed;
+      rateHelp.textContent = 'Percent ' + r.word + ', ' + (r.method === 'flat' ? 'flat' : 'reducing balance') + (fixed ? '. Set by the product' : '. You enter it for this loan');
+    };
+    // What the customer can pay each time gives the smallest number of instalments that covers the loan and its interest.
+    const fit = () => {
+      const box = f('pay_each'); wish = ''; if (!box) { return; } box.disabled = often() === 'bullet'; const r = rule(), can = parseFloat(box.value.replace(/[, ]/g, '')) || 0, n = parseFloat(f('amount').value.replace(/[, ]/g, '')) || 0, rate = percent(), span = r && r.often[often()]; if (box.disabled || !(can > 0) || !(n > 0) || rate === null || !span) { return; }
+      let least = null; for (let k = span[0]; k <= span[1]; k++) { const x = interest(r, n, rate, k); if (x === null) { continue; } if (x[1] <= can + 0.02) { f('term').value = k; months(); first(); end(); return; } least = least === null ? x[1] : Math.min(least, x[1]); }
+      if (least !== null) { wish = 'With ' + form.dataset.money + ' ' + show(can) + ' each time this loan cannot be paid back within ' + span[1] + ' instalments. The least is ' + form.dataset.money + ' ' + show(least) + ' each time.'; }
+    };
+    const free = () => { if (f('pay_each')) { f('pay_each').value = ''; } wish = ''; };
+    rateBox.addEventListener('input', () => { typed = rateBox.value; fit(); gf(); });
     // A group: every member has an own amount and an own guaranteed fund.
     const team = () => {
-      const r = rule(), money = form.dataset.money; if (!r) { return; } let all = 0, count = 0, bad = 0; sum.replaceChildren();
+      const r = rule(), money = form.dataset.money, amounts = []; if (!r) { return; } let all = 0, count = 0, bad = 0; sum.replaceChildren();
       form.querySelectorAll('[data-member]').forEach(row => {
-        const n = parseFloat(row.querySelector('input').value.replace(/[, ]/g, '')) || 0, out = row.querySelector('[data-check]'); out.replaceChildren(); if (n <= 0) { return; } all += n; count++;
+        const n = parseFloat(row.querySelector('input').value.replace(/[, ]/g, '')) || 0, out = row.querySelector('[data-check]'); out.replaceChildren(); if (n <= 0) { return; } all += n; count++; amounts.push(n);
         const need = Math.ceil(Math.round(n * (r.gf || 0) * 1e4) / 1e6 * 100 - 1e-6) / 100, short = need - +row.dataset.free;
-        const wrong = r.gf === null ? 'No guaranteed fund percentage is set' : (n < r.min || n > r.max ? 'Each member can take ' + show(r.min) + ' to ' + show(r.max) : (short > 0.004 ? 'Needs ' + show(need) + ', short by ' + show(short) : '')); if (wrong) { bad++; } out.append(make('small', wrong ? 'k-bad' : 'k-good', wrong || 'Needs ' + show(need) + ', enough'));
+        const wrong = r.gf === null ? 'No guaranteed fund percentage is set' : (short > 0.004 ? 'Needs ' + show(need) + ', short by ' + show(short) : ''); if (wrong) { bad++; } out.append(make('small', wrong ? 'k-bad' : 'k-good', wrong || 'Needs ' + show(need) + ', enough'));
       });
-      save.disabled = bad > 0 || !count; if (!count) { return; } sum.append(make('p', '', count + (count === 1 ? ' member, together ' : ' members, together ') + money + ' ' + show(all) + '.')); if (bad) { sum.append(make('p', 'k-bad', bad + (bad === 1 ? ' member does' : ' members do') + ' not pass the check.')); } feeLine(r, all, money);
+      save.disabled = bad > 0 || !count; if (!count) { return; } sum.append(make('p', '', count + (count === 1 ? ' member, together ' : ' members, together ') + money + ' ' + show(all) + '.')); if (bad) { sum.append(make('p', 'k-bad', bad + (bad === 1 ? ' member does' : ' members do') + ' not pass the check.')); } interestLine(r, amounts, money); feeLine(r, all, money);
     };
     const gf = () => {
       if (form.hasAttribute('data-team')) { team(); return; }
@@ -209,16 +253,25 @@
       const need = Math.ceil(Math.round(n * r.gf * 1e4) / 1e6 * 100 - 1e-6) / 100, short = need - +form.dataset.gf, money = form.dataset.money;
       const low = short > 0.004; save.disabled = low; fund.classList.add(low ? 'k-bad' : 'k-good');
       sum.append(make('p', low ? 'k-bad' : 'k-good', (low ? 'Not allowed. ' : 'Allowed. ') + 'This loan needs ' + money + ' ' + show(need) + ' in the guaranteed fund (' + r.gf + '%). ' + (low ? 'It is short by ' + money + ' ' + show(short) + '. Take a guaranteed fund deposit first.' : 'The customer has enough.')));
-      feeLine(r, n, money); // The processing and application fee is paid before the loan is applied for.
+      interestLine(r, [n], money); feeLine(r, n, money); // The processing and application fee is paid before the loan is applied for.
     };
-    const product = () => {
-      const r = rule(); if (!r) { return; } [...f('repayment_frequency').options].forEach(o => { o.hidden = o.disabled = !r.often[o.value]; });
-      if (!r.often[often()]) { f('repayment_frequency').value = r.usual; } const span = r.often[often()]; if (span) { f('term').min = span[0]; f('term').max = span[1]; } f('last_repayment_on').disabled = often() === 'bullet'; first(); end(); gf();
+    const termHelp = doc.getElementById(f('term').id + '_help');
+    const product = now => {
+      const r = rule(); if (!r) { return; } rateOf(r); [...f('repayment_frequency').options].forEach(o => { o.hidden = o.disabled = !r.often[o.value]; });
+      if (!r.often[often()]) { f('repayment_frequency').value = r.usual; } const span = r.often[often()]; const once = often() === 'bullet'; if (span) { f('term').min = once ? 1 : span[0]; f('term').max = span[1]; } f('term').disabled = once; termHelp.textContent = RHYTHM[often()]; f('last_repayment_on').disabled = often() === 'bullet';
+      // On a form that was filled in before, the months follow the instalments. Otherwise the instalments follow the months.
+      if (now === 'open' && +f('term').value > 0) { if (once) { term(); } else { months(); } chosen = true; } else {
+        if (!chosen && r.months !== null) { f('months').value = r.months; } term(); const n = terms(); if (chosen && span && r.months !== null && (n < span[0] || n > span[1])) { f('months').value = r.months; chosen = false; term(); } months();
+      }
+      first(); fit(); end(); gf();
     };
-    f('product_id').addEventListener('change', () => { f('repayment_frequency').value = rule().usual; product(); }); f('repayment_frequency').addEventListener('change', product); f('amount')?.addEventListener('input', gf); form.querySelectorAll('[data-member] input').forEach(i => i.addEventListener('input', team));
-    f('term').addEventListener('input', () => { if (often() === 'bullet') { first(); } end(); }); f('first_repayment_on').addEventListener('change', () => { own = f('first_repayment_on').value !== ''; first(); end(); });
-    f('last_repayment_on').addEventListener('change', () => { const a = day(f('first_repayment_on').value), z = day(f('last_repayment_on').value); if (!a || !z || z < a) { end(); return; } let n = 1; while (n < 800 && add(a, often(), n) <= z) { n++; } f('term').value = n + rule().quiet; end(); });
-    product();
+    f('product_id').addEventListener('change', () => { f('repayment_frequency').value = rule().usual; product(); }); f('repayment_frequency').addEventListener('change', product); f('amount')?.addEventListener('input', () => { fit(); gf(); }); form.querySelectorAll('[data-member] input').forEach(i => i.addEventListener('input', team));
+    f('applied_on').addEventListener('change', () => { own = false; first(); end(); gf(); }); f('pay_each')?.addEventListener('input', () => { fit(); gf(); });
+    f('months').addEventListener('change', () => { months(); gf(); });
+    f('months').addEventListener('input', () => { chosen = f('months').value !== ''; free(); term(); if (often() === 'bullet') { first(); } end(); gf(); });
+    f('term').addEventListener('input', () => { chosen = true; free(); months(); if (often() === 'bullet') { first(); } end(); gf(); }); f('first_repayment_on').addEventListener('change', () => { own = f('first_repayment_on').value !== ''; first(); end(); });
+    f('last_repayment_on').addEventListener('change', () => { const a = day(f('first_repayment_on').value), z = day(f('last_repayment_on').value); if (!a || !z || z < a) { end(); return; } let n = 1; while (n < 800 && add(a, often(), n) <= z) { n++; } f('term').value = n + rule().quiet; chosen = true; free(); months(); end(); gf(); });
+    product('open');
   });
 
   /* ---------- Search inside a list ---------- */
@@ -307,13 +360,13 @@
   doc.addEventListener('click', e => { if (e.target.closest('[data-print]')) { window.print(); } });
   /* A chosen photo or logo is shown at once, and a large one is made smaller here, so that it uploads fast and fits the limit. The server checks it again. */
   doc.addEventListener('change', async e => {
-    const i = e.target; if (!i.matches('input[type=file][data-shrink]')) { return; } i.parentElement.querySelectorAll('.k-chosen').forEach(x => x.remove());
+    const i = e.target; if (!i.matches('input[type=file][data-shrink]')) { return; } const frame = i.closest('.k-pick'), old = () => (frame || i.parentElement).querySelectorAll('.k-chosen').forEach(x => x.remove()); old();
     const f = i.files[0], send = i.form && i.form.querySelector('button:not([type=button])'); if (!f || !/^image\/(png|jpeg)$/.test(f.type) || !window.createImageBitmap) { return; } if (send) { send.disabled = true; }
     const paint = (b, most) => { const k = Math.min(1, most / Math.max(b.width, b.height)), c = doc.createElement('canvas'); c.width = Math.max(1, Math.round(b.width * k)); c.height = Math.max(1, Math.round(b.height * k)); const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, c.width, c.height); return c; };
     /* Empty borders around a logo are cut off, so that it is not shown smaller than it is. */
     const trim = c => { const w = c.width, h = c.height, p = c.getContext('2d').getImageData(0, 0, w, h).data, same = n => p[3] < 8 ? p[n + 3] < 8 : Math.abs(p[n] - p[0]) + Math.abs(p[n + 1] - p[1]) + Math.abs(p[n + 2] - p[2]) < 30 && p[n + 3] > 247; let l = w, t = h, r = 0, u = 0; for (let y = 0; y < h; y++) { for (let x = 0; x < w; x++) { if (!same((y * w + x) * 4)) { l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); u = Math.max(u, y); } } } if (r - l < 8 || u - t < 8 || (r - l > w * .96 && u - t > h * .96)) { return c; } const o = doc.createElement('canvas'); o.width = r - l + 1; o.height = u - t + 1; o.getContext('2d').drawImage(c, -l, -t); return o; };
     try {
-      const b = await createImageBitmap(f, { imageOrientation: 'from-image' }), most = +i.dataset.shrink, big = paint(b, most), cut = i.dataset.trim ? trim(big) : big, seen = paint(cut, 260); seen.className = 'k-chosen'; seen.setAttribute('role', 'img'); seen.setAttribute('aria-label', 'The chosen picture'); i.parentElement.querySelectorAll('.k-chosen').forEach(x => x.remove()); i.after(seen);
+      const b = await createImageBitmap(f, { imageOrientation: 'from-image' }), most = +i.dataset.shrink, big = paint(b, most), cut = i.dataset.trim ? trim(big) : big, seen = paint(cut, 260); seen.className = 'k-chosen'; seen.setAttribute('role', 'img'); seen.setAttribute('aria-label', 'The chosen picture'); old(); if (frame) { frame.querySelector('.k-pick-face').append(seen); } else { i.after(seen); }
       if (f.size > 4e5 || Math.max(b.width, b.height) > most || cut !== big) { const p = await new Promise(r => cut.toBlob(r, f.type, .9)); if (p && (p.size < f.size || cut !== big)) { const d = new DataTransfer(); d.items.add(new File([p], f.name, { type: f.type })); i.files = d.files; } }
     } catch (x) { /* the picture is sent as it is */ } finally { if (send) { send.disabled = false; } }
   });
@@ -329,10 +382,10 @@
     codeField.addEventListener('change', look); codeField.addEventListener('input', () => { clearTimeout(late); late = setTimeout(look, 1200); });
   }
   doc.addEventListener('change', e => { if (e.target.matches('select[data-submit]')) { e.target.form.requestSubmit(); } });
-  // Long filter forms show the first box and those in use. The others open with one press.
-  doc.querySelectorAll('form.k-filters[method="get"]').forEach(f => {
+  // Long filter forms show the first box, officer, area and branch, and those in use. The others open with one press.
+  doc.querySelectorAll('form.k-filters[method="get"]:not([data-pick])').forEach(f => {
     const boxes = [...f.children].filter(x => x.matches('div') && x.querySelector('input,select')); if (boxes.length < 4) { return; }
-    const used = x => [...x.querySelectorAll('input,select')].some(i => i.tagName === 'SELECT' ? i.selectedIndex > 0 : i.value !== ''), away = boxes.slice(1).filter(x => !used(x)); if (away.length < 2) { return; }
+    const used = x => [...x.querySelectorAll('input,select')].some(i => i.tagName === 'SELECT' ? i.selectedIndex > 0 : i.value !== ''), away = boxes.slice(1).filter(x => !used(x) && !x.querySelector('select:is([name=officer],[name=cashier],[name=area],[name=branch])')); if (away.length < 2) { return; }
     const more = make('button', 'btn btn-link', 'More filters'); more.type = 'button'; more.setAttribute('aria-expanded', 'false'); away.forEach(x => { x.hidden = true; }); (f.querySelector('.btn') || f.lastElementChild).after(more);
     more.addEventListener('click', () => { const show = away[0].hidden; away.forEach(x => { x.hidden = !show; }); more.setAttribute('aria-expanded', String(show)); more.textContent = show ? 'Fewer filters' : 'More filters'; });
   });
@@ -362,10 +415,22 @@
       try {
         const r = await ask('pulse.php'); if (r.status === 401) { ended(); return; } if (!r.ok) { throw new Error(); }
         const said = Date.parse(r.headers.get('Date')); if (said && Math.abs(said - Date.now() - ahead) > 3000) { ahead = said - Date.now(); }
-        const said2 = await r.json(), now = said2.mark, day = badge.querySelector('.k-live-day'); if (day && said2.day) { day.textContent = 'Business date ' + said2.day; } if (spots.length && (now !== mark || Date.now() - drawn > 60000)) { await draw(); mark = now; }
+        const said2 = await r.json(), now = said2.mark, day = badge.querySelector('.k-live-day'); if (day && said2.day && !('closed' in day.dataset)) { day.textContent = 'Business date ' + said2.day; } if (spots.length && (now !== mark || Date.now() - drawn > 60000)) { await draw(); mark = now; }
         if (!over) { state('on'); }
       } catch (e) { state('off', 'Not live. Trying again'); next = 15000; } finally { asking = false; if (!over) { timer = setTimeout(tick, next); } }
     }
     doc.addEventListener('visibilitychange', () => { if (!doc.hidden) { tick(); } }); timer = setTimeout(tick, 3000);
   }
+})();
+
+// Table headings stay in view. A table that fits moves with the page under the top bar; one that is too wide moves inside its own box.
+(() => {
+  const doc = document, bar = doc.querySelector('.k-head'), fit = () => {
+    doc.documentElement.style.setProperty('--k-top', (bar && getComputedStyle(bar).position === 'sticky' ? Math.round(bar.getBoundingClientRect().height) : 0) + 'px');
+    doc.querySelectorAll('.table').forEach(t => {
+      if (!t.tHead || t.parentElement.closest('.table')) { return; } const box = t.closest('.table-responsive'), wide = box !== null && t.offsetWidth > box.clientWidth + 1;
+      t.classList.toggle('k-still', !wide); t.classList.toggle('k-roll', wide); if (box) { box.classList.toggle('k-box-still', !wide); box.classList.toggle('k-box-roll', wide); if (see && !box.dataset.seen) { box.dataset.seen = '1'; see.observe(box); see.observe(t); } }
+    });
+  }; let soon = 0; const later = () => { cancelAnimationFrame(soon); soon = requestAnimationFrame(fit); }, see = 'ResizeObserver' in window ? new ResizeObserver(later) : null;
+  fit(); addEventListener('resize', later); doc.addEventListener('kudix:live', later); if (see && bar) { see.observe(bar); }
 })();

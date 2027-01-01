@@ -115,7 +115,7 @@ Treasury is live on the practice copy, `http://localhost/kudix`, under **Cash**,
 - `index.php`: number of reports on the front page.
 - `database/database.sql`, `tools/upgrade_database.php`: schema 1.6.0. The upgrade check now also sees the protections when you give it the administrator account.
 - `tools/blocks/`: `POSTING`, `APPROVALS`, `TILLS`, `CALLOVER`, `FORMS`, `LAYOUT`, `GUIDE`, `EXPENSES`, `ACCOUNTING`.
-- `tests/`: `bank`, `agents_test`, `closing_test`, `counter_test`, `performance_test`, `reports_test`, `schema_test` follow the new steps and numbers.
+- `tests/`: `bank`, `closing_test`, `counter_test`, `performance_test`, `reports_test`, `schema_test` follow the new steps and numbers.
 - `documentation/`: `02_FINANCIAL_POLICIES`, `03_DATABASE_PLAN`, `DAILY_BANKING_GUIDE`, `INSTALL_DATABASE`, `PROGRESS`.
 
 Every page in KUDIX carries its own copy of the shared code. So the other pages in `tenant/`, `super_admin/`, `jobs/` and `webhooks/` changed too, but only in those copies.

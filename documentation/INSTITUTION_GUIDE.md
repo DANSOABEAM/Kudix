@@ -4,14 +4,14 @@ For the administrator of a savings or microfinance institution that uses KUDIX. 
 
 ## 1. First day
 
-1. Open the invitation link you were sent, choose a password and sign in with your institution code and username.
+1. Open the invitation link you were sent, choose a password and sign in with the email address (or code) of your institution and your username.
 2. Open **My security** and turn on two-factor sign-in.
-3. Open **Settings**. Check your institution's details, then add your logo, main colour and receipt wording.
+3. Open **Settings**. Check your institution's details, then add your logo, main colour and receipt wording. The colour changes at once; KUDIX approves everything else first.
 4. Open **Branches** and add your other branches. Your head office already exists.
 5. Open **Staff** and add each person. Give everyone their own account; never share one.
 6. Add a second administrator, so that one absence cannot lock you out.
 
-**Your logo:** under **Settings**, **Logo and colour**, choose a PNG or JPG and press **Upload logo**. A PNG without background looks best; empty borders are cut off for you. From then on it stands beside the KUDIX logo on every page and on all receipts, statements, certificates, agreements and reports, printed or as Excel file. A new logo also appears when an old receipt is printed again.
+**Your logo:** under **Settings**, **Logo and colour**, choose a PNG or JPG and press **Send logo for approval**. KUDIX approves it. A PNG without background looks best; empty borders are cut off for you. From then on it stands beside the KUDIX logo on every page and on all receipts, statements, certificates, agreements and reports, printed or as Excel file. A new logo also appears when an old receipt is printed again.
 
 The dashboard lists the steps that are still open. When your staff are ready, continue with `DAILY_BANKING_GUIDE.md` to set up savings products, vaults and tills.
 
@@ -31,11 +31,17 @@ Your plan limits how many branches and staff you can have. Contact KUDIX to chan
 
 **Security check**, under **Administration**, shows who has no two-factor sign-in, unused accounts, sensitive changes, failed sign-ins and exports.
 
-Choose where the person can work, their home branch and their role. You then receive an invitation link, shown **once** and valid for 48 hours. Send it through a channel you trust. If it is lost, open the person's page and create another.
+Enter the name, the ID type and ID number, and a passport picture if you have one. Choose **one role**: the person can open only the pages of that role. Then give the sign-in:
+
+- **Institution email**: the email address of your institution, the same for all staff. The institution code works too.
+- **Username**: one of the names of the person. When a colleague already has it, KUDIX offers free names.
+- **Password**: you choose it and tell the person. At the first sign-in they must choose their own, so that nobody else can work in their name.
+
+Everybody must choose a new password **every three months**. KUDIX asks for it at the next page; nothing else opens before that.
 
 | Situation | What to do on the person's page |
 |---|---|
-| Forgot their password | They choose **Forgot password** on the sign-in page and get a link by email. Or press **Email a password reset link**, valid for 1 hour. Both need their email address: enter it under **Details**, or let them enter it under **My security** |
+| Forgot their password | Open the person and use **Set a new password**. They are signed out and choose their own at the next sign-in. Or they choose **Forgot password** on the sign-in page and get a link, when their own email address is recorded |
 | Locked after wrong passwords | **Unlock now**, or wait for the lock to end |
 | Lost the phone used for two-factor | Confirm who they are, then **Turn off two-factor sign-in** |
 | Covering for a colleague | Give the role with an **Until** date; it stops by itself |
@@ -70,7 +76,8 @@ An administrator can appoint a teller without being able to handle money. For th
 
 ## 6. Settings
 
-- **Institution profile** holds your name, address, contacts and logo. Change them and choose **Update institution**. Your logo then stands beside the KUDIX logo on every page, receipt and report. The sign-in pages show the KUDIX logo and your name.
+- **Institution profile** holds your name, address, contacts and logo. Change them and choose **Send for approval**. Until KUDIX approves, the old details stay, and the page shows what is waiting; you can cancel it. If KUDIX refuses, you see the reason. Your logo stands beside the KUDIX logo on every page, receipt and report. The sign-in pages show the KUDIX logo and your name.
+- **Main colour** is yours to choose and changes at once. The whole system takes it: top bar, menus, tables, buttons, charts and your sign-in page, in light and dark. Late loans and repayments stay red.
 - **Sign-in security** applies to all your staff.
 - **Approving your own entries** is off. Normally one person enters and another approves. If you are too small for that, you can allow one person to do both up to an amount you choose. The page counts how often it has been used.
 - **Customers and transactions** decides whether customers need approved KYC before opening an account, and whether they may use any branch.

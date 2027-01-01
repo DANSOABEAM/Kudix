@@ -32,7 +32,6 @@ Print this page. It is no use on a server that is down.
    |---|---|
    | A staff account is misused | **Staff**, open the person, **Suspend**. They are signed out at their next click |
    | A savings account is at risk | Open the account and freeze it |
-   | An agent is misused | **Agents**, open the agent, **Suspend** |
    | A provider connection is misused | **Administration**, **Connections**, switch it off. Then cancel the keys **on the provider's own site** |
    | Someone at one institution | KUDIX staff: open the institution, **Suspend** |
    | KUDIX support access is misused | The institution's **Support** page, end the access |
@@ -98,6 +97,7 @@ Within two weeks, write one page: what happened, when it was noticed, what was l
 | Accounts and transactions | to be entered | |
 | Customer identification documents | to be entered | |
 | Customers who were registered but never opened an account | to be entered | |
+| Messages from the contact form (names, phones, emails of visitors). Deleted by hand under **Contact messages** | to be entered | |
 | Audit log | to be entered | |
 | Month-end backups | to be entered | |
 

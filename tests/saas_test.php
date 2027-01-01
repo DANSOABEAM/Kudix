@@ -58,7 +58,7 @@ try {
     $set = ['billing_company_name' => 'KUDIX Test', 'billing_tax_name' => 'VAT', 'billing_tax_rate' => '15', 'invoice_lead_days' => '7', 'default_currency' => 'GHS', 'default_timezone' => 'Africa/Accra', 'default_date_format' => 'd/m/Y', 'maintenance_mode' => '0', 'reminder_emails' => '1', 'platform_two_factor' => '0'];
     $sa->post('/super_admin/settings.php', ['billing_tax_rate' => '150'] + $set); check('Invalid tax rate is refused', value("SELECT COUNT(*) FROM platform_settings WHERE setting_key = 'billing_tax_rate'") == 0);
     $sa->post('/super_admin/settings.php', $set); check('Settings are saved', value("SELECT setting_value FROM platform_settings WHERE setting_key = 'billing_tax_rate'") === '15');
-    $new = static fn(string $code, string $plan, array $over = []): array => $over + ['name' => "Institution $code", 'code' => $code, 'email' => 'i@example.invalid', 'phone' => '024 412 3456', 'admin_name' => 'Efua Test', 'admin_username' => 'Efua.Admin', 'admin_email' => 'efua@example.invalid', 'plan_id' => $pid($plan), 'billing_cycle' => 'monthly'];
+    $new = static fn(string $code, string $plan, array $over = []): array => $over + ['name' => "Institution $code", 'email' => strtolower($code) . '@example.invalid', 'phone' => $code === 'ONE' ? '024 412 3456' : '024 412 3457', 'admin_name' => 'Efua Test', 'admin_username' => 'Efua.Admin', 'admin_email' => 'efua@example.invalid', 'plan_id' => $pid($plan), 'billing_cycle' => 'monthly'];
     $sa->post('/super_admin/add_tenant.php', $new('ONE', 'starter', ['phone' => '12345'])); check('Invalid Ghana phone is refused and nothing is saved', $sa->has('valid institution phone') && value('SELECT COUNT(*) FROM tenants') == 0);
     $sa->post('/super_admin/add_tenant.php', $new('ONE', 'starter')); check('Institution is created', preg_match('/^tenant_profile\.php\?id=(\d+)$/', $sa->place, $m) === 1, $sa->body); $a = (int) ($m[1] ?? 0);
     $sa->get("/super_admin/tenant_profile.php?id=$a"); preg_match('~class="k-copy">([^<]+)<~', $sa->body, $m); $invite = str_replace($url, '', $m[1] ?? '');
@@ -66,9 +66,9 @@ try {
     check('Phone is stored in international form', value('SELECT phone FROM tenants WHERE id = ?', [$a]) === '+233244123456');
     check('Starter setup is complete', value('SELECT CONCAT_WS(",", (SELECT COUNT(*) FROM branches WHERE tenant_id = t.id), (SELECT COUNT(*) FROM roles WHERE tenant_id = t.id) - (SELECT COUNT(*) FROM role_templates), (SELECT COUNT(*) FROM role_permissions WHERE tenant_id = t.id) - (SELECT COUNT(*) FROM role_template_permissions), (SELECT COUNT(*) FROM gl_accounts WHERE tenant_id = t.id) - (SELECT COUNT(*) FROM gl_account_templates), (SELECT COUNT(*) FROM gl_mappings WHERE tenant_id = t.id) - (SELECT COUNT(*) FROM gl_mapping_keys), (SELECT COUNT(*) FROM gl_accounts WHERE tenant_id = t.id AND parent_id IS NULL)) FROM tenants t WHERE id = ?', [$a]) === '1,0,0,0,1,5');
     check('Trial lasts 14 days including today', $state($a) === 'trial/trial' && $end($a) === $day('+13 days'));
-    $sa->post('/super_admin/add_tenant.php', $new('one', 'starter')); check('Duplicate institution code is refused', $sa->has('already uses that code') && value('SELECT COUNT(*) FROM tenants') == 1);
+    $sa->post('/super_admin/add_tenant.php', $new('one', 'starter')); check('The same email address for a second institution is refused', $sa->has('already uses that email address') && value('SELECT COUNT(*) FROM tenants') == 1); $sa->post('/super_admin/add_tenant.php', $new('TWO', 'starter', ['phone' => '0244123456'])); check('And the same phone number', $sa->has('already uses that phone number') && value('SELECT COUNT(*) FROM tenants') == 1); check('The form asks for no code', !$sa->get('/super_admin/add_tenant.php')->has('name="code"')); run("INSERT INTO payment_providers (code, name, category, is_active) VALUES ('old_ussd', 'Old USSD gateway', 'ussd', 0)"); check('Providers opens, also with an entry of a kind no longer used', $sa->get('/super_admin/providers.php')->status === 200 && $sa->has('MTN Mobile Money') && !$sa->has('Old USSD gateway')); $pp = (int) value("SELECT id FROM payment_providers WHERE code = 'paystack'"); $was = (int) value('SELECT is_active FROM payment_providers WHERE id = ?', [$pp]); $sa->post('/super_admin/providers.php', ['do' => $was ? 'off' : 'on', 'row' => $pp, 'kudix_password' => $strong]); check('A provider can be offered or stopped', (int) value('SELECT is_active FROM payment_providers WHERE id = ?', [$pp]) === 1 - $was, $sa->body);
     $ta = new Browser($url); $ta->post($invite, ['token' => substr($invite, -64), 'password' => $strong, 'repeat' => $strong]);
-    $ta->post('/tenant/login.php', ['step' => 'password', 'code' => 'one', 'username' => 'efua.admin', 'password' => $strong]); check('New administrator activates the account and signs in', $ta->place === 'dashboard.php');
+    $ta->post('/tenant/login.php', ['step' => 'password', 'code' => '100', 'username' => 'efua.admin', 'password' => $strong]); check('New administrator activates the account and signs in', $ta->place === 'dashboard.php');
     foreach (['dashboard', 'subscription', 'support', 'audit_logs', 'security'] as $p) { check("Administrator opens $p", $ta->get("/tenant/$p.php")->status === 200 && $ta->has('id="content"')); }
     $sa->post("/super_admin/tenant_profile.php?id=$a", ['action' => 'invite', 'user_id' => value('SELECT id FROM users WHERE tenant_id = ?', [$a])]); check('KUDIX cannot issue a link for an activated administrator', !$sa->get("/super_admin/tenant_profile.php?id=$a")->has('k-copy'));
 
@@ -126,7 +126,7 @@ try {
 
     // ------------------------------------------------------------ Institution status
     $move = static fn(string $do, array $x = []) => $sa->post("/super_admin/tenant_profile.php?id=$a", ['action' => $do, 'reason' => 'Test reason'] + $x);
-    $move('archive', ['confirm_code' => 'ONE']); check('An operating institution cannot be archived directly', value('SELECT status FROM tenants WHERE id = ?', [$a]) === 'read_only');
+    $move('archive', ['confirm_code' => '100']); check('An operating institution cannot be archived directly', value('SELECT status FROM tenants WHERE id = ?', [$a]) === 'read_only');
     $move('suspend'); check('Suspension signs staff out at once', $ta->get('/tenant/dashboard.php')->place === 'login.php' && value('SELECT status FROM tenants WHERE id = ?', [$a]) === 'suspended');
     $job(); check('The daily job does not lift a suspension', value('SELECT status FROM tenants WHERE id = ?', [$a]) === 'suspended');
     $move('archive', ['confirm_code' => 'WRONG']); check('Archiving needs the exact code', value('SELECT status FROM tenants WHERE id = ?', [$a]) === 'suspended');
@@ -134,8 +134,8 @@ try {
     check('Status changes are in both audit logs', value("SELECT COUNT(*) FROM audit_logs WHERE action = 'tenant.suspend' AND target_id = ?", [$a]) == 2);
 
     // ------------------------------------------------------------ Support access
-    $ta->post('/tenant/login.php', ['step' => 'password', 'code' => 'ONE', 'username' => 'efua.admin', 'password' => $strong]);
-    $help->post('/super_admin/support_access.php', ['action' => 'request', 'tenant_code' => 'ONE', 'hours' => '1', 'areas' => ['setup'], 'reason' => 'Checking a sign-in problem']); $g = (int) value('SELECT id FROM support_access_grants');
+    $ta->post('/tenant/login.php', ['step' => 'password', 'code' => '100', 'username' => 'efua.admin', 'password' => $strong]);
+    $help->post('/super_admin/support_access.php', ['action' => 'request', 'tenant_code' => '100', 'hours' => '1', 'areas' => ['setup'], 'reason' => 'Checking a sign-in problem']); $g = (int) value('SELECT id FROM support_access_grants');
     check('Access does not work before approval', $g > 0 && $help->get("/super_admin/support_view.php?grant=$g")->status === 403);
     $ta->post('/tenant/support.php', ['action' => 'approve', 'grant_id' => $g]); check('Approved access opens the approved area', $help->get("/super_admin/support_view.php?grant=$g")->status === 200 && $help->has('efua.admin'));
     check('It does not open other areas', $help->get("/super_admin/support_view.php?grant=$g&area=audit")->status === 403);
@@ -149,9 +149,9 @@ try {
     check('Ticket reaches the support queue, safely escaped', $help->get("/super_admin/tickets.php?id=$k")->has('Printer &lt;b&gt;') && !$help->has('Printer <b>'));
     $help->post("/super_admin/tickets.php?id=$k", ['body' => 'PRIVATE-NOTE', 'is_internal' => '1', 'status' => 'in_progress', 'priority' => 'high']); $help->post("/super_admin/tickets.php?id=$k", ['body' => 'PUBLIC-REPLY', 'status' => 'waiting', 'priority' => 'high']);
     check('Institution sees replies but not private notes', $ta->get("/tenant/support.php?id=$k")->has('PUBLIC-REPLY') && !$ta->has('PRIVATE-NOTE'));
-    run("UPDATE users SET password_hash = ?, status = 'active', must_change_password = 0 WHERE tenant_id = ?", [$hash, $b]); $tb = new Browser($url); $tb->post('/tenant/login.php', ['step' => 'password', 'code' => 'TWO', 'username' => 'efua.admin', 'password' => $strong]);
+    run("UPDATE users SET password_hash = ?, status = 'active', must_change_password = 0 WHERE tenant_id = ?", [$hash, $b]); $tb = new Browser($url); $tb->post('/tenant/login.php', ['step' => 'password', 'code' => '200', 'username' => 'efua.admin', 'password' => $strong]);
     check('Another institution cannot open the ticket', $tb->get("/tenant/support.php?id=$k")->status === 404);
-    $sa->post('/super_admin/announcements.php', ['action' => 'create', 'title' => 'FOR-ONE', 'body' => 'Hello', 'severity' => 'info', 'tenant_code' => 'ONE']); $sa->post('/super_admin/announcements.php', ['action' => 'create', 'title' => 'FOR-ALL', 'body' => 'Hello', 'severity' => 'info']);
+    $sa->post('/super_admin/announcements.php', ['action' => 'create', 'title' => 'FOR-ONE', 'body' => 'Hello', 'severity' => 'info', 'tenant_code' => '100']); $sa->post('/super_admin/announcements.php', ['action' => 'create', 'title' => 'FOR-ALL', 'body' => 'Hello', 'severity' => 'info']);
     check('Announcements reach the right institutions', $ta->get('/tenant/dashboard.php')->has('FOR-ONE') && $ta->has('FOR-ALL') && !$tb->get('/tenant/dashboard.php')->has('FOR-ONE') && $tb->has('FOR-ALL'));
     check('Institution sees only its own invoices', !$tb->get('/tenant/subscription.php')->has((string) $i1['invoice_number']) && $tb->has('KDX-INV-'));
 
@@ -171,7 +171,7 @@ try {
     $sa->post('/super_admin/billing.php?status=paid', []); check('Invoice export follows its filter', $sa->has('KDX-INV-') && !$sa->has(',void'));
     check('Every invoice agrees with its payments', value("SELECT COUNT(*) FROM subscription_invoices i WHERE paid_amount <> (SELECT COALESCE(SUM(CASE WHEN reversal_of_id IS NULL THEN amount ELSE -amount END),0) FROM subscription_payments p WHERE p.invoice_id = i.id)") == 0);
     check('Billing never touches banking ledgers', value('SELECT COUNT(*) FROM journal_entries') == 0);
-    $sa->post('/super_admin/settings.php', ['maintenance_mode' => '1'] + $set); $n = new Browser($url); $n->post('/tenant/login.php', ['step' => 'password', 'code' => 'TWO', 'username' => 'efua.admin', 'password' => $strong]); check('Maintenance mode pauses institution sign-in', $n->status === 503 && $sa->get('/super_admin/dashboard.php')->status === 200);
+    $sa->post('/super_admin/settings.php', ['maintenance_mode' => '1'] + $set); $n = new Browser($url); $n->post('/tenant/login.php', ['step' => 'password', 'code' => '200', 'username' => 'efua.admin', 'password' => $strong]); check('Maintenance mode pauses institution sign-in', $n->status === 503 && $sa->get('/super_admin/dashboard.php')->status === 200);
     check('Dashboard no longer warns about the job', !$sa->has('daily subscription job'));
     $logs = implode('', array_map('file_get_contents', glob("$dir/logs/*.log"))); check('No server errors were logged', !str_contains($logs, '[error]'), $logs);
 } catch (Throwable $x) { check('Test completed', false, $x->getMessage() . ' line ' . $x->getLine()); }

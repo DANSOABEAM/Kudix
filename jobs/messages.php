@@ -12,7 +12,7 @@ const KUDIX_IS_TENANT = true;
 // KUDIX:BLOCK JOBCORE START
 // Base for scheduled jobs and provider notices: configuration, PDO connection, log and audit. There is no signed-in person.
 
-if (PHP_SAPI !== 'cli' && !defined('KUDIX_WEBHOOK')) { http_response_code(404); exit; }
+if (PHP_SAPI !== 'cli' && !defined('KUDIX_WEBHOOK')) { http_response_code(404); exit; } if (PHP_SAPI !== 'cli') { ini_set('display_errors', '0'); }
 define('KUDIX_REQUEST_ID', bin2hex(random_bytes(8)));
 define('KUDIX_PRIVATE_DIR', rtrim((string) (getenv('KUDIX_PRIVATE') ?: ($_SERVER['KUDIX_PRIVATE'] ?? dirname(__DIR__, 3) . '/kudix_private')), '/\\'));
 error_reporting(E_ALL);
@@ -215,7 +215,8 @@ function field(string $name, string $label, mixed $value = '', string $type = 't
 function choice(string $name, string $label, array $options, mixed $value = '', array $attr = [], string $help = ''): string
 {
     $id = 'f_' . preg_replace('/\W/', '_', $name) . (isset($attr['suffix']) ? '_' . $attr['suffix'] : ''); $o = '';
-    foreach ($options as $k => $v) { $o .= '<option value="' . e($k) . '"' . ((string) $k === (string) $value ? ' selected' : '') . '>' . e($v) . '</option>'; }
+    $one = static fn(int|string $k, mixed $v): string => '<option value="' . e($k) . '"' . ((string) $k === (string) $value ? ' selected' : '') . '>' . e($v) . '</option>';
+    foreach ($options as $k => $v) { $o .= is_array($v) ? '<optgroup label="' . e($k) . '">' . implode('', array_map($one, array_keys($v), $v)) . '</optgroup>' : $one($k, $v); } // a list inside the list is a group with a heading
     return "<div class=\"k-field\"><label class=\"form-label\" for=\"$id\">" . e($label) . "</label><select class=\"form-select\" id=\"$id\" name=\"" . e($name) . '"' . (!empty($attr['required']) ? ' required' : '') . ">$o</select>" . ($help !== '' ? '<div class="form-text">' . e($help) . '</div>' : '') . '</div>';
 }
 /** Only the end of a bank account number is shown outside the page of the account itself. */
@@ -242,6 +243,11 @@ function send_csv(string $file, array $about, array $head, iterable $rows): neve
     $line = static fn(array $r) => fputcsv($out, array_map(static fn($v) => preg_match('/^[=+\-@\t\r]/', (string) $v) && !is_numeric($v) ? "'" . $v : (string) $v, array_values($r)), ',', '"', '');
     $line($about); $line($head); foreach ($rows as $r) { $line($r); }
     fclose($out); exit;
+}
+/** A reversed entry and its correction are shown nowhere. Whoever opens an old receipt or link only learns that it no longer counts. */
+function hide_reversed(array $row): void
+{
+    if (($row['status'] ?? '') === 'reversed' || ($row['reversal_of_id'] ?? null) !== null) { kudix_stop(404, 'This entry was reversed', 'It no longer counts, so it is not shown any more. The audit log keeps who reversed it, when and why.'); }
 }
 /** A complete form for one action. $confirm asks before it is sent. */
 function post_form(string $do, string $body, string $button, string $confirm = '', string $class = 'btn-primary', bool $files = false): string
@@ -553,8 +559,8 @@ function sms_for(int $t): ?array
 // KUDIX:BLOCK MAIL START
 // Email through a mail server (SMTP), without other software.
 
-/** Sends one plain-text email. $s: host, port, security (tls, ssl or none), username, password, from, from_name. Returns [sent, what the server said, worth trying again]. */
-function smtp_send(array $s, string $to, string $subject, string $body, string $id = '', bool $testOnly = false): array
+/** Sends one plain-text email. $s: host, port, security (tls, ssl or none), username, password, from, from_name. $reply is the address that an answer goes to, when it is not the sender's. Returns [sent, what the server said, worth trying again]. */
+function smtp_send(array $s, string $to, string $subject, string $body, string $id = '', bool $testOnly = false, string $reply = ''): array
 {
     $line = static fn(string $v): string => trim(str_replace(["\r", "\n", "\0"], ' ', $v)); $host = (string) ($s['host'] ?? ''); $port = (int) ($s['port'] ?? 0); $mode = $s['security'] ?? 'tls'; $from = (string) ($s['from'] ?? '');
     if (filter_var($to, FILTER_VALIDATE_EMAIL) === false || filter_var($from, FILTER_VALIDATE_EMAIL) === false) { return [false, 'The sender or receiver address is not valid.', false]; }
@@ -576,7 +582,7 @@ function smtp_send(array $s, string $to, string $subject, string $body, string $
     if ($testOnly) { return $end(true, 'The mail server accepted the connection' . (($s['username'] ?? '') !== '' ? ' and the sign-in.' : '.'), false); }
     [$n, $said] = $say("MAIL FROM:<$from>"); if ($n !== 250) { return $end(false, $said, $n < 500); } [$n, $said] = $say("RCPT TO:<$to>"); if ($n !== 250 && $n !== 251) { return $end(false, $said, $n < 500); } [$n, $said] = $say('DATA'); if ($n !== 354) { return $end(false, $said, $n < 500); }
     $word = static fn(string $v): string => preg_match('/^[\x20-\x7e]*$/', $v = $line($v)) ? $v : implode("\r\n ", array_map(static fn($p) => '=?UTF-8?B?' . base64_encode($p) . '?=', mb_str_split($v, 14))); $name = $line((string) ($s['from_name'] ?? ''));
-    $mail = 'Date: ' . gmdate('D, d M Y H:i:s') . " +0000\r\nFrom: " . ($name !== '' ? (preg_match('/^[\x20-\x7e]*$/', $name) ? '"' . addcslashes($name, '"\\') . '"' : $word($name)) . ' ' : '') . "<$from>\r\nTo: <$to>\r\nSubject: " . $word($subject) . "\r\nMessage-ID: <" . ($id !== '' ? preg_replace('/[^A-Za-z0-9.-]/', '', $id) : bin2hex(random_bytes(12))) . '@' . substr((string) strrchr($from, '@'), 1) . ">\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($body), 76, "\r\n");
+    $mail = 'Date: ' . gmdate('D, d M Y H:i:s') . " +0000\r\nFrom: " . ($name !== '' ? (preg_match('/^[\x20-\x7e]*$/', $name) ? '"' . addcslashes($name, '"\\') . '"' : $word($name)) . ' ' : '') . "<$from>\r\n" . (filter_var($reply, FILTER_VALIDATE_EMAIL) !== false ? "Reply-To: <$reply>\r\n" : '') . "To: <$to>\r\nSubject: " . $word($subject) . "\r\nMessage-ID: <" . ($id !== '' ? preg_replace('/[^A-Za-z0-9.-]/', '', $id) : bin2hex(random_bytes(12))) . '@' . substr((string) strrchr($from, '@'), 1) . ">\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($body), 76, "\r\n");
     [$n, $said] = $say(preg_replace('/^\./m', '..', rtrim($mail, "\r\n")) . "\r\n."); return $end($n === 250, $said, $n >= 400 && $n < 500);
 }
 /** The platform's mail server: from the private configuration file, or as the platform team saved it (encrypted) under Emails to institutions. */
@@ -663,6 +669,36 @@ function send_institution_emails(int $seconds, int $most = 300): array
 }
 // KUDIX:BLOCK INSTITUTION_SEND END
 
+// KUDIX:BLOCK CONTACT START
+// Messages from the contact form of the public page: what they may be about, and sending them on to the KUDIX team by email.
+
+const CONTACT_TOPICS = ['demo' => 'KUDIX for my institution', 'price' => 'Prices and plans', 'help' => 'Help with KUDIX', 'other' => 'Something else'];
+
+/** The address that receives the messages, as the Super Admin entered it under Contact messages. Empty until then. */
+function contact_address(): string { $v = q("SELECT setting_value FROM platform_settings WHERE setting_key = 'contact_email'")->fetchColumn(); return is_string($v) && filter_var($v, FILTER_VALIDATE_EMAIL) !== false ? $v : ''; }
+/** Emails the messages that wait. Without an address or a mail server they simply go on waiting. Returns [sent, not sent]. */
+function send_contact_messages(int $seconds, int $most = 50): array
+{
+    if ((int) q("SELECT GET_LOCK(CONCAT('kudix_contact_messages_', MD5(DATABASE())), 0)")->fetchColumn() !== 1) { return [0, 0]; }
+    $began = time(); $done = $failed = 0;
+    try {
+        // An email whose sending was interrupted may have arrived, so it is never sent again by itself.
+        q("UPDATE contact_messages SET mail_status = 'failed', server_answer = 'Sending was interrupted. It may have arrived.' WHERE mail_status = 'sending' AND updated_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 10 MINUTE)");
+        $to = contact_address(); $server = $to === '' ? null : mail_server(); if ($server === null) { return [0, 0]; }
+        foreach (q("SELECT id FROM contact_messages WHERE mail_status = 'waiting' AND next_attempt_at <= UTC_TIMESTAMP() ORDER BY next_attempt_at, id LIMIT $most")->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            if (time() - $began > $seconds) { break; } if (q("UPDATE contact_messages SET mail_status = 'sending', mail_attempts = mail_attempts + 1 WHERE id = ? AND mail_status = 'waiting'", [$id])->rowCount() !== 1) { continue; }
+            $m = one('SELECT * FROM contact_messages WHERE id = ?', [$id]); if ($m === null) { continue; }
+            $body = "Someone wrote to KUDIX with the contact form.\n\nName: {$m['name']}\n" . ($m['institution'] !== null ? "Institution: {$m['institution']}\n" : '') . ($m['email'] !== null ? "Email: {$m['email']}\n" : '') . ($m['phone'] !== null ? "Phone: {$m['phone']}\n" : '') . 'About: ' . (CONTACT_TOPICS[$m['topic']] ?? $m['topic']) . "\nReceived: " . $m['created_at'] . " UTC\n\n{$m['message']}\n\n--\n" . ($m['email'] !== null ? 'Answer this email to write to the person.' : 'This person left no email address. Please call them.') . ' KUDIX did not check who they are.';
+            [$ok, $said, $again] = smtp_send($server, $to, 'KUDIX contact: ' . $m['name'] . ($m['institution'] !== null ? ', ' . $m['institution'] : ''), $body, "kudix-contact-$id", false, (string) $m['email']);
+            if ($ok) { q("UPDATE contact_messages SET mail_status = 'sent', server_answer = ?, sent_to = ?, sent_at = UTC_TIMESTAMP() WHERE id = ?", [mb_substr($said, 0, 500), $to, $id]); $done++; continue; }
+            $try = (int) $m['mail_attempts']; q('UPDATE contact_messages SET mail_status = ?, next_attempt_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? MINUTE), server_answer = ? WHERE id = ?', [$again && $try < 8 ? 'waiting' : 'failed', [1, 5, 30, 120, 360, 720, 1440, 1440][min($try, 8) - 1], mb_substr($said, 0, 500), $id]); $failed++;
+        }
+    } catch (PDOException $x) { if ($x->getCode() !== '42S02') { throw $x; } } // the database has not been upgraded to 1.7.3 yet
+    finally { q("SELECT RELEASE_LOCK(CONCAT('kudix_contact_messages_', MD5(DATABASE())))"); }
+    return [$done, $failed];
+}
+// KUDIX:BLOCK CONTACT END
+
 @touch(KUDIX_PRIVATE_DIR . '/heartbeat-messages.txt'); // Shown under System health.
 /**
  * Writes a birthday wish for customers and staff, once a year for each person, between 8 in the morning and 8 in the evening of the institution's own time.
@@ -688,6 +724,7 @@ function write_birthdays(): int
     return $n;
 }
 write_birthdays(); $started = gmdate('Y-m-d H:i:s'); [$mails, $lost] = send_institution_emails(20); if ($mails + $lost > 0) { echo "$mails email(s) to institutions, $lost not sent.\n"; }
+[$wrote, $stuck] = send_contact_messages(10); if ($wrote + $stuck > 0) { echo "$wrote contact message(s) emailed, $stuck not sent.\n"; } $mails += $wrote; $lost += $stuck;
 [$done, $failed, $busy] = send_waiting(null, 30); if ($busy) { echo "Another run is in progress.\n"; exit(0); } $texts = "$done message(s) sent, $failed not sent.\n"; $done += $mails; $failed += $lost;
 if ($done + $failed > 0) { q("INSERT INTO job_runs (job_name, status, started_at, finished_at, records_processed, message) VALUES (?, 'succeeded', ?, UTC_TIMESTAMP(), ?,?)", [KUDIX_JOB, $started, $done, $failed === 0 ? null : "$failed message(s) not sent yet"]); }
 echo $texts;

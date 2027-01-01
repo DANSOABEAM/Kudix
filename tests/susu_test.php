@@ -99,3 +99,6 @@ run("UPDATE users SET status = 'suspended' WHERE id = ?", [$uid('field')]); $r =
 $plan = value("SELECT id FROM subscription_plans WHERE code = 'starter'"); run("UPDATE plan_limits SET is_enabled = 0 WHERE plan_id = ? AND limit_key = 'susu'", [$plan]); $before = $sbal($s4); $take($fld2, $s4, '1'); check('Without the susu module nothing can be posted, but records stay visible', $sbal($s4) === $before && $mgr->get("/tenant/susu_account.php?id=$s4")->status === 200);
 check('Nor is there a field monitor', $mgr->get('/tenant/field_monitor.php')->status === 403 && $mgr->has('Not in your plan'));
 check('Posted susu records cannot be changed in the database', (static function (): bool { foreach (['UPDATE susu_collections SET amount = amount + 1', 'DELETE FROM susu_payouts', 'UPDATE collector_remittances SET amount = 1, difference = 1 - expected_amount WHERE status = \'posted\''] as $x) { try { run($x); return false; } catch (PDOException) { } } return true; })()); check('Everything balances at the end', $books() === '', $books());
+
+// ------------------------------------------------------------ Reversed entries are shown nowhere
+require_once __DIR__ . '/reversed.php'; reversed_nowhere(['the operations manager' => $ops, 'the collector' => $fld], (int) $a);

@@ -101,7 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (++$_SESSION['pending']['tries'] >= 5) { unset($_SESSION['pending']); flash('danger', 'Too many incorrect codes. Please sign in again.'); redirect('login.php'); }
         $problem = 'That code is not correct or has already been used. Wait for a new code and try again.';
     } else {
-        $code = strtoupper(input('code', 20)); $username = input('username', 190);
+        $typed = input('code', 190); $code = KUDIX_PORTAL === 'platform' ? '' : institution_code($typed); $username = input('username', 190);
         $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
         $identifier = keyed_hash('login:' . KUDIX_PORTAL . ':' . strtolower("$code:$username"));
         $db->beginTransaction();
@@ -123,14 +123,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($a !== null && !$right && !$a['is_locked']) { count_failure($a); }
             record_attempt($identifier, $a, false, $a === null ? 'unknown_account' : (!$right ? 'password' : ($a['is_locked'] ? 'locked' : 'inactive')));
             $db->commit();
-            $problem = $badLogin;
+            $problem = $badLogin; if (str_contains($typed, '@')) { $code = $typed; }
         }
     }
 }
 
 $second = isset($_SESSION['pending']);
 $second ? auth_start('Enter your code', 'Open your authenticator app and enter the 6-digit code. You can also use a recovery code.')
-        : auth_start('Sign in', KUDIX_IS_TENANT ? 'Use the institution code your administrator gave you.' : 'For authorised KUDIX staff only.');
+        : auth_start('Sign in', KUDIX_IS_TENANT ? 'With the email address or the code of your institution.' : 'For authorised KUDIX staff only.');
 if ($beside && !$second) { echo '<div class="k-beside"><a class="btn btn-outline-primary w-100" href="dashboard.php">Continue as ' . e($kudixAccount['full_name']) . '</a><p>or sign in with another account. ' . e($kudixAccount['full_name']) . ' stays signed in.</p></div>'; }
 elseif ($kudixAccount !== null) { echo '<p class="text-center">' . e($kudixAccount['full_name']) . ' stays signed in.</p>'; }
 if ($problem !== null) { echo '<div class="alert alert-danger" role="alert"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i><span>' . e($problem) . '</span></div>'; }
@@ -148,7 +148,7 @@ if ($problem !== null) { echo '<div class="alert alert-danger" role="alert"><i c
   <?= csrf_field() ?>
   <input type="hidden" name="step" value="password">
   <?php if (KUDIX_PORTAL !== 'platform'): if ($code === '') { $code = strtoupper(input('i', 20, $_GET)); } $known = remembered_place(); if ($code === '' && $known !== null) { $code = $known['code']; } ?>
-  <div class="mb-3"><label class="form-label" for="code">Institution code</label><input class="form-control form-control-lg text-uppercase" id="code" name="code" maxlength="20" value="<?= e($code) ?>" autocomplete="organization" required<?= $code === '' ? ' autofocus' : '' ?>></div>
+  <div class="mb-3"><label class="form-label" for="code">Institution email or code</label><input class="form-control form-control-lg" id="code" name="code" maxlength="190" autocapitalize="none" spellcheck="false" value="<?= e($code) ?>" autocomplete="organization" required<?= $code === '' ? ' autofocus' : '' ?>></div>
   <?php endif; ?>
   <div class="mb-3"><label class="form-label" for="username"><?= KUDIX_PORTAL !== 'platform' ? 'Username' : 'Email address' ?></label><input class="form-control form-control-lg" id="username" name="username" type="<?= KUDIX_PORTAL !== 'platform' ? 'text' : 'email' ?>" maxlength="190" value="<?= e($username) ?>" autocomplete="username" autocapitalize="none" required<?= KUDIX_PORTAL !== 'platform' && $code !== '' && $username === '' ? ' autofocus' : '' ?>></div>
   <div class="mb-3"><label class="form-label" for="password">Password</label>

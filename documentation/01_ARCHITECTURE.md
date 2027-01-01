@@ -37,7 +37,7 @@ The hosting account must therefore allow `CREATE TRIGGER`. Some cheap shared hos
 | Problem | Proposal |
 |---|---|
 | Phase 6 deposits must post balanced journals, but accounting is Phase 10. | Create each tenant's starter chart of accounts and mappings in Phase 5, and include the posting block from Phase 6. Phase 10 keeps the accounting screens, reconciliation, period closing and statements. |
-| Phase 6 cash deposits need a till, but tellers are Phase 9. | Deliver basic till opening and closing in Phase 6. Phase 9 adds vault transfers, exceptions, supervisor review and agents. |
+| Phase 6 cash deposits need a till, but tellers are Phase 9. | Deliver basic till opening and closing in Phase 6. Phase 9 adds vault transfers, exceptions, and supervisor review. Agents were removed in version 1.7.8. |
 
 **D5. PDF export.** Reports will use print-optimised pages (Save as PDF in the browser) and CSV files that open in Excel. This needs no PHP library. Server-generated PDFs, for example to email statements, would need one approved library.
 
@@ -46,7 +46,7 @@ The hosting account must therefore allow `CREATE TRIGGER`. Some cheap shared hos
 ```mermaid
 flowchart LR
   SA[Platform staff] --> P1[super_admin/]
-  ST[Tenant staff, collectors, agents] --> P2[tenant/]
+  ST[Tenant staff, collectors] --> P2[tenant/]
   PR[Payment and SMS providers] --> P4[webhooks/]
   CR[Task scheduler] --> P5[jobs/ - command line only]
   P1 & P2 & P4 & P5 --> DB[(MySQL / MariaDB)]
@@ -97,7 +97,7 @@ Each page looks beside `htdocs`, unless the `KUDIX_PRIVATE` server variable name
 | Malicious uploads | Type checked from content, size limit, random name, image re-encoding, storage outside the web root. |
 | Leaked integration secrets | AES-256-GCM encryption; only the last four characters are shown after saving. |
 | Double submission | Idempotency key with a unique database constraint on every financial action. |
-| Overspending by simultaneous requests | Row locks taken in a fixed order, including susu accounts, collectors' cash, agent wallets and loans (see 02, section 2). |
+| Overspending by simultaneous requests | Row locks taken in a fixed order, including susu accounts, collectors' cash and loans (see 02, section 2). |
 | Insider fraud | Maker-checker, approval limits, immutable postings, append-only audit events. |
 
 Customers have no access (the owner's decision of 2026-12-29). The two portals use separate user tables and session cookies. A session in one is never valid in another.
@@ -119,7 +119,6 @@ System roles are templates copied to each tenant, which can edit them or add its
 | Credit Manager | Loan approval and restructuring | Institution |
 | Field Officer | Susu collections and remittance | Own route |
 | Customer Service | Registration, enquiries | Branch |
-| Agent | Permitted agency services | Own wallet |
 | Auditor | Read-only access, including audit events | Institution |
 
 **Separation of duties**, enforced regardless of role:
@@ -154,7 +153,7 @@ Small institutions may have too few staff for full separation; the limited self-
 | Customers, KYC, savings, posting block, basic tills | Tenant administration | 6 |
 | Susu and field collection | Savings, tills | 7 |
 | Lending | Customers, savings, posting block | 8 |
-| Advanced cash management, agents | Tills, posting block | 9 |
+| Advanced cash management | Tills, posting block | 9 |
 | Accounting screens, closing, statements | All posting modules | 10 |
 | Fixed deposits, expenses, notifications | Accounting | 11 |
 | Provider integrations | Payments, notifications | 12 |
@@ -165,7 +164,7 @@ Small institutions may have too few staff for full separation; the limited self-
 ## 9. Interface direction
 
 - The top bar has a white row with the logo and the account menu, and a deep purple row with the menu, with a dropdown for each area. On phones it becomes a drawer. This replaced the side menu on 2026-12-26, at the owner's request.
-- White and light-grey work surfaces, and mint green for primary actions only.
+- White and light-grey work surfaces, and sea blue for primary actions only.
 - Green, amber and red are reserved for status, always with a text label.
 - Amounts are right-aligned with equal-width digits; financial confirmations restate customer, account and amount.
 - Bootstrap, Font Awesome, Chart.js and fonts are served from `assets/`, so the system works without external networks.

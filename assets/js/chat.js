@@ -114,6 +114,8 @@
   /* Taken before the page's own handling of forms, which would show a spinner. */
   form.addEventListener('submit', ev => { ev.preventDefault(); ev.stopPropagation(); ask(field.value); });
   box.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopPropagation(); show(false, true); } });
+  /* A click anywhere beside the box closes it. What was said stays. */
+  doc.addEventListener('pointerdown', ev => { if (!box.hidden && !chat.contains(ev.target) && !ev.target.closest('.k-tour')) { show(false); } });
 
   /* Step by step: points at one field after another of the page's form. It starts only when the person asks for it, and it fills in and sends nothing. */
   function tour() {

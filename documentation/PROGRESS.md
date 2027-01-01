@@ -1,8 +1,8 @@
 # KUDIX Progress Ledger
 
 - **Current phase:** 11 to 14 are finished and wait for the owner's approval. Phase 15 has not been started.
-- **Schema version:** 1.7.1 (changed on 2026-12-31; see `03_DATABASE_PLAN.md`). The practice copy on this computer is 1.7.1 too
-- **Last updated:** 2026-12-31
+- **Schema version:** 1.7.9 (changed on 2027-01-01; see `03_DATABASE_PLAN.md`). The practice copy on this computer is 1.7.9 too
+- **Last updated:** 2027-01-01
 
 ## Phases
 
@@ -266,6 +266,7 @@ The owner asked for data in every part of the system, in the practice institutio
 | `tenant/savings_transactions.php` | Transaction list and export | `savings_transactions.view`, `.export` |
 | `tenant/receipt.php` | Receipt and reversal request | `savings_transactions.view`, `.reverse` |
 | `tenant/day_close.php` | Close the business date | `periods.view`, `.close` |
+| `tenant/closed_days.php` | Every closed day with its totals, and one day with all of its entries | `periods.view`, and the right to see each figure |
 | `tenant/susu_products.php` | Cycle, commission and branches | `susu_products.view`, `.create`, `.edit` |
 | `tenant/routes.php` | Routes, days, targets, collectors and their cash limit | `routes.view`, `.create`, `.edit` |
 | `tenant/collection_sheet.php` | Printable sheet of a route | `routes.view` |
@@ -288,14 +289,6 @@ The owner asked for data in every part of the system, in the practice institutio
 | `tenant/loan_receipt.php` | Receipts and reversal requests | `loans.view`, `.reverse` |
 | `tenant/loan_statement.php` | Loan statement, print and CSV | `loans.view`, `.export` |
 | `tenant/loan_report.php` | Portfolio at risk, lending, collection, coming instalments | `loans.view`, `.export` |
-| `tenant/agents.php` | Agent list and registration | `agents.view`, `.create` |
-| `tenant/agent.php` | One agent: limits, wallet, commission, suspension, ending | `agents.view`, `.edit`, `agent_settlements.create` |
-| `tenant/agent_rules.php` | Services offered and commission | `agents.view`, `.edit` |
-| `tenant/agent_desk.php` | The agent's own page | `agent_services.create` |
-| `tenant/agent_settle.php` | Settle with an agent | `agent_settlements.create` |
-| `tenant/agent_receipt.php` | Receipts and reversal of settlements | `agent_services.view`, `agents.view`, `agent_settlements.reverse` |
-| `tenant/agent_statement.php` | Wallet statement, print and CSV | `agent_services.view`, `agents.view` |
-| `tenant/agent_report.php` | Performance and what needs attention | `agents.view` |
 | `tenant/cash_book.php` | Movements of one till, vault or collector | `cash.view` |
 | `tenant/chart_of_accounts.php` | Ledger accounts and their balances | `accounts.view`, `.create`, `.edit` |
 | `tenant/posting_accounts.php` | The account behind each automatic posting | `gl_mappings.view`, `.edit` |
@@ -346,7 +339,7 @@ The owner asked for data in every part of the system, in the practice institutio
 | `tenant/pulse.php`, `super_admin/pulse.php` | Tells open pages when something changed | Signed in |
 | `tenant/customer_import.php` | Register many customers from Excel or CSV | `customers.create` |
 
-`index.php` is the public front page with links to the three sign-in pages. `tenant/field_monitor.php` needs `susu_collections.view` or `agents.view`.
+`index.php` is the public front page with links to the three sign-in pages. `tenant/field_monitor.php` needs `susu_collections.view`.
 
 ## Supporting files
 
@@ -362,7 +355,8 @@ The owner asked for data in every part of the system, in the practice institutio
 | `tools/upgrade_database.php` | Brings an older database to the present schema version |
 | `tests/schema_test.php`, `auth_test.php`, `saas_test.php`, `tenant_test.php` | Database, security, Phase 4 and Phase 5 tests |
 | `tests/customers_test.php`, `counter_test.php`, `day_close_test.php` | Phase 6 tests; `bank.php` and `support.php` hold shared set-up |
-| `tests/susu_test.php`, `loans_test.php`, `agents_test.php` | Phase 7, 8 and 9 tests |
+| `tests/susu_test.php`, `loans_test.php`, `tills_test.php` | Phase 7 and 8 tests, and cash between tills and branches |
+| `tests/staff_test.php` | Adding staff with ID card, picture, role, username and password; sign-in with the institution email; own password at the start and every three months; each role reaches its own pages only |
 | `tests/accounting_test.php`, `closing_test.php` | Phase 10 tests; `books.php` holds shared set-up |
 | `tests/everyday_test.php` | Finding work, approvals, General Manager, rules, branch limits, lowest balance, accounting overview |
 | `tests/assistant_test.php` | Answers by role, reach, plan and institution; hostile questions |
@@ -487,7 +481,7 @@ Only the last three were confirmed by the owner's approval; the manual checks ab
 
 - [ ] Product added with limits, interest and a fee; the accountant agrees with the settings
 - [ ] Vault and till added; vault cash approved by a second person
-- [ ] Customer added; a second customer with the same phone gives a duplicate warning
+- [ ] Customer added; a second customer with the same phone, email or ID number is refused
 - [ ] KYC submitted by one person and approved by another
 - [ ] Account requested by customer service and approved by a manager
 - [ ] Till opened, cash sent and accepted
@@ -543,17 +537,8 @@ The manual checks above the last two have not been reported as done.
 
 ## Phase 9 acceptance checklist
 
-- [ ] Agent permissions added to the chosen roles
-- [ ] Commission set for each service; the accountant agrees, including on tax
-- [ ] Agent registered by one person and approved by another
-- [ ] Wallet filled at a till
-- [ ] Agent takes a deposit on a phone and shows the receipt
-- [ ] Agent stopped at the wallet balance and at the daily limit
-- [ ] Withdrawal approved after calling the customer, then paid
-- [ ] Commission paid into the wallet
-- [ ] A customer receipt reversed; the wallet and commission follow
 - [ ] Cash given to another till, and cash sent to another branch
-- [ ] Cash book and agent statement printed; day close agrees with the ledger
+- [ ] Cash book printed; day close agrees with the ledger
 - [x] Owner approves the rules in `02_FINANCIAL_POLICIES.md` section 9 (approved with the start of Phase 10)
 - [x] Owner approves the start of Phase 10
 
@@ -626,7 +611,7 @@ The manual checks above the last two have not been reported as done.
 | Deposits, withdrawals, transfers: balances and ledger | `counter`, `concurrency` | Passed |
 | Susu collections and handovers agree | `susu` | Passed |
 | Loan schedules follow the documented rules; repayments | `loans` | Passed |
-| Till opening, activity, counting and closing | `counter`, `agents` | Passed |
+| Till opening, activity, counting and closing | `counter`, `tills` | Passed |
 | Every entry balances; statements agree with the ledger | `accounting`, `closing`, `schema` | Passed |
 | Provider notices authenticated, verified, never posted twice | `payments` | Passed against stand-ins; **not with real providers** |
 | Reversals keep the original | `counter`, `susu`, `loans`, `closing`, `expenses`, `payments` | Passed |
@@ -764,7 +749,7 @@ The owner found the top bar of the General Manager and the accountant messy: 13 
 | Customers | All customers, Reconcile, GF accounts, GF transactions |
 | Loans | Loan applications, All loans, Cashiers and PAR, Loan products |
 | Cash | Tills, Call over |
-| Closing | Day close, Month/year close |
+| Closing | Day close, Closed days, Month/year close |
 | Approvals | the page itself, with the number that waits |
 | Accounts, Settings | as before |
 | More | Reports, Support, All tasks |
@@ -903,11 +888,54 @@ Asked for by the owner after using the practice copy.
 - **PAR** of all officers is open to every officer.
 - The live light is red and faster; the business date stands beside it. Loan repayments are red wherever a customer's are shown. **Paid into** is plain text.
 - The sign-in page of a browser that is already signed in offers both: go on as that person, or sign in with another account.
+- **Late customers (PAR)**: the button **Take repayment** gave way to a column **Principal**, the loan that was given. Both PAR lists fit the screen without scrolling sideways; below 1200 pixels every row becomes a card.
+- **Transfer a wrong entry** shows the closed business day: beside the live light, in the lists, and under Reconcile. Money moved twice keeps the first day. The accounting date stays the current business date.
 - Schema 1.7.1. New suite `tests/desk_test.php`; `tests/treasury_test.php` no longer depends on the calendar.
+
+### Loan products, pictures, colour, approval of settings, titles (2027-01-01)
+- **25 loan products for every institution**, written when it is created. The rate stays empty and is entered on each application.
+- **Picture of the customer** is the first part of the form for a new customer.
+- **The colour an institution chooses colours everything**: top bar, menus, tables, charts, dark mode and its sign-in page. `theme.php` turns the shades of the style sheets; red, amber and the two logos keep theirs. The platform pages stay sea blue.
+- **Every other change under Settings waits for the KUDIX team** (new page **Change requests**). Rules, branches, areas and staff are outside this.
+- **Title of the customer** is chosen from a list of more than 100.
+- Schema 1.7.9. New suite `tests/starter_test.php`.
+
+### Changes asked for by the owner on 2027-01-01
+- **No agents any more; officers do that work.** Eight pages, the role, the rights and six empty tables are gone. What the phase reports below say about agents is history. Schema 1.7.8.
+- **Staff get their sign-in from the General Manager**: the email address of the institution, one of the person's names as username and a password. At the first sign-in the person chooses their own, so that a posted entry stays proof of who made it.
+- **One role must be chosen** for new staff, and only its pages open. ID type and ID number are required for new staff, the passport picture is optional. Staff from before show "Not recorded" until the ID is entered.
+- **Everybody changes their password every three months**, the KUDIX team too. An institution can choose a shorter time, not a longer one.
+- **Approvals** stand on the first level of the top bar with the number that waits, and only on their own page, no longer on the dashboard.
+- **Payslips from a month to a month**, one sheet for each person with a total, under Salaries.
+- **The Excel file of late customers is made for paper**: number, customer, account number, phone, address, guarantor, days late, overdue, loan repayment and guaranteed fund (with the officer when the list is of everybody), on A4 across, one page wide. The page itself did not change.
+- **The KUDIX assistant closes on a click outside its box.**
+- New suites `tests/staff_test.php` and `tests/tills_test.php`; `tests/agents_test.php` is gone.
+
+### Changes asked for by the owner on 2026-12-31, second part
+- **PAR** is two ruled tables, **Officers** and **Late customers**, with one fact in each column and a line of totals. Later on 2026-12-31 made smaller at the owner's wish: one line of headings and one line for each row. Officers: loans, customers late, principal owed, overdue, PAR 30. Late customers: account number, days late, start, end, principal, loan repayment, guaranteed fund. Then, also at the owner's wish, the categories of days late (1-7, 8-30, 31-60, 61-90, over 90) came onto both views, with PAR 1, PAR 90, phone and overdue, in columns as narrow as their figures. Officer, address, guarantors, second phone and longest delay are in the Excel files.
+- **Every list to choose an officer, an area or a branch has all of them**, also officers without a loan or payout. PAR has all three lists, the call over has the officer list, and long filter bars no longer hide these lists under **More filters**.
+- **Loan repayments are red in the dashboard charts**, in light and dark mode.
+- **A reversed entry leaves the call over page.** It stays in the books, on the receipt and in the account of the customer.
+- **Only the General Manager pays guaranteed fund back to customers**, at once, from a vault or their own till. Schema 1.7.2 moves the right.
+- **Add customer** is arranged in parts, always four boxes in a line, two on a tablet and one on a phone. The edit form of a customer uses the same parts.
+- **Codes, duplicates and headings** (2027-01-01). Institution codes are given automatically (100, 200, 300 …; `next_institution_code()` in `tools/blocks/PROVISION.php`). One phone number, email address and ID number for one customer (`only_one_customer()` in `tools/blocks/CUSTOMERS.php`; people are compared with people, groups and organisations with each other), for one staff member (`own_id()` in `tenant/staff_member.php`) and, with registration and licence number, for one institution. Table headings stay in view while a list moves (`k-still` and `k-roll`, set by `assets/js/kudix.js`). The provider page no longer stops at an entry of a kind that is not used any more. No change to the database.
+- **Closed days** (`tenant/closed_days.php`, Closing menu, 2027-01-01). One line for each closed day: guaranteed fund deposits, loan repayments, fees, loans paid out, expenses, shortage, overage and the vaults at the end of the day. A day opens with its entries, its vaults and the cash handed in. Money of a wrong entry that was moved later counts on the day on which the cash came in. An entry taken back on a later day is not in the list; a line names the amount. No change to the database.
+- **Salaries** (`tenant/salaries.php`, Accounts menu of the accountant and the General Manager). Each staff member is on the list once with the monthly pay; SSNIT and tax are typed. A month is sent for approval as one expense for each branch, approved by the General Manager, paid by the accountant from the bank or a vault, and each person then has a payslip. Nobody enters their own salary. Schema 1.7.7, `tests/salaries_test.php`.
+- **Loans are paid out only by the accountant or the General Manager**, never by officers. The last approver does not pay out; who entered the application may. Schema 1.7.6.
+- **Loan approval**: the person who submitted or assessed an application may approve it, as long as somebody else made it. Who made it cannot approve it and no longer sees the button. Group loans already worked this way.
+- **Contact form** on About KUDIX (`index.php`, received by `webhooks/contact.php`). Every message is kept under **Support, Contact messages** (`super_admin/contact_messages.php`) and emailed to the address entered there. Visitors need no sign-in; limits on the number of messages, a hidden field and a check of the sending website keep programs out. It is the only form without a session token, because its receiver opens no session; `tests/security_test.php` checks that. Schema 1.7.3, block `CONTACT`, suite `tests/contact_test.php`. Not yet tried with a real mail server. Later on 2026-12-31 made compact at the owner's wish, and the name of the institution is required.
+- **A reversed entry is shown nowhere.** The entry and its correction are left out of every list, statement, search, report, Excel file and receipt; an old link says that the entry was reversed (`hide_reversed()` in block `FORMS`). Nothing is deleted, and balances still count both. The audit log and the notices to managers are the only places that tell of a reversal. Requests for a reversal are visible until they are decided.
+- **A loan paid from the guaranteed fund is not in the call over**, on the officer dashboard or on Deposit. It stands under Reconcile of the customer, and is reversed on the same day from its receipt.
+- **The interest rate can be entered on the loan application.** A loan product with an empty rate asks for it on each application, for one person and for a group. The form works out the interest and the whole amount to pay back while typing; the decision page, agreement, schedule and statement use that rate. In the practice institution the products Business, Market trader, Salary, Group solidarity and Farm season have an empty rate since then, and School fees loan, Emergency loan and Asset loan were added. Running loans keep their rates. Schema 1.7.4, tests in `tests/rates_test.php`.
+- **The length of a loan fills itself in.** The application has a number of months. The date of application gives the repayment start date (14 days later), and the months give the end date and the instalments; each follows when another is changed. **Can pay each time** finds the smallest number of instalments that covers the loan and its interest. The months are shown on the application and the group loan. Loan products have no smallest or largest amount. Schema 1.7.5, `tests/terms_test.php`. The practice institution has 25 loan products known in Ghana; their months are starting values of the developer, not a policy.
+- **Daily repayments leave out Saturdays and Sundays.** 1 month is 22 instalments, 3 months are 65. Daily loans paid out before keep their schedule.
+- **Flat interest for every loan product** of the practice institution: amount × rate × number of months. Loans already paid out keep their method.
+- **Months and instalments:** a loan repaid once shows one instalment; a line under the box says how often the customer pays.
+- **Sea blue and white** instead of mint green: logo, icons, bars, buttons, tables, charts, dark mode, printed pages, Excel files and the pictures on the front page. Green is left only where the guaranteed fund is enough, red for warnings.
 
 ## Known issues and limits
 
-- Cashiers can reverse their own entries of the day without approval, as the owner asked. Someone could take cash, print a receipt and then reverse the entry. The notice, the message to the customer, the audit log and the crossed-out line on the report are what reveals it, so the General Manager should look at reversed entries every day.
+- Cashiers can reverse their own entries of the day without approval, as the owner asked. Someone could take cash, print a receipt and then reverse the entry. The notice, the message to the customer, and the audit log are what reveals it. Since 2026-12-31 a reversed entry is no longer on the call over page, so the General Manager should read the notices about reversals every day.
 
 - GF: the percentage in the practice copy (10%) is an example, not a policy. The owner has to set it (Q18).
 - Report lists, message settings and account lists still name susu, fixed deposits, agents and collectors, though the practice copy has no such records.
@@ -940,7 +968,6 @@ Asked for by the owner after using the practice copy.
 - Without the AI key the assistant matches words; it does not understand every sentence, and it answers in English only. When unsure it offers the nearest questions or says that it does not know.
 - General questions depend on the internet connection, on the owner's Claude account and its credit, and have not been tried against the real service. An AI answer can be wrong; the window says so. Names that are not customers, short names and private facts typed in other words are not taken out of a question.
 - The AI does not see records, so it cannot answer a question that mixes both, such as "write a reminder with the exact amount Ama owes". The figure and the letter are two questions.
-- Agents: services are switched on for all agents together, not one by one. Withdrawals need approval until customers have a PIN or code. There is no work without internet.
 - Loans: a write-off cannot be reversed. The loan agreement prints the figures; its legal wording must come from the institution.
 - Approvals other than loan applications and cash transfers have one level.
 - Treasury: KUDIX does not speak to a bank. A bank movement is confirmed by a person who compares the slip, and later by the bank statement. The officers of a vault are named for information; who may act follows the role.

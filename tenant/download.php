@@ -205,7 +205,7 @@ function load_account(): ?array
                  [$s['account_id'], $s['tenant_id']]);
     } else {
         $a = one("SELECT a.id, NULL AS tenant_id, a.email AS username, a.full_name, a.email, a.must_change_password, a.password_changed_at, a.platform_role_id,
-                         r.name AS role_name, 'Africa/Accra' AS timezone, 20 AS session_idle_minutes, (SELECT setting_value FROM platform_settings WHERE setting_key = 'platform_two_factor') AS require_two_factor, 12 AS password_min_length, 0 AS password_expiry_days
+                         r.name AS role_name, 'Africa/Accra' AS timezone, 20 AS session_idle_minutes, (SELECT setting_value FROM platform_settings WHERE setting_key = 'platform_two_factor') AS require_two_factor, 12 AS password_min_length, 90 AS password_expiry_days
                   FROM platform_admins a JOIN platform_roles r ON r.id = a.platform_role_id AND r.is_active = 1
                   WHERE a.id = ? AND a.status = 'active'", [$s['account_id']]);
         // These accounts reach every institution, so a live system asks for a second step unless the platform chose otherwise.
@@ -257,7 +257,8 @@ function require_login(bool $allowIncomplete = false): array
 function security_step_needed(array $a): ?string
 {
     $expired = $a['password_expiry_days'] > 0 && $a['password_changed_at'] !== null && strtotime($a['password_changed_at'] . ' UTC') < time() - $a['password_expiry_days'] * 86400;
-    if ($a['must_change_password'] || $expired) { return 'Change your password to continue.'; }
+    if ($expired) { $d = (int) $a['password_expiry_days']; return 'Your password is ' . ($d === 90 ? 'three months' : $d . ' days') . ' old. Choose a new one to continue.'; }
+    if ($a['must_change_password']) { return 'Choose your own password to continue.'; }
     if ($a['require_two_factor'] && !$a['two_factor']) { return (KUDIX_IS_TENANT ? 'Your institution requires' : 'Platform accounts need') . ' two-factor sign-in. Set it up to continue.'; }
     return null;
 }
@@ -278,18 +279,22 @@ function photo_visible(array $c): bool
     // A collector sees the customers of the routes they walk now.
     return can('susu_collections.create') && one('SELECT s.id FROM susu_accounts s JOIN collector_assignments z ON z.tenant_id = s.tenant_id AND z.route_id = s.route_id AND z.collector_user_id = ? AND z.assigned_to IS NULL WHERE s.tenant_id = ? AND s.customer_id = ? LIMIT 1', [$me, $a['tenant_id'], $c['id']]) !== null;
 }
+/** Whether the person at the computer proved who they are in the last 15 minutes, now or with the password in the field "kudix_password". */
+function proved(): bool
+{
+    if (time() - (int) ($_SESSION['proved_at'] ?? 0) < 900) { return true; } if (!is_string($_POST['kudix_password'] ?? null)) { return false; } $a = $GLOBALS['kudixAccount'];
+    if (password_verify($_POST['kudix_password'], (string) q('SELECT password_hash FROM ' . (KUDIX_IS_TENANT ? 'users' : 'platform_admins') . ' WHERE id = ?', [$a['id']])->fetchColumn())) { $_SESSION['proved_at'] = time(); unset($_SESSION['confirm_fails'], $_POST['kudix_password']); return true; }
+    audit('password.confirm_failed', 'denied');
+    if (($_SESSION['confirm_fails'] = ($_SESSION['confirm_fails'] ?? 0) + 1) >= 5) { q("UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(), revoke_reason = 'password checks failed' WHERE id = ?", [$a['session_id']]); redirect('login.php'); }
+    return false;
+}
 /**
  * Asks for the password again before a sensitive change, such as staff access, roles or provider keys. It guards a computer that was left open.
  * One answer counts for 15 minutes, and signing in counts as an answer. What was filled in is kept and sent on. Call it after csrf_check(), and not on forms that send files.
  */
 function confirm_person(): void
 {
-    global $db; $a = $GLOBALS['kudixAccount']; if (time() - (int) ($_SESSION['proved_at'] ?? 0) < 900) { return; } $wrong = false;
-    if (is_string($_POST['kudix_password'] ?? null)) {
-        if (password_verify($_POST['kudix_password'], (string) q('SELECT password_hash FROM ' . (KUDIX_IS_TENANT ? 'users' : 'platform_admins') . ' WHERE id = ?', [$a['id']])->fetchColumn())) { $_SESSION['proved_at'] = time(); unset($_SESSION['confirm_fails'], $_POST['kudix_password']); return; }
-        $wrong = true; audit('password.confirm_failed', 'denied');
-        if (($_SESSION['confirm_fails'] = ($_SESSION['confirm_fails'] ?? 0) + 1) >= 5) { q("UPDATE auth_sessions SET revoked_at = UTC_TIMESTAMP(), revoke_reason = 'password checks failed' WHERE id = ?", [$a['session_id']]); redirect('login.php'); }
-    }
+    if (proved()) { return; } $wrong = is_string($_POST['kudix_password'] ?? null);
     $keep = ''; $add = static function (string $name, mixed $v) use (&$add, &$keep): void { if (is_array($v)) { foreach ($v as $k => $x) { $add($name . '[' . $k . ']', $x); } } else { $keep .= '<input type="hidden" name="' . e($name) . '" value="' . e($v) . '">'; } };
     foreach ($_POST as $k => $v) { if (!in_array($k, ['kudix_password', 'csrf'], true)) { $add((string) $k, $v); } }
     http_response_code($wrong ? 422 : 200); page_start('Is it you?', 'This change affects security, so enter your password to go on.');
@@ -319,6 +324,9 @@ $me = require_login();
 $type = input('type', 30, $_GET); $id = (int) input('id', 20, $_GET); $file = null;
 if ($type === 'logo') {
     $file = one("SELECT logo_path AS storage_path, 'logo' AS original_name FROM tenants WHERE id = ? AND logo_path IS NOT NULL", [$me['tenant_id']]);
+} elseif ($type === 'new_logo') {
+    // A logo that still waits for approval.
+    require_permission('settings.view'); $x = one("SELECT after_data FROM institution_changes WHERE tenant_id = ? AND id = ? AND section = 'logo' AND status = 'pending'", [$me['tenant_id'], $id]); $p = json_decode((string) ($x['after_data'] ?? ''), true)['logo_path'] ?? null; $file = is_string($p) ? ['storage_path' => $p, 'original_name' => 'logo'] : null;
 } elseif ($type === 'customer_document') {
     $scope = require_permission('kyc.view');
     $file = one('SELECT d.id, d.storage_path, d.original_name, d.sha256, c.branch_id, c.assigned_officer_id, c.created_by FROM customer_documents d JOIN customers c ON c.tenant_id = d.tenant_id AND c.id = d.customer_id WHERE d.tenant_id = ? AND d.id = ?', [$me['tenant_id'], $id]);
@@ -349,6 +357,10 @@ if ($type === 'logo') {
 } elseif ($type === 'loan_guarantor') {
     $c = one('SELECT g.photo_path, a.branch_id, a.assigned_officer_id, a.created_by FROM loan_guarantors g JOIN loan_applications a ON a.tenant_id = g.tenant_id AND a.id = g.loan_application_id WHERE g.tenant_id = ? AND g.id = ? AND g.photo_path IS NOT NULL', [$me['tenant_id'], $id]); $scope = $me['permissions']['loan_applications.view'] ?? '';
     if ($c !== null && ($scope === 'tenant' || ($scope === 'branch' && in_array((int) $c['branch_id'], array_map('intval', $me['branch_ids']), true)) || ($scope === 'own' && in_array((int) $me['id'], [(int) $c['assigned_officer_id'], (int) $c['created_by']], true)))) { $file = ['storage_path' => $c['photo_path'], 'original_name' => 'guarantor']; }
+} elseif ($type === 'staff_photo') {
+    // Everyone sees their own picture. Others see it when they may see the staff of that branch.
+    $u = one('SELECT id, photo_path FROM users WHERE tenant_id = ? AND id = ? AND photo_path IS NOT NULL', [$me['tenant_id'], $id]); $scope = $me['permissions']['staff.view'] ?? '';
+    if ($u !== null && ($id === (int) $me['id'] || $scope === 'tenant' || ($scope === 'branch' && one('SELECT 1 FROM user_branches a JOIN user_branches b ON b.tenant_id = a.tenant_id AND b.branch_id = a.branch_id AND b.user_id = ? WHERE a.tenant_id = ? AND a.user_id = ? LIMIT 1', [$me['id'], $me['tenant_id'], $id]) !== null))) { $file = ['storage_path' => $u['photo_path'], 'original_name' => 'staff']; }
 } elseif ($type === 'customer_photo') {
     $c = one('SELECT id, photo_path, branch_id, assigned_officer_id, created_by FROM customers WHERE tenant_id = ? AND id = ? AND photo_path IS NOT NULL', [$me['tenant_id'], $id]);
     if ($c !== null && photo_visible($c)) { $file = ['storage_path' => $c['photo_path'], 'original_name' => 'photo']; }
@@ -361,7 +373,7 @@ if (isset($file['sha256']) && !hash_equals($file['sha256'], hash_file('sha256', 
 $mime = (string) (new finfo(FILEINFO_MIME_TYPE))->file($path);
 if (!in_array($mime, ['image/jpeg', 'image/png', 'application/pdf'], true)) { throw new RuntimeException('Unexpected stored file type'); }
 session_write_close();
-if (in_array($type, ['customer_photo', 'guarantor', 'loan_guarantor'], true) && input('size', 1, $_GET) === 's') {
+if (in_array($type, ['customer_photo', 'staff_photo', 'guarantor', 'loan_guarantor'], true) && input('size', 1, $_GET) === 's') {
     // A small square copy, made once and kept beside the photo, for the round pictures in lists.
     $small = $path . '.small';
     if (!is_file($small) && function_exists('imagecreatefromstring') && ($img = @imagecreatefromstring($bytes = (string) file_get_contents($path))) !== false) {

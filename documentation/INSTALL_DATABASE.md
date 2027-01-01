@@ -19,10 +19,10 @@ Run these in the **SQL** tab:
 
 | Query | Expected |
 |---|---|
-| `SELECT version FROM schema_versions ORDER BY id DESC LIMIT 1;` | `1.3.5` |
-| `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE();` | `146` |
-| `SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();` | `91` |
-| `SELECT COUNT(*) FROM permissions;` | `218` |
+| `SELECT version FROM schema_versions ORDER BY id DESC LIMIT 1;` | `1.7.9` |
+| `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE();` | `144` |
+| `SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE();` | `108` |
+| `SELECT COUNT(*) FROM permissions;` | `223` |
 | `SELECT COUNT(*) FROM tenants;` | `0` |
 
 Then run the automatic test from a command prompt:
@@ -91,6 +91,20 @@ Version 1.6.0 (2026-12-30) adds Treasury: every step of a cash transfer, counts 
 Version 1.7.0 (2026-12-30) adds the disbursement record: from which till, vault or bank account a loan was paid out, the bank reference, the officer in charge, who received the money and the ID that was shown. Older payouts are filled in from the entries that exist. The role Cashier is called Officer from now on, and General Managers may pay out loans that somebody else approved. No balance and no accounting entry changes. Upgrade the database before copying the new pages. Delete `tenant/treasury.php`; its place is taken by `tenant/vault.php`.
 
 Version 1.7.1 (2026-12-31) lets the General Manager and the accountant take deposits, lets the accountant pay guaranteed fund back, takes the closing of tills away from officers, and allows a reversal to bring confirmed cash back out of the vault. Only institutions with the three roles get the changed rights. No balance and no accounting entry changes. Upgrade the database before copying the new pages.
+
+Version 1.7.2 (2026-12-31) lets only the General Manager pay guaranteed fund back to customers. Only institutions with the three roles get the changed rights. No table, balance or accounting entry changes. Upgrade the database before copying the new pages.
+
+Version 1.7.3 (2026-12-31) adds the table `contact_messages` for the contact form on the page About KUDIX. Nothing else changes. Upgrade the database before copying the new pages.
+
+Version 1.7.4 (2026-12-31) lets a loan product have no interest rate of its own; the rate is then entered on each loan application. Existing products, loans and balances do not change. Upgrade the database before copying the new pages.
+
+Version 1.7.5 (2026-12-31) removes the smallest and largest amount of loan products, and adds the days of grace before the first repayment (14 for every product) and the usual number of months. The old amounts are only in the backup afterwards. Loans and balances do not change. Upgrade the database and copy the new pages directly after each other.
+
+Version 1.7.6 (2026-12-31) takes the payout of loans away from officers. Version 1.7.7 (2026-12-31) adds the tables `staff_pay` and `salary_lines` and the rights `salaries.view` and `salaries.edit` for the accountant and the General Manager. Balances and entries do not change. Upgrade the database before copying the new pages.
+
+Version 1.7.9 (2027-01-01) adds the table `institution_changes`. Copy `theme.php` into the main folder too: it serves the style sheets in the colour of each institution. New institutions get 25 loan products; existing ones keep what they have.
+
+Version 1.7.8 (2027-01-01) removes agents, adds the ID card and the passport picture of staff, and lets every password last three months at most. Tables of agents are removed only when they are empty. Upgrade the database and copy the new pages directly after each other, then delete `tenant/agent.php`, `agents.php`, `agent_desk.php`, `agent_receipt.php`, `agent_report.php`, `agent_rules.php`, `agent_settle.php`, `agent_statement.php` and `tools/blocks/AGENTS.php`.
 
 1. Make a backup and check it.
 2. Stop Apache and the scheduled KUDIX jobs.

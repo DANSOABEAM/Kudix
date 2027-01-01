@@ -387,7 +387,7 @@ $steps[] = ['Loans that the General Manager approves can be approved by the acco
 $steps[] = ['Record schema version 1.3.4', !$has('1.3.4'), "INSERT INTO schema_versions (version, description) VALUES ('1.3.4', 'Customer balances reconciled with their cards; the accountant approves loans too')"];
 
 // Version 1.3.5: collections come in cash only, from the officer or the agent of the area. All three roles approve KYC.
-$steps[] = ['Areas may have an agent beside the officer', !$column('areas', 'agent_user_id'), 'ALTER TABLE `areas` ADD COLUMN `agent_user_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `cashier_user_id`, ADD CONSTRAINT `fk_areas_agent_user_id` FOREIGN KEY (`tenant_id`,`agent_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT'];
+$steps[] = ['Areas may have an agent beside the officer', !$has('1.3.5') && !$column('areas', 'agent_user_id'), 'ALTER TABLE `areas` ADD COLUMN `agent_user_id` BIGINT UNSIGNED NULL DEFAULT NULL AFTER `cashier_user_id`, ADD CONSTRAINT `fk_areas_agent_user_id` FOREIGN KEY (`tenant_id`,`agent_user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT'];
 $steps[] = ['Describe the areas', !$has('1.3.5'), "ALTER TABLE `areas` COMMENT = 'Areas where the institution works, each with its officer and agent'"];
 $steps[] = ['Describe the collections that officers hand in', !$has('1.3.5'), "ALTER TABLE `cashier_bankings` COMMENT = 'Collections an officer handed in: GF and loan repayments. The accountant confirmed them against the entries of the day. Older rows may be bank slips'"];
 foreach (['accountant', 'cashier'] as $role) {
@@ -1189,6 +1189,216 @@ foreach (['general_manager' => ['savings_transactions.deposit', 'loans.repay'], 
 $steps[] = ['Officers no longer close their own till', $new, "DELETE x FROM role_permissions x JOIN roles r ON r.tenant_id = x.tenant_id AND r.id = x.role_id AND r.code = 'cashier' JOIN permissions p ON p.id = x.permission_id AND p.code = 'teller_sessions.close' WHERE r.tenant_id NOT IN ($wide)"];
 $steps[] = ['The same for the starting role Officer', $new, "DELETE x FROM role_template_permissions x JOIN role_templates r ON r.id = x.role_template_id AND r.code = 'cashier' JOIN permissions p ON p.id = x.permission_id AND p.code = 'teller_sessions.close'"];
 $steps[] = ['Record schema version 1.7.1', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.7.1', 'The General Manager and the accountant take deposits too; tills close with the business day; a reversal can bring cash back from the vault')"];
+// Version 1.7.2: only the General Manager pays guaranteed fund back to customers.
+$new = !$has('1.7.2');
+$steps[] = ['Let the General Manager pay guaranteed fund back to customers', $new, "INSERT INTO role_permissions (tenant_id, role_id, permission_id) SELECT r.tenant_id, r.id, p.id FROM roles r JOIN permissions p ON p.code = 'savings_transactions.withdraw' WHERE r.code = 'general_manager' AND r.tenant_id NOT IN ($wide) AND NOT EXISTS (SELECT 1 FROM role_permissions x WHERE x.tenant_id = r.tenant_id AND x.role_id = r.id AND x.permission_id = p.id)"];
+$steps[] = ['Take that right from every other role', $new, "DELETE x FROM role_permissions x JOIN roles r ON r.tenant_id = x.tenant_id AND r.id = x.role_id AND r.code <> 'general_manager' JOIN permissions p ON p.id = x.permission_id AND p.code = 'savings_transactions.withdraw' WHERE r.tenant_id NOT IN ($wide)"];
+$steps[] = ['The same for the starting role General Manager', $new, "INSERT INTO role_template_permissions (role_template_id, permission_id) SELECT r.id, p.id FROM role_templates r JOIN permissions p ON p.code = 'savings_transactions.withdraw' WHERE r.code = 'general_manager' AND NOT EXISTS (SELECT 1 FROM role_template_permissions x WHERE x.role_template_id = r.id AND x.permission_id = p.id)"];
+$steps[] = ['The same for the other starting roles', $new, "DELETE x FROM role_template_permissions x JOIN role_templates r ON r.id = x.role_template_id AND r.code IN ('accountant', 'cashier') JOIN permissions p ON p.id = x.permission_id AND p.code = 'savings_transactions.withdraw'"];
+$steps[] = ['Record schema version 1.7.2', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.7.2', 'Only the General Manager pays guaranteed fund back to customers')"];
+// Version 1.7.3: the contact form of the public page.
+$steps[] = ['Add the messages from the contact form', !$column('contact_messages', 'id'), <<<'SQL'
+CREATE TABLE `contact_messages` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(120) NOT NULL,
+  `institution` VARCHAR(150) NULL DEFAULT NULL,
+  `email` VARCHAR(190) NULL DEFAULT NULL,
+  `phone` VARCHAR(40) NULL DEFAULT NULL,
+  `topic` VARCHAR(20) NOT NULL DEFAULT 'other',
+  `message` TEXT NOT NULL,
+  `ip_address` VARCHAR(45) NOT NULL,
+  `status` ENUM('new','done') NOT NULL DEFAULT 'new',
+  `handled_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `handled_at` DATETIME NULL DEFAULT NULL,
+  `mail_status` ENUM('waiting','sending','sent','failed') NOT NULL DEFAULT 'waiting',
+  `mail_attempts` INT UNSIGNED NOT NULL DEFAULT 0,
+  `next_attempt_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `server_answer` VARCHAR(500) NULL DEFAULT NULL,
+  `sent_to` VARCHAR(190) NULL DEFAULT NULL,
+  `sent_at` DATETIME NULL DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `ix_contact_messages_status_id` (`status`,`id`),
+  KEY `ix_contact_messages_mail_status_next_attempt_at` (`mail_status`,`next_attempt_at`),
+  KEY `ix_contact_messages_created_at` (`created_at`),
+  KEY `ix_contact_messages_handled_by` (`handled_by`),
+  CONSTRAINT `fk_contact_messages_handled_by` FOREIGN KEY (`handled_by`) REFERENCES `platform_admins` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_contact_messages_reach` CHECK (email IS NOT NULL OR phone IS NOT NULL)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Messages from the contact form of the public page'
+SQL];
+$steps[] = ['Record schema version 1.7.3', !$has('1.7.3'), "INSERT INTO schema_versions (version, description) VALUES ('1.7.3', 'Messages from the contact form of the public page')"];
+
+// Version 1.7.4: a loan product may have no rate of its own; the rate is then entered on each application.
+$steps[] = ['Let a loan product have no interest rate of its own', $one("SELECT is_nullable FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'loan_products' AND column_name = 'interest_rate'") !== 'YES', 'ALTER TABLE loan_products MODIFY interest_rate DECIMAL(9,6) NULL DEFAULT NULL'];
+$steps[] = ['Add the interest rate to loan applications', !$column('loan_applications', 'interest_rate'), 'ALTER TABLE loan_applications ADD COLUMN interest_rate DECIMAL(9,6) NULL DEFAULT NULL AFTER last_repayment_on, ADD CONSTRAINT ck_loan_applications_rate CHECK (interest_rate >= 0)'];
+$steps[] = ['Write the rate of each loan on its application', !$has('1.7.4'), 'UPDATE loan_applications a JOIN loans l ON l.tenant_id = a.tenant_id AND l.loan_application_id = a.id SET a.interest_rate = COALESCE((SELECT JSON_VALUE(r.old_terms, "$.rate") FROM loan_restructures r WHERE r.tenant_id = l.tenant_id AND r.loan_id = l.id AND r.status = "applied" ORDER BY r.id LIMIT 1), l.interest_rate) WHERE a.interest_rate IS NULL'];
+$steps[] = ['Record schema version 1.7.4', !$has('1.7.4'), "INSERT INTO schema_versions (version, description) VALUES ('1.7.4', 'A loan product without a rate of its own: the interest rate is entered on each loan application')"];
+// Version 1.7.5: no smallest and largest amount on a loan product; days of grace before the first repayment; the usual number of months.
+$steps[] = ['Add the usual number of months to loan products', !$column('loan_products', 'usual_months'), 'ALTER TABLE loan_products ADD COLUMN usual_months SMALLINT UNSIGNED NULL DEFAULT NULL AFTER max_term'];
+$steps[] = ['Add two weeks of grace before the first repayment', !$column('loan_products', 'first_repayment_days'), 'ALTER TABLE loan_products ADD COLUMN first_repayment_days SMALLINT UNSIGNED NULL DEFAULT 14 AFTER usual_months'];
+$steps[] = ['Remove the smallest and largest amount of loan products', $column('loan_products', 'min_amount'), 'ALTER TABLE loan_products DROP CONSTRAINT ck_loan_products_amount, DROP COLUMN min_amount, DROP COLUMN max_amount'];
+$steps[] = ['Record schema version 1.7.5', !$has('1.7.5'), "INSERT INTO schema_versions (version, description) VALUES ('1.7.5', 'Loan products without a smallest and largest amount; days of grace before the first repayment; usual number of months')"];
+
+// Version 1.7.6: only the accountant and the General Manager pay out loans.
+$new = !$has('1.7.6');
+$steps[] = ['Take the payout of loans away from officers', $new, "DELETE x FROM role_permissions x JOIN roles r ON r.tenant_id = x.tenant_id AND r.id = x.role_id AND r.code = 'cashier' JOIN permissions p ON p.id = x.permission_id AND p.code = 'loans.disburse'"];
+$steps[] = ['Take it away from the starting role Officer', $new, "DELETE x FROM role_template_permissions x JOIN role_templates r ON r.id = x.role_template_id AND r.code = 'cashier' JOIN permissions p ON p.id = x.permission_id AND p.code = 'loans.disburse'"];
+$steps[] = ['Record schema version 1.7.6', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.7.6', 'Loans are paid out by the accountant or the General Manager, not by officers')"];
+
+// Version 1.7.7: salaries.
+$new = !$has('1.7.7');
+$steps[] = ['Add the table staff_pay', !$column('staff_pay', 'id'), <<<'SQL'
+CREATE TABLE `staff_pay` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `branch_id` BIGINT UNSIGNED NOT NULL,
+  `user_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `full_name` VARCHAR(150) NOT NULL,
+  `job_title` VARCHAR(100) NULL DEFAULT NULL,
+  `basic` DECIMAL(19,4) NOT NULL,
+  `allowances` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `ssnit_staff` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `income_tax` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `ssnit_company` DECIMAL(19,4) NOT NULL DEFAULT 0,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `created_by` BIGINT UNSIGNED NOT NULL,
+  `updated_by` BIGINT UNSIGNED NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_staff_pay_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_staff_pay_user` (`tenant_id`,`user_id`),
+  KEY `ix_staff_pay_branch` (`tenant_id`,`branch_id`),
+  CONSTRAINT `fk_staff_pay_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_staff_pay_branch_id` FOREIGN KEY (`tenant_id`,`branch_id`) REFERENCES `branches` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_staff_pay_user_id` FOREIGN KEY (`tenant_id`,`user_id`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_staff_pay_created_by` FOREIGN KEY (`tenant_id`,`created_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_staff_pay_updated_by` FOREIGN KEY (`tenant_id`,`updated_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_staff_pay_amounts` CHECK (basic > 0 AND allowances >= 0 AND ssnit_staff >= 0 AND income_tax >= 0 AND ssnit_company >= 0 AND basic + allowances > ssnit_staff + income_tax)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Present monthly pay of each staff member'
+SQL];
+$steps[] = ['Add the table salary_lines', !$column('salary_lines', 'id'), <<<'SQL'
+CREATE TABLE `salary_lines` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `expense_id` BIGINT UNSIGNED NOT NULL,
+  `staff_pay_id` BIGINT UNSIGNED NOT NULL,
+  `pay_month` DATE NOT NULL,
+  `full_name` VARCHAR(150) NOT NULL,
+  `job_title` VARCHAR(100) NULL DEFAULT NULL,
+  `basic` DECIMAL(19,4) NOT NULL,
+  `allowances` DECIMAL(19,4) NOT NULL,
+  `ssnit_staff` DECIMAL(19,4) NOT NULL,
+  `income_tax` DECIMAL(19,4) NOT NULL,
+  `ssnit_company` DECIMAL(19,4) NOT NULL,
+  `net_pay` DECIMAL(19,4) NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_salary_lines_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_salary_lines_person` (`tenant_id`,`expense_id`,`staff_pay_id`),
+  KEY `ix_salary_lines_month` (`tenant_id`,`pay_month`,`staff_pay_id`),
+  KEY `ix_salary_lines_staff` (`tenant_id`,`staff_pay_id`),
+  CONSTRAINT `fk_salary_lines_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_salary_lines_expense_id` FOREIGN KEY (`tenant_id`,`expense_id`) REFERENCES `expenses` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_salary_lines_staff_pay_id` FOREIGN KEY (`tenant_id`,`staff_pay_id`) REFERENCES `staff_pay` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_salary_lines_net` CHECK (net_pay > 0 AND net_pay = basic + allowances - ssnit_staff - income_tax)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='What each staff member was paid for a month; the payment is the expense'
+SQL];
+$steps[] = ['Remove trg_salary_lines_bu if it is there', $new, 'DROP TRIGGER IF EXISTS trg_salary_lines_bu'];
+$steps[] = ['Remove trg_salary_lines_bd if it is there', $new, 'DROP TRIGGER IF EXISTS trg_salary_lines_bd'];
+$steps[] = ['Protect paid salaries from changes', $new, <<<'SQL'
+CREATE TRIGGER trg_salary_lines_bu BEFORE UPDATE ON `salary_lines` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: salary_lines is append-only';
+END
+SQL];
+$steps[] = ['Protect paid salaries from deletion', $new, <<<'SQL'
+CREATE TRIGGER trg_salary_lines_bd BEFORE DELETE ON `salary_lines` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: salary_lines is append-only';
+END
+SQL];
+$steps[] = ['Add the rights for salaries', $new, "INSERT INTO permissions (code, module, action, scope, description) SELECT * FROM (SELECT 'salaries.view' AS a, 'salaries' AS b, 'view' AS c, 'tenant' AS d, 'View: salaries' AS e UNION ALL SELECT 'salaries.edit', 'salaries', 'edit', 'tenant', 'Edit: salaries') z WHERE NOT EXISTS (SELECT 1 FROM permissions p WHERE p.code = z.a)"];
+$steps[] = ['Give them to the accountant and the General Manager', $new, "INSERT INTO role_permissions (tenant_id, role_id, permission_id) SELECT r.tenant_id, r.id, p.id FROM roles r JOIN permissions p ON p.code IN ('salaries.view','salaries.edit') WHERE r.code IN ('general_manager','accountant') AND NOT EXISTS (SELECT 1 FROM role_permissions x WHERE x.tenant_id = r.tenant_id AND x.role_id = r.id AND x.permission_id = p.id)"];
+$steps[] = ['Give them to the same starting roles', $new, "INSERT INTO role_template_permissions (role_template_id, permission_id) SELECT r.id, p.id FROM role_templates r JOIN permissions p ON p.code IN ('salaries.view','salaries.edit') WHERE r.code IN ('general_manager','accountant') AND NOT EXISTS (SELECT 1 FROM role_template_permissions x WHERE x.role_template_id = r.id AND x.permission_id = p.id)"];
+$steps[] = ['Record schema version 1.7.7', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.7.7', 'Monthly pay of each staff member, sent for approval and paid as an expense of the branch; payslips')"];
+
+// Version 1.7.8: no agents any more, the officer of the area does that work. Identity card and picture of staff. Passwords are changed every 90 days.
+$new = !$has('1.7.8'); $agentTables = ['agent_commissions', 'agent_settlements', 'agent_transactions', 'agent_commission_rules', 'agent_wallets', 'agents'];
+// The tables go only when nothing was ever recorded in them. Records of money are never deleted.
+$used = 0; foreach ($agentTables as $a) { if ($new && (int) $one('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?', [$a]) > 0) { $used += (int) $one("SELECT COUNT(*) FROM `$a`"); } }
+if ($new && $used > 0) { echo "Agents have records here, so their tables and accounts are kept. Only the pages and the rights are gone.\n"; }
+$hadAgent = $new && ($column('areas', 'agent_user_id') || !$has('1.3.5'));
+$steps[] = ['Areas with an agent and no officer: the agent becomes the officer', $hadAgent, 'UPDATE areas SET cashier_user_id = agent_user_id WHERE cashier_user_id IS NULL AND agent_user_id IS NOT NULL'];
+$steps[] = ['Areas have only an officer', $hadAgent, "ALTER TABLE `areas` DROP FOREIGN KEY `fk_areas_agent_user_id`, DROP KEY `fk_areas_agent_user_id`, DROP COLUMN `agent_user_id`, COMMENT = 'Areas where the institution works, each with its officer'"];
+$steps[] = ['People who were agents become officers', $new, "INSERT INTO user_roles (tenant_id, user_id, role_id, data_scope, valid_from, valid_to, assigned_by) SELECT x.tenant_id, x.user_id, o.id, x.data_scope, x.valid_from, x.valid_to, x.assigned_by FROM user_roles x JOIN roles r ON r.tenant_id = x.tenant_id AND r.id = x.role_id AND r.code = 'agent' JOIN roles o ON o.tenant_id = x.tenant_id AND o.code = 'cashier' WHERE NOT EXISTS (SELECT 1 FROM user_roles y WHERE y.tenant_id = x.tenant_id AND y.user_id = x.user_id AND y.role_id = o.id)"];
+$steps[] = ['They lose the role of agent', $new, "DELETE x FROM user_roles x JOIN roles r ON r.tenant_id = x.tenant_id AND r.id = x.role_id AND r.code = 'agent' WHERE EXISTS (SELECT 1 FROM roles o WHERE o.tenant_id = x.tenant_id AND o.code = 'cashier')"];
+$rights = "p.module IN ('agents','agent_services','agent_settlements')";
+$steps[] = ['Take the rights of agents out of the roles', $new, "DELETE x FROM role_permissions x JOIN permissions p ON p.id = x.permission_id WHERE $rights"];
+$steps[] = ['Take them out of the starting roles', $new, "DELETE x FROM role_template_permissions x JOIN permissions p ON p.id = x.permission_id WHERE $rights"];
+$steps[] = ['Remove the rights of agents', $new, "DELETE p FROM permissions p WHERE $rights"];
+$steps[] = ['Empty the role of agent', $new, "DELETE x FROM role_permissions x JOIN roles r ON r.tenant_id = x.tenant_id AND r.id = x.role_id WHERE r.code = 'agent' AND NOT EXISTS (SELECT 1 FROM user_roles u WHERE u.tenant_id = r.tenant_id AND u.role_id = r.id)"];
+$steps[] = ['Remove the role of agent where nothing refers to it', $new, "DELETE r FROM roles r WHERE r.code = 'agent' AND NOT EXISTS (SELECT 1 FROM user_roles u WHERE u.tenant_id = r.tenant_id AND u.role_id = r.id) AND NOT EXISTS (SELECT 1 FROM approval_policies a WHERE a.tenant_id = r.tenant_id AND r.id IN (a.level1_role_id, a.level2_role_id, a.level3_role_id)) AND NOT EXISTS (SELECT 1 FROM loan_product_stages s WHERE s.tenant_id = r.tenant_id AND s.role_id = r.id)"];
+$steps[] = ['Remove agents from the plans', $new, "DELETE FROM plan_limits WHERE limit_key = 'agents'"];
+$steps[] = ['Remove the approval rules for agents', $new, "DELETE FROM approval_policies WHERE action_code LIKE 'agent.%'"];
+foreach ($agentTables as $a) { $steps[] = ["Remove the empty table $a", $new && $used === 0, "DROP TABLE IF EXISTS `$a`"]; }
+$gone = $new && $used === 0;
+$steps[] = ['Remove the posting accounts of agents', $gone, "DELETE m FROM gl_mappings m JOIN gl_mapping_keys k ON k.id = m.mapping_key_id WHERE k.mapping_key LIKE 'agent.%'"];
+$steps[] = ['Remove them from the catalogue', $gone, "DELETE FROM gl_mapping_keys WHERE mapping_key LIKE 'agent.%'"];
+$steps[] = ['New institutions start without accounts for agents', $gone, "DELETE FROM gl_account_templates WHERE code IN ('1170','2250','2260','5130') AND name LIKE 'Agent%' AND id NOT IN (SELECT default_template_id FROM gl_mapping_keys WHERE default_template_id IS NOT NULL)"];
+$free = "g.code IN ('1170','2250','2260','5130') AND g.name LIKE 'Agent%'"; $links = '';
+foreach ($gone ? $db->query("SELECT table_name AS t, column_name AS c FROM information_schema.key_column_usage WHERE table_schema = DATABASE() AND referenced_table_name = 'gl_accounts' AND referenced_column_name = 'id' AND table_name <> 'agent_wallets'")->fetchAll() : [] as $l) { if ($l['t'] === 'gl_mappings') { continue; } $links .= " AND NOT EXISTS (SELECT 1 FROM (SELECT tenant_id, `{$l['c']}` AS a FROM `{$l['t']}`) z{$l['t']} WHERE z{$l['t']}.tenant_id = g.tenant_id AND z{$l['t']}.a = g.id)"; }
+$steps[] = ['Remove the accounts for agents that were never used', $gone, "DELETE g FROM gl_accounts g WHERE $free$links AND NOT EXISTS (SELECT 1 FROM gl_mappings m WHERE m.tenant_id = g.tenant_id AND m.gl_account_id = g.id)"];
+$steps[] = ['Record the identity card and picture of staff', !$column('users', 'id_type'), 'ALTER TABLE `users` ADD COLUMN `id_type` VARCHAR(40) NULL DEFAULT NULL AFTER `date_of_birth`, ADD COLUMN `id_number` VARCHAR(60) NULL DEFAULT NULL AFTER `id_type`, ADD COLUMN `photo_path` VARCHAR(255) NULL DEFAULT NULL AFTER `id_number`, ADD CONSTRAINT `ck_users_id` CHECK ((id_type IS NULL) = (id_number IS NULL)), COMMENT = \'Staff of the institutions and their sign-in\''];
+$steps[] = ['Passwords last 90 days in new institutions', $new, 'ALTER TABLE `tenant_settings` MODIFY `password_expiry_days` INT UNSIGNED NOT NULL DEFAULT 90'];
+$steps[] = ['Passwords last 90 days in each institution that had no limit', $new, 'UPDATE tenant_settings SET password_expiry_days = 90 WHERE password_expiry_days = 0 OR password_expiry_days > 90'];
+foreach (['users', 'platform_admins'] as $a) { $steps[] = ["The 90 days start today where the last change is not known: $a", $new, "UPDATE `$a` SET password_changed_at = UTC_TIMESTAMP() WHERE password_changed_at IS NULL AND password_hash IS NOT NULL"]; }
+$steps[] = ['Record schema version 1.7.8', $new, "INSERT INTO schema_versions (version, description) VALUES ('1.7.8', 'Agents removed, the officer of the area does that work; identity card and picture of staff; passwords changed every 90 days')"];
+
+// Version 1.7.9: changes of an institution to its settings wait for approval by the platform team.
+$steps[] = ['Add the table institution_changes', !$column('institution_changes', 'id'), <<<'SQL'
+CREATE TABLE `institution_changes` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `tenant_id` BIGINT UNSIGNED NOT NULL,
+  `section` VARCHAR(20) NOT NULL,
+  `before_data` LONGTEXT NOT NULL CHECK (JSON_VALID(before_data)),
+  `after_data` LONGTEXT NOT NULL CHECK (JSON_VALID(after_data)),
+  `status` ENUM('pending','approved','refused','withdrawn') NOT NULL DEFAULT 'pending',
+  `open_section` VARCHAR(20) GENERATED ALWAYS AS (IF(status = 'pending', section, NULL)) STORED,
+  `requested_by` BIGINT UNSIGNED NOT NULL,
+  `decided_by` BIGINT UNSIGNED NULL DEFAULT NULL,
+  `decided_at` DATETIME NULL DEFAULT NULL,
+  `reason` VARCHAR(255) NULL DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_institution_changes_tenant_row` (`tenant_id`,`id`),
+  UNIQUE KEY `uq_institution_changes_open` (`tenant_id`,`open_section`),
+  KEY `ix_institution_changes_status_id` (`status`,`id`),
+  KEY `ix_institution_changes_requested_by` (`tenant_id`,`requested_by`),
+  KEY `ix_institution_changes_decided_by` (`decided_by`),
+  CONSTRAINT `fk_institution_changes_tenant_id` FOREIGN KEY (`tenant_id`) REFERENCES `tenants` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_institution_changes_requested_by` FOREIGN KEY (`tenant_id`,`requested_by`) REFERENCES `users` (`tenant_id`,`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `fk_institution_changes_decided_by` FOREIGN KEY (`decided_by`) REFERENCES `platform_admins` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `ck_institution_changes_decided` CHECK ((status = 'pending') = (decided_at IS NULL))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Changes to its settings that an institution asks for and the platform team approves or refuses'
+SQL];
+$steps[] = ['Protect the change requests against change', (int) $one("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND trigger_name = 'trg_institution_changes_bu'") === 0, <<<'SQL'
+CREATE TRIGGER trg_institution_changes_bu BEFORE UPDATE ON `institution_changes` FOR EACH ROW
+BEGIN
+  IF OLD.status <> 'pending' OR NEW.tenant_id <> OLD.tenant_id OR NEW.section <> OLD.section OR NEW.before_data <> OLD.before_data OR NEW.after_data <> OLD.after_data OR NEW.requested_by <> OLD.requested_by THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: a change request can only be decided, once';
+  END IF;
+END
+SQL];
+$steps[] = ['Protect the change requests against removal', (int) $one("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND trigger_name = 'trg_institution_changes_bd'") === 0, <<<'SQL'
+CREATE TRIGGER trg_institution_changes_bd BEFORE DELETE ON `institution_changes` FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'KUDIX: change requests are kept';
+END
+SQL];
+$steps[] = ['Record schema version 1.7.9', !$has('1.7.9'), "INSERT INTO schema_versions (version, description) VALUES ('1.7.9', 'Changes of an institution to its settings wait for approval by the platform team; every institution starts with the same loan products')"];
 
 $n = 0;
 foreach ($steps as [$what, $needed, $sql]) {
