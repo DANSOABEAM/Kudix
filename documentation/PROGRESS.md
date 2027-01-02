@@ -933,6 +933,23 @@ Asked for by the owner after using the practice copy.
 - **Months and instalments:** a loan repaid once shows one instalment; a line under the box says how often the customer pays.
 - **Sea blue and white** instead of mint green: logo, icons, bars, buttons, tables, charts, dark mode, printed pages, Excel files and the pictures on the front page. Green is left only where the guaranteed fund is enough, red for warnings.
 
+### Security review (2027-01-01, asked for by the owner)
+
+- **Found and closed:** the folder `.git` could be read over the web by anyone who can reach this computer, and with it the whole program and its history. It holds no passwords, keys or customer records. `.htaccess` now answers 404 for every hidden file and folder, except `/.well-known/`, which https certificates need.
+- **Read again without a finding:** sign-in, sessions, roles, staff, settings and their approval, uploads and downloads, import, deposits, transfers, call over, vault, tills, loans, salaries, connections, webhooks, platform team and support access. Pages not read line by line were tried automatically.
+- **New checks:** hidden folders (`tests/security_test.php`); code typed into every address field of every page (`tests/isolation_test.php`).
+- **Left to the owner, because they belong to XAMPP and Windows and need a restart:** a password for the MySQL account `root`, MySQL for this computer only, https, no error texts from PHP, no version numbers from Apache. See `SETUP_SECURITY.md`, section 10. Two-factor sign-in is ready but nobody uses it yet.
+
+### Warning for very large amounts (2027-01-01, asked for by the owner)
+
+- When one typed amount is above the limit, a window shows it in figures and in words before it is saved. Nothing is blocked and no approval is added. It covers deposits, loans, payouts, expenses, salaries, other income, cash transfers, moved entries, journals and savings.
+- The limit is under **Rules**, **Large amounts** (`amount.warn`). It starts at 10,000, which is my starting value, not the owner's. Empty means no warning.
+- It is a question to the person who types, shown by `assets/js/kudix.js`, and not a control: see `large_mark()` in `tools/blocks/LAYOUT.php` for the pages. Counts of cash are left out, because a wrong count already shows as a difference.
+
+### The mark after an action (2027-01-01, asked for by the owner)
+
+- The mark has no background, blur or border any more (`.k-mark` in `assets/css/kudix.css`). A soft edge in the colour of the page keeps its words readable. Refusals and warnings stay until **OK**, and the page behind them fades.
+
 ## Known issues and limits
 
 - Cashiers can reverse their own entries of the day without approval, as the owner asked. Someone could take cash, print a receipt and then reverse the entry. The notice, the message to the customer, and the audit log are what reveals it. Since 2026-12-31 a reversed entry is no longer on the call over page, so the General Manager should read the notices about reversals every day.

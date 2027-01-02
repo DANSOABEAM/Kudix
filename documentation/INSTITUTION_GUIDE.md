@@ -84,7 +84,7 @@ An administrator can appoint a teller without being able to handle money. For th
 - **SMS** is set up by KUDIX for every institution. Customers see the name of your institution as the sender. The page **SMS**, under your name, shows whether it is on and lets you choose what goes out. Customers get an SMS on their birthday and at no other time
 - **Birthday wishes** go by SMS to customers who agreed to SMS and to staff. Enter the date of birth and phone number of your staff under **Staff**. Untick the wishes under **SMS** if you do not want them
 - **Emails from KUDIX** about your plan, invoices, support, staff changes and announcements go to the email address in your **Institution profile**. Use an address that someone reads every day
-- **Rules**, its own page under **Administration**, holds your public holidays, who may pay out a loan, and the wording of loan agreements
+- **Rules**, its own page under **Administration**, holds your public holidays, who may pay out a loan, the amount above which KUDIX asks again before it saves (10,000 until you change it), and the wording of loan agreements
 - **Business date** is shown on the dashboard. It moves forward when someone with permission uses **Day close**.
 
 ## 7. If your subscription ends

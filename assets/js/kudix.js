@@ -34,15 +34,50 @@
     loading(file ? 2500 : 20000);
     if (!file) { waitTimer = setTimeout(() => say(form.method === 'post' ? 'Working. Please wait.' : 'Loading'), 900); }
   }
-  function askFirst(f) {
-    doc.getElementById('confirmText').textContent = f.dataset.confirm;
-    const yes = doc.getElementById('confirmYes'); yes.textContent = f.dataset.confirmLabel || 'Continue';
+  /* ---------- Very large amounts ----------
+     An amount above the limit of the institution is shown in figures and in words before it is saved, so that one zero too many is noticed. */
+  const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' '), TENS = '- - twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+  function small(n) {
+    const h = Math.floor(n / 100), r = n % 100, t = r < 20 ? ONES[r] : TENS[Math.floor(r / 10)] + (r % 10 ? '-' + ONES[r % 10] : '');
+    return h ? ONES[h] + ' hundred' + (r ? ' and ' + t : '') : t;
+  }
+  function inWords(whole) {
+    const parts = []; let left = whole.replace(/^0+(?=\d)/, '');
+    ['', ' thousand', ' million', ' billion', ' trillion'].forEach(name => { const n = Number(left.slice(-3) || 0); left = left.slice(0, -3); if (n) { parts.unshift(small(n) + name); } });
+    const last = Number(whole.slice(-3)); if (parts.length > 1 && last && last < 100) { const end = parts.pop(); return parts.join(', ') + ' and ' + end; }
+    return parts.join(', ') || 'zero';
+  }
+  function largeOnes(f, button) {
+    const top = content ? Number(content.dataset.warn || 0) : 0, found = []; if (!top || f.method !== 'post' || (button && /^(rejected|returned)$/.test(button.value))) { return found; }
+    for (const b of f.elements) {
+      if (b.tagName !== 'INPUT' || b.disabled || b.type === 'hidden' || b.inputMode !== 'decimal' || /limit|max|min_|rate|target|counted|percent|^n_/.test(b.name)) { continue; }
+      const v = b.value.replace(/[, ]/g, ''); if (!/^\d{1,13}(\.\d+)?$/.test(v) || Number(v) <= top) { continue; }
+      const [whole, part] = v.split('.'), label = b.getAttribute('aria-label') || (b.labels && b.labels[0] ? b.labels[0].textContent : 'Amount'), code = content.dataset.currency, cents = Number(((part || '') + '00').slice(0, 2));
+      found.push([label.trim().replace(/\s*\((optional|[A-Z]{3}).*\)$/, '').replace(/ in [A-Z]{3}$/, ''), code + ' ' + whole.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+$)/g, ',') + '.' + ((part || '') + '00').slice(0, 2),
+        inWords(whole) + (code === 'GHS' ? ' Ghana cedis' : ' ' + code) + (cents ? ' and ' + small(cents) + (code === 'GHS' ? ' pesewas' : '/100') : '')]);
+    }
+    return found;
+  }
+  function showLarge(list) {
+    const text = doc.getElementById('confirmText'), title = doc.getElementById('confirmTitle'); let box = doc.getElementById('confirmLarge');
+    title.textContent = list.length ? 'Very large amount' : 'Please confirm'; title.classList.toggle('k-bad', list.length > 0);
+    if (!list.length) { if (box) { box.remove(); } return; }
+    if (!box) { box = doc.createElement('div'); box.id = 'confirmLarge'; box.className = 'k-large'; box.setAttribute('role', 'alert'); text.before(box); } box.replaceChildren();
+    list.slice(0, 4).forEach(([name, sum, words]) => { const p = doc.createElement('p'), s = doc.createElement('strong'), w = doc.createElement('span'); p.append(name); s.textContent = sum; w.textContent = words.charAt(0).toUpperCase() + words.slice(1); p.append(s, w); box.append(p); });
+    if (list.length > 4) { const p = doc.createElement('p'); p.textContent = 'and ' + (list.length - 4) + ' more'; box.append(p); }
+  }
+  function askFirst(f, large, button) {
+    showLarge(large); doc.getElementById('confirmText').textContent = (large.length ? 'Count the zeros. Is ' + (large.length > 1 ? 'every amount' : 'this amount') + ' right? ' : '') + (f.dataset.confirm || '');
+    // The button that was pressed can carry an answer, such as approve or refuse. It is sent along.
+    f.querySelectorAll('input.k-pressed').forEach(x => x.remove()); if (button && button.name) { const x = doc.createElement('input'); x.type = 'hidden'; x.className = 'k-pressed'; x.name = button.name; x.value = button.value; f.append(x); }
+    const yes = doc.getElementById('confirmYes'); yes.textContent = large.length ? 'Yes, it is right' : f.dataset.confirmLabel || 'Continue';
     yes.onclick = () => { f.dataset.ok = '1'; yes.disabled = true; busy(f, yes); f.submit(); };
     bootstrap.Modal.getOrCreateInstance('#confirmBox').show();
   }
   doc.addEventListener('submit', ev => {
     const f = ev.target; if (ev.defaultPrevented) { return; }
-    if (f.dataset.confirm && !f.dataset.ok) { ev.preventDefault(); askFirst(f); return; }
+    const large = f.dataset.ok ? [] : largeOnes(f, ev.submitter);
+    if ((f.dataset.confirm || large.length) && !f.dataset.ok) { ev.preventDefault(); askFirst(f, large, ev.submitter); return; }
     if (f.target === '_blank') { return; }
     if (f.dataset.busy) { ev.preventDefault(); return; }
     busy(f, ev.submitter);

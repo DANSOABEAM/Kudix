@@ -123,6 +123,7 @@ The key of the AI service for general questions is entered in the platform conso
 - Set up backups and practise a restore ([BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md)).
 - Fill in names, numbers and retention periods in [INCIDENTS_AND_RETENTION.md](INCIDENTS_AND_RETENTION.md).
 - Schedule all jobs ([OPERATIONS_GUIDE.md](OPERATIONS_GUIDE.md) section 2).
+- Hidden folders answer 404 (rule in `.htaccess`). Check it after every move to another server: `/kudix/.git/config` must not open. Better still, do not copy the `.git` folder to the server at all.
 - Give the MySQL `root` account a password, and let MySQL listen on this computer only (`bind-address=127.0.0.1` in `my.ini`). XAMPP ships without either.
 - Set `ServerTokens Prod` and `ServerSignature Off` in Apache, and allow only the Apache account and administrators into the private folder.
 - Look at **System health** in the platform console. It names what is still open.

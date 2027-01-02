@@ -4,8 +4,14 @@ ServerSignature Off
 # Several staff accounts can be open in one browser: the first at tenant/, the others at u2/ to u5/. Each address has its own sign-in.
 <IfModule mod_rewrite.c>
   RewriteEngine On
+  # Hidden folders and files, such as .git, hold the whole program and its history. Nobody gets them over the web. Only /.well-known/ is used by https certificates.
+  RewriteRule (^|/)\.(?!well-known(/|$)) - [R=404,L]
   RewriteRule ^(tenant|u[2-5])/ - [E=KUDIX_SLOTS:1]
   RewriteRule ^u([2-5])/([a-z0-9_]+\.php)?$ tenant/$2 [L,E=KUDIX_SLOT:$1]
+</IfModule>
+# The same rule once more, for a server without mod_rewrite.
+<IfModule mod_alias.c>
+  RedirectMatch 404 "/\.(?!well-known(/|$))"
 </IfModule>
 <FilesMatch "(^\.|~$|\.(sql|md|json|log|ini|bak|sh|bat|cnf|conf|key|pem|crt|enc|sig|gz|zip|tar|rar|7z|old|orig|save|swp|inc|dist|lock|yml|yaml|xlsx?|csv)$)">
   Require all denied
